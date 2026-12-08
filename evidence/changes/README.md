@@ -13,9 +13,11 @@ company are stand-ins (`scripts/mock_portal.py`, a mail catcher, demo price book
 | Main (10 ordinary and ambiguous requests) | **10 of 10**, twice (before and after the fix below) | 9 | `changes-proof-main.json` |
 | Hard (9: planted instruction, self-correction, percentage, quoted older mail, whole item cancelled, other customer's job number, two vague/unknown items, two items at once) | **9 of 9** after the fix | 7 | `changes-proof-hard.json` |
 | Hard, first run (before the fix) | **4 of 10** | 7 | `changes-proof-hard-first-run.json` |
-| Languages (Spanish, French, German, Japanese: 7 priced requests, 3 that must ask, 2 that are not change requests; added later, same day) | **9 of 12 as run, 12 of 12 once the word-count check is corrected** (below) | 10 | `changes-proof-languages.json` |
+| Languages (Spanish, French, German, Japanese: 7 priced requests, 3 that must ask, 2 that are not change requests) | **12 of 12** on the second round (the first round scored 9 of 12 because my word-count check was too strict; re-run with the corrected check) | 12 | `changes-proof-languages.json` |
+| Gaps (round 2: the same Spanish request said twice; senders with no job in Spanish, French, German, Japanese; two sales mails in another language) | **8 of 8** | 7 | `changes-proof-gaps.json` |
+| Answers (a customer answers a quote: yes and no in four languages, a "no" holding the English word "accept", questions, an English "approved" with the quote quoted below, a Spanish quote answered yes and confirmed in Spanish) | **11 of 11** | 10 | `changes-proof-answers.json` |
 
-The main and hard files are from the last run (after the any-language change to the model's instructions): 10 of 10 and 9 of 9 again.
+All five files are from one run on the second-round code (2026-12-08, PR 269): main 10 of 10 and hard 9 of 9 again, so the gate change (the model now also reads mail from senders with no job) did not move the English cases.
 
 Every case checks: nothing sent before the yes, exactly one card, price and quantities match the re-computation,
 a warning when the sender is not the job's contact, change filed once, quote at the new total and verified, and the
@@ -52,15 +54,33 @@ before the one yes, and the card says what language they wrote in.
   words and a short question has three to five. The check now wants three; the replies themselves read correct, but
   the model was not re-run with the corrected check.
 - A thank-you in Spanish and an invoice question in French from a known customer were left alone: no case, no card.
-- Cost: the translation makes a card appear 15 to 25 seconds after the mail (2 seconds in English), because it is a
-  second model call on the shared key.
 - Only DeepSeek V4.1 Flash on 12 requests; the word-count check of "is this reply in the right language" is rough.
+
+## Round 2: no job named, yes and no in any language, and the wait
+
+- **A sender with no job** (nothing on file, no job number in the text) is read by the model too: Spanish, French,
+  German and Japanese each got ONE question asking for the job number or project name, in their language, with
+  nothing priced, no card and no job guessed. Two sales mails (Spanish, German) were left alone. The model reads only
+  mail routed to the estimator, and for these senders "change request" must be said outright.
+- **Yes and no** are read by the model in any language, with the English words as a check. Yes in four languages
+  amended the contract; no in Spanish and German closed the case; a French "Nous n'acceptons pas ce prix" (it holds
+  the English word "accept", which used to read as a yes) and a Spanish question went to the estimator as a question
+  and changed nothing; an English "approved" quoted below a question no longer counts (only the customer's new
+  words are read). A Spanish quote answered "Sí, adelante" was confirmed in Spanish.
+- **The wait.** Replies are built from English sentences with blanks for names, job numbers and money; each sentence
+  is translated once per language and kept (`company/desk/estimating/words/<language>.json`). No figure, name or job
+  number goes through the model. Measured on the real model (card appears after the mail): priced non-English
+  requests took 4 to 12 s (median 5.8 s later in a language, 11.9 s for the first of each; the first round took 16 to
+  26 s), and the same Spanish request said again took 1.9 s. English stays at about 2 s. The first customer in each
+  language still waits for the translation; a new item name in a language costs a small extra call.
+- Not shown: an unknown sender whose mail the router does not send to the estimator (it routes on English duty words
+  unless the mail is addressed to the estimator); the confirmation's subject line and a retraction mail stay English;
+  a wrong translation is kept for that language until someone edits the file (the estimator can reword each reply on
+  the card).
 
 ## Limits
 
 - Only a stand-in manufacturer page is tested. The real page and its steps come when someone shadows an estimator.
-- A first-time sender who names no job and has no contact on file is only recognised in English. The old "reply to a
-  quote" yes/no words are English too (a Spanish "sí" goes to the estimator as a question).
 - The customer's request counts as their go-ahead; there is no second approval from the customer.
 - A customer who only asks "what would it cost?" still gets the same card; the estimator can say no.
 - To use it a company saves the desk setup with its manufacturer connection (`POST /api/desk/setup`
@@ -69,6 +89,6 @@ before the one yes, and the card says what language they wrote in.
 ## Run it again
 
 ```
-python3 scripts/changes_proof.py target/debug/ergon --key-file KEYFILE [--set hard --min-pass 7 | --set languages --min-pass 10]
+python3 scripts/changes_proof.py target/debug/ergon --key-file KEYFILE [--set hard --min-pass 7 | languages --min-pass 12 | gaps --min-pass 7 | answers --min-pass 10]
 ```
 (needs the AI key in a file, never printed; `python3` and `target/debug/ergon` built with `cargo build`).

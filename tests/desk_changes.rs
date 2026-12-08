@@ -101,6 +101,8 @@ struct Desk {
     portal: SocketAddr,
     portal_proc: std::process::Child,
     mail: Arc<Mutex<Vec<String>>>,
+    /// The start of each model call's instructions, in order.
+    calls: Arc<Mutex<Vec<String>>>,
     root: std::path::PathBuf,
     _policy: tripwire::ScopedLocalPolicy,
 }
@@ -108,17 +110,41 @@ struct Desk {
 impl Desk {
     /// A desk with change packets on. The model answers by what the email says: "instead of" gets a set, "40 chairs" gets a question.
     fn new(name: &str) -> Desk {
+        Desk::with(name, true)
+    }
+    /// `filing` false is a desk that only quotes: the reply is held, and the customer answers it by mail.
+    fn with(name: &str, filing: bool) -> Desk {
         std::env::set_var("ERGON_MAIL_SEND", "on");
         let root = std::env::temp_dir().join(format!("ergon-changes-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let model = serve_with(|req| {
+        let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = calls.clone();
+        let model = serve_with(move |req| {
             let v: Value = serde_json::from_str(req).unwrap_or(Value::Null);
             let (system, user) = (v["messages"][0]["content"].as_str().unwrap_or(""), v["messages"][1]["content"].as_str().unwrap_or(""));
-            let content = if system.starts_with("Translate this business email into Spanish") {
-                // A faithful translation: the words change, every figure stays.
-                json!({"email": format!("TRADUCIDO\n{user}")})
-            } else if system.starts_with("Translate this business email") {
-                json!({"email": "Ola, feito."}) // loses every amount: must not be used
+            log.lock().unwrap().push(system.chars().take(60).collect());
+            let said = |f: &dyn Fn(&str) -> String| -> Value {
+                let asked: serde_json::Map<String, Value> = serde_json::from_str(user).unwrap_or_default();
+                Value::Object(asked.iter().map(|(k, w)| (k.clone(), json!(f(w.as_str().unwrap_or(""))))).collect())
+            };
+            let content = if system.starts_with("Translate these sentences from a business email into Spanish") {
+                // A faithful translation: the words change, every blank and figure stays.
+                said(&|w| format!("[ES] {w}"))
+            } else if system.starts_with("Translate these sentences") {
+                said(&|_| "Ola.".to_string()) // loses every blank and amount: must not be used
+            } else if system.starts_with("A customer is answering a price quote") {
+                let answer = if user.contains("adelante") || user.contains("aprobado") {
+                    "yes"
+                } else if user.contains("No, gracias") || user.contains("n'acceptons pas") {
+                    "no"
+                } else {
+                    "other"
+                };
+                json!({"answer": answer})
+            } else if user.contains("otra escuela") {
+                json!({"change_request": true, "language": "Spanish", "changes": [], "question": ""})
+            } else if user.contains("al por mayor") {
+                json!({"change_request": false, "language": "Spanish", "changes": [], "question": ""})
             } else if user.contains("Cambio de pedido") {
                 json!({"change_request": true, "language": "Spanish", "changes": [{"sku": "CH-STK", "op": "add", "qty": 10}], "question": ""})
             } else if user.contains("recibimos todo") {
@@ -151,14 +177,24 @@ impl Desk {
         });
         std::thread::sleep(Duration::from_millis(80));
         let (smtp_addr, mail) = smtp_server();
-        let seed = json!({"manufacturer_url": format!("http://{portal}"), "smtp": {"host": "127.0.0.1", "port": smtp_addr.port(), "security": "plain_loopback_test", "username": "u", "password": "p", "from": "estimating@demo-furnishings.example"}});
+        let mut seed = json!({"smtp": {"host": "127.0.0.1", "port": smtp_addr.port(), "security": "plain_loopback_test", "username": "u", "password": "p", "from": "estimating@demo-furnishings.example"}});
+        if filing {
+            seed["manufacturer_url"] = json!(format!("http://{portal}"));
+        }
         assert_eq!(http(app, "POST", "/api/desk/demo/seed", &seed).0, 201);
-        Desk { app, portal, portal_proc, mail, root, _policy: policy }
+        Desk { app, portal, portal_proc, mail, calls, root, _policy: policy }
     }
-    fn request(&self, from: &str, subject: &str, body: &str) -> Value {
+    fn inbound(&self, from: &str, subject: &str, body: &str) -> Value {
         let (st, v) = http(self.app, "POST", "/api/desk/inbound", &json!({"from": from, "to": "dana@demo-furnishings.example", "subject": subject, "body": body}));
         assert_eq!(st, 201, "{v}");
-        v["estimating"].clone()
+        v
+    }
+    fn request(&self, from: &str, subject: &str, body: &str) -> Value {
+        self.inbound(from, subject, body)["estimating"].clone()
+    }
+    /// How many times the model was asked to translate.
+    fn translations(&self) -> usize {
+        self.calls.lock().unwrap().iter().filter(|c| c.starts_with("Translate these sentences")).count()
     }
     fn pending(&self, kind: &str) -> Vec<Value> {
         assert_eq!(http(self.app, "POST", "/api/active-person", &json!({"id": "dana-whitfield"})).0, 200);
@@ -356,11 +392,32 @@ fn a_request_in_another_language_is_read_and_answered_in_it_with_every_figure_ke
     let card = &d.pending("change_packet")[0];
     let steps: Vec<&str> = card["steps"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap()).collect();
     assert!(steps[0].starts_with("They wrote (Spanish):") && steps[3].contains("in Spanish"), "{steps:?}");
-    assert!(card["payload"]["body"].as_str().unwrap().starts_with("TRADUCIDO"));
+    let body = card["payload"]["body"].as_str().unwrap();
+    // Every sentence is said in Spanish, with the customer's name, the job and the money filled in by the desk.
+    assert!(body.starts_with("[ES] Hi Karen,") && body.contains("[ES] Thanks for the change request on Library and classroom refresh") && body.contains("[ES] Stackable classroom chair: 120 -> 130"), "{body}");
+    assert!(body.contains("[ES] Change total: $") && body.contains("[ES] New contract total: $21,814.60"), "{body}");
+    // The company's own signature is not the model's to touch.
+    assert!(body.ends_with("Dana Whitfield\nEstimating\n"), "{body}");
     d.answer(card, true);
     let sent = d.mail.lock().unwrap().join("\n");
-    assert!(sent.contains("TRADUCIDO") && sent.contains("$21,080.00") && sent.contains("C-2026-0412"), "{sent}");
+    assert!(sent.contains("[ES] Hi Karen") && sent.contains("$21,814.60") && sent.contains("C-2026-0412"), "{sent}");
     assert_eq!(d.filed().len(), 1);
+}
+
+#[test]
+fn only_the_first_customer_in_a_language_waits_for_the_translation() {
+    let d = Desk::new("kept");
+    d.request(KAREN, "Cambio de pedido", "Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen");
+    assert_eq!(d.translations(), 1);
+    // The same wording again, for another job and another item: nothing new to say, so the model is not asked.
+    let v = d.request("treyes@westbrook-athletics.example", "Cambio de pedido", "Hola, agreguen 10 sillas.");
+    assert!(v["reply"]["body"].as_str().unwrap().contains("[ES] Hi Tom,"), "{v}");
+    assert!(d.translations() <= 2, "only the new item's name may be asked for, not the whole mail again");
+    let again = d.translations();
+    d.request(KAREN, "Cambio de pedido", "Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen");
+    assert_eq!(d.translations(), again, "everything was kept, so no call");
+    // And what was kept is in the company's data, one file per language.
+    assert!(d.root.join("data/company/desk/estimating/words/spanish.json").exists());
 }
 
 #[test]
@@ -382,4 +439,76 @@ fn a_known_customers_other_mail_is_left_alone_in_any_language() {
     assert!(d.request(KAREN, "Delivery", "Where is my delivery?").is_null());
     assert!(d.pending("change_packet").is_empty() && d.pending("connector_delivery").is_empty());
     assert_eq!(http(d.app, "GET", "/api/desk/estimates", &Value::Null).1["cases"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn a_sender_with_no_job_is_recognised_in_any_language_and_asked_which_job_in_it() {
+    let d = Desk::new("stranger");
+    let v = d.request("nuevo@otra-escuela.example", "Necesito cambiar mi pedido", "Hola, soy de otra escuela y quiero cambiar nuestro pedido de sillas.");
+    assert_eq!((v["status"].clone(), v["language"].clone(), v["contract_id"].clone()), (json!("needs_review"), json!("Spanish"), json!("")), "{v}");
+    let body = v["reply"]["body"].as_str().unwrap();
+    assert!(body.starts_with("[ES] Hi there,") && body.contains("[ES] I could not match your email address to an open contract"), "{body}");
+    // Nothing is priced or filed, and the question waits for the estimator like any draft.
+    assert!(v["estimate"].is_null() && d.pending("change_packet").is_empty() && d.filed().is_empty());
+    assert_eq!(d.pending("connector_delivery").len(), 1);
+    // A stranger's other mail, in any language, is left alone.
+    assert!(d.request("ventas@mayorista.example", "Muebles", "Les ofrecemos muebles al por mayor.").is_null());
+    assert_eq!(http(d.app, "GET", "/api/desk/estimates", &Value::Null).1["cases"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_sender_with_no_job_who_writes_english_still_gets_the_english_question() {
+    let d = Desk::new("stranger-en");
+    let v = d.request("someone@new-school.example", "Change request", "We would like to change our order, please.");
+    assert_eq!((v["status"].clone(), v["language"].clone()), (json!("needs_review"), json!("")), "{v}");
+    assert!(v["reply"]["body"].as_str().unwrap().contains("I could not match your email address to an open contract"), "{v}");
+    assert_eq!(d.translations(), 0);
+}
+
+/// A desk that only quotes, with a quote for Karen's 20 chairs sent and waiting for her answer.
+fn quoted(name: &str) -> Desk {
+    let d = Desk::with(name, false);
+    let v = d.request(KAREN, "Change request: chairs", "Please add 20 chairs.");
+    assert_eq!(v["status"], "reply_held", "{v}");
+    d.answer(&d.pending("connector_delivery")[0], true);
+    assert_eq!(d.case("EST-0001")["status"], "reply_sent");
+    d
+}
+
+fn reply_to_quote(d: &Desk, body: &str) -> Value {
+    let v = d.inbound(KAREN, "Re: Change request: chairs [EST-0001]", body);
+    assert_eq!(v["kind"], "estimate_reply", "{v}");
+    v["case"].clone()
+}
+
+#[test]
+fn a_yes_in_any_language_amends_the_contract() {
+    let d = quoted("yes-es");
+    assert_eq!(reply_to_quote(&d, "Sí, adelante. Gracias.")["status"], "amended");
+    assert_eq!(d.contract("C-2026-0412")["version"], 2);
+}
+
+#[test]
+fn a_no_in_any_language_closes_the_case_and_changes_nothing() {
+    let d = quoted("no-es");
+    assert_eq!(reply_to_quote(&d, "No, gracias.")["status"], "declined");
+    assert_eq!(d.contract("C-2026-0412")["version"], 1);
+}
+
+#[test]
+fn a_no_that_the_english_words_would_read_as_a_yes_goes_to_the_estimator_as_a_question() {
+    let d = quoted("no-fr");
+    // "n'acceptons" contains the English word "accept": the model says no, the words say yes, so a person decides.
+    assert_eq!(reply_to_quote(&d, "Nous n'acceptons pas ce prix.")["status"], "needs_review");
+    assert_eq!(d.contract("C-2026-0412")["version"], 1);
+    assert_eq!(d.pending("estimate_question").len(), 1);
+}
+
+#[test]
+fn a_question_and_the_quote_quoted_below_it_are_not_a_yes() {
+    let d = quoted("question");
+    // The quote itself says "approved" in the part the customer's mail quotes; only what she just wrote counts.
+    let body = "What about installation?\n\nOn Mon, Dec 1, Dana wrote:\n> Reply \"approved\" to this email and we will issue the amended contract.";
+    assert_eq!(reply_to_quote(&d, body)["status"], "needs_review");
+    assert_eq!(d.contract("C-2026-0412")["version"], 1);
 }

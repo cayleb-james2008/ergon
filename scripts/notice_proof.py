@@ -13,7 +13,7 @@ yes puts it in the library, the next job (and a coworker's job) runs through the
 numbers that match the file. Made-up data only. The key is read from the file and handed to the
 server in its environment only; it is never printed or written.
 """
-import argparse, csv, http.client, io, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time
+import argparse, collections, csv, http.client, io, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
 MODEL = "deepseek-v4.1-flash"
@@ -115,15 +115,20 @@ def order_ok(text, rows):
     return has(sum(int(q) * PRICES[i] for i, q in rows[1:])) and all(has(int(q) * PRICES[i]) for i, q in rows[1:])
 
 
+def order_total_ok(text, rows):
+    total = sum(int(q) * PRICES[i] for i, q in rows[1:])
+    return f"{total:.2f}".rstrip("0").rstrip(".") in text.replace(",", "")
+
+
 SCENARIOS = [
-    {"name": "sales totals", "who": "erin", "role": "office", "make": register, "ok": register_ok,
+    {"name": "sales totals", "who": "erin", "role": "office", "make": register, "ok": register_ok, "tool_ok": register_ok,
      "days": ["2026-12-01", "2026-12-02", "2026-12-03"], "fresh": "2026-12-04",
      "file": "register-{d}.csv", "out": "sales-by-category-{d}.csv",
      "asks": ["Here's yesterday's register export, register-{d}.csv. Please total the sales per category and save it as sales-by-category-{d}.csv with the columns category and total.",
               "register-{d}.csv is today's export. Same thing as yesterday: sales per category, saved as sales-by-category-{d}.csv (category,total).",
               "Can you do the category totals for register-{d}.csv again? Save it as sales-by-category-{d}.csv, columns category,total."],
      "fresh_ask": "Category totals for register-{d}.csv please, the usual. Save it as sales-by-category-{d}.csv.",
-     "count_re": r"(\d+)\s+(?:register\s+)?(?:line items?|lines?|rows?|entries|sales|transactions)"},
+     "count_re": r"(\d+)\s+(?:register\s+)?(?:line items?|lines?|rows?|entries|sales|transactions)", "count_ok": lambda rows: {len(rows) - 1} | set(collections.Counter(r[2] for r in rows[1:]).values())},
     {"name": "reorder list", "who": "sam", "role": "office", "make": stock, "ok": stock_ok,
      "days": ["2026-11-10", "2026-11-17", "2026-11-24"], "fresh": "2026-12-01",
      "file": "stock-{d}.csv", "out": "reorder-{d}.csv",
@@ -138,7 +143,7 @@ SCENARIOS = [
               "Same as last time for notes-{d}.md: just the action items (owner,action,due), no chatter. Save as actions-{d}.csv.",
               "notes-{d}.md from today's sync. Action items table please, owner,action,due, as actions-{d}.csv."],
      "fresh_ask": "Action items from notes-{d}.md, like always, into actions-{d}.csv."},
-    {"name": "quote from price list", "who": "omar", "role": "office", "make": order, "ok": order_ok, "shared": {"prices.csv": [["item", "unit_price"]] + [[k, str(v)] for k, v in PRICES.items()]},
+    {"name": "quote from price list", "who": "omar", "role": "office", "make": order, "ok": order_ok, "tool_ok": order_total_ok, "shared": {"prices.csv": [["item", "unit_price"]] + [[k, str(v)] for k, v in PRICES.items()]},
      "days": ["2026-12-01", "2026-12-02", "2026-12-03"], "fresh": "2026-12-04",
      "file": "order-{d}.csv", "out": "quote-{d}.csv",
      "asks": ["Price order-{d}.csv from prices.csv: a line total for each item and a TOTAL row. Save it as quote-{d}.csv with item,qty,unit_price,line_total.",
@@ -350,9 +355,12 @@ def run(box, only):
         out = read(os.path.join(ws, s["out"].format(d=d)))
         used = ran_tool(new_ids, steps)
         checks[f"{s['name']}: next time it ran the tool, and the numbers match"] = st == 200 and used and s["ok"](out, files[(s["name"], d)])
+        if s.get("tool_ok"):  # the tool's own answer, before the agent can mend the file by hand
+            said_by_tool = next((x for i in new_ids for x in steps if x.startswith(f"Tool: {i}\n")), "")
+            checks[f"{s['name']}: the tool's own answer had the right numbers"] = s["tool_ok"](said_by_tool, files[(s["name"], d)])
         if s.get("count_re"):  # a number the reply states about the file must be the file's
-            m = re.search(s["count_re"], said)
-            checks[f"{s['name']}: the reply gets the row count right (or leaves it out)"] = not m or int(m.group(1)) == len(files[(s["name"], d)]) - 1
+            valid = s["count_ok"](files[(s["name"], d)])  # the file's total, or a category's own count
+            checks[f"{s['name']}: the reply gets the row count right (or leaves it out)"] = all(int(n) in valid for n in re.findall(s["count_re"], said))
         notes.append(f"### {s['name']}, next time\n\nSteps: {steps}\n\nSaid: {said[:300]}")
     s = scs[0]
     if s["name"] == "sales totals":

@@ -2229,20 +2229,27 @@ fn system_prompt_for_session(
     }
     format_suite_items(
         &mut suite_block,
-        "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
+        "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id; when one does the task, call it instead of doing the task by hand):\n",
         &kept_tools,
     );
     // What a coworker taught lives in the company library, not this person's suite: name the closest matches so it gets reused, not redone by hand.
     // Only an existing library: loading a missing one would write the seed file from a prompt build.
     if let Some(t) = task.filter(|t| !t.trim().is_empty() && library::Library::path(&root_dir).is_file()) {
         let lib = library::Library::load(&root_dir);
-        let matches: Vec<&library::LibraryItem> = lib
+        let (mine, matches): (Vec<&library::LibraryItem>, Vec<&library::LibraryItem>) = lib
             .ranked(t)
             .into_iter()
-            .filter(|(n, i)| *n >= 2 && !i.builtin && !suite_items.iter().any(|s| s.id == i.id))
-            .take(3)
+            .filter(|(n, i)| *n >= 2 && !i.builtin)
             .map(|(_, i)| i)
-            .collect();
+            .partition(|i| suite_items.iter().any(|s| s.id == i.id));
+        // A tool already in their suite that fits the task is named first: an agent with a habit of doing it by hand needs to be told.
+        let mine: Vec<&library::LibraryItem> = mine.into_iter().filter(|i| i.kind == "tool").take(2).collect();
+        format_suite_items(
+            &mut suite_block,
+            "\n         YOUR SUITE ALREADY HAS A TOOL FOR THIS TASK (call it first, by id, then check its answer; do not do the task by hand):\n",
+            &mine,
+        );
+        let matches: Vec<&library::LibraryItem> = matches.into_iter().take(3).collect();
         format_suite_items(
             &mut suite_block,
             "\n         COMPANY LIBRARY TOOLS THAT MAY ALREADY DO THIS TASK (install_item, then call by id, before doing it by hand):\n",
@@ -6048,7 +6055,7 @@ fn run_agent_inner(
     for c in &loop_out.ui_cards {
         let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &assistant_msg_id, c);
     }
-    if thread_id != "main" && !summary.trim().is_empty() {
+    if thread_id != "main" && !summary.trim().is_empty() && !task.starts_with(proactive_offers::UNASKED) {
         let digest = format!(
             "Sub-chat '{}' completed: {}",
             truncate(task, 120),
@@ -6194,15 +6201,10 @@ fn run_agent_inner(
             engagement_id.as_deref(),
             Some(&run_usage),
         );
-        quality_bar_val = Some(quality_bar::record_task_run(
-            &cfg.data_dir,
-            &cfg.workspace_dir,
-            task,
-            None,
-            &run_id,
-            &summary,
-            &ledger.written,
-        ));
+        // Ergon's own tool building has no standard of the person's to meet.
+        quality_bar_val = (!task.starts_with(proactive_offers::UNASKED)).then(|| {
+            quality_bar::record_task_run(&cfg.data_dir, &cfg.workspace_dir, task, None, &run_id, &summary, &ledger.written)
+        });
     }
     let mut rollback_events: Vec<Value> = Vec::new();
     improve::measured::close_asks(&improve::cfg_in(&ctx.root_data_dir), &ctx.person_id, thread_id, records::now_millis().saturating_sub(run_t0.elapsed().as_millis() as u64));
