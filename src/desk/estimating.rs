@@ -297,7 +297,7 @@ fn save_cases(root: &Config, cases: &[Value]) -> Result<(), String> {
 
 /// Wipes the customer's email text saved on cases older than `cutoff_ms`; the case, its prices and status stay.
 pub fn expire_requests(root: &Config, cutoff_ms: u64, dry: bool) -> usize {
-    with_lock(|| {
+    with_lock(root, || {
         let mut cases = load_cases(root);
         let mut n = 0;
         for c in cases.iter_mut().filter(|c| c["ts"].as_u64().is_some_and(|t| t > 0 && t < cutoff_ms) && !s(c, "request").is_empty()) {
@@ -312,7 +312,7 @@ pub fn expire_requests(root: &Config, cutoff_ms: u64, dry: bool) -> usize {
 }
 
 fn update_case(root: &Config, id: &str, f: impl FnOnce(&mut Value)) -> Result<Value, String> {
-    with_lock(|| {
+    with_lock(root, || {
         let mut cases = load_cases(root);
         let c = cases.iter_mut().find(|c| s(c, "id") == id).ok_or("unknown case")?;
         f(c);
@@ -360,7 +360,7 @@ fn send(est_cfg: &Config, connector: &str, payload: Value, attachment: Option<&s
 }
 
 fn new_case(root: &Config, mode: &str, mail: &Mail, contract_id: &str) -> Value {
-    with_lock(|| {
+    with_lock(root, || {
         let mut cases = load_cases(root);
         let id = format!("EST-{:04}", cases.len() + 1);
         let c = json!({"id": id, "ts": records::now_millis(), "mode": mode, "from": mail.from, "subject": mail.subject, "request": mail.body, "contract_id": contract_id, "status": "new"});
@@ -544,7 +544,7 @@ fn issue_amendment(root: &Config, est_cfg: &Config, case: &Value, status: &str) 
     let book = read(&book_path(root), Value::Null);
     let id = s(case, "id").to_string();
     let est = &case["estimate"];
-    let (cid, version, doc_rel, contract) = with_lock(|| -> Result<_, String> {
+    let (cid, version, doc_rel, contract) = with_lock(root, || -> Result<_, String> {
         let mut all = read(&contracts_path(root), json!({}));
         let c = &mut all[s(case, "contract_id")];
         if c.is_null() {
@@ -603,7 +603,7 @@ fn amend(root: &Config, est_cfg: &Config, case: &Value) -> Result<Value, String>
 pub fn settle_signoff(root: &Config, est_cfg: &Config, decision: &Value, approve: bool) -> String {
     let id = s(decision, "case_id");
     let cid = s(decision, "contract_id");
-    let res = with_lock(|| -> Result<i64, String> {
+    let res = with_lock(root, || -> Result<i64, String> {
         let mut all = read(&contracts_path(root), json!({}));
         let c = &mut all[cid];
         if approve {
@@ -797,7 +797,7 @@ pub fn set_mode(root: &Config, mode: &str, confirm: bool) -> Result<Value, Strin
     if mode == "auto" && !confirm {
         return Err("sending replies automatically needs confirm: true".to_string());
     }
-    with_lock(|| {
+    with_lock(root, || {
         let mut cfg = config(root)?;
         cfg["default_mode"] = json!(mode);
         write(&config_path(root), &cfg)?;
@@ -873,7 +873,7 @@ fn sending_connectors(est_cfg: &Config, smtp: &Value, prev: &Value) -> Result<[S
 pub fn seed_manufacturer(root: &Config, est_cfg: &Config, portal_url: &str) -> Result<Value, String> {
     let body = json!({"name": "Manufacturer order changes (held for approval)", "kind": "http_webhook", "method": "POST", "url": format!("{}/api/changes", portal_url.trim_end_matches('/')), "require_approval": true});
     let (c, _) = connectors::upsert_outbound_connector(&est_cfg.data_dir, &body, &crate::load_workspace_policy(&est_cfg.data_dir)).map_err(|(_, e)| e)?;
-    with_lock(|| {
+    with_lock(root, || {
         let mut cfg = config(root)?;
         cfg["manufacturer_connector"] = c["id"].clone();
         write(&config_path(root), &cfg).map(|_| cfg)
@@ -977,7 +977,7 @@ pub fn setup(root: &Config, est_cfg: &Config, body: &Value) -> Result<Value, Str
             Some(_) => Err("fees are a percent between 0 and 100".to_string()),
         }
     };
-    with_lock(|| {
+    with_lock(root, || {
         let prev = read(&config_path(root), Value::Null);
         let mut book = read(&book_path(root), json!({"items": [], "rules": {"change_fee_bps": 0, "change_fee_min_cents": 0, "restock_bps": 0, "volume_discount": []}}));
         if let Some(text) = body["prices"].as_str() {
@@ -1045,7 +1045,7 @@ pub fn add_contract(root: &Config, body: &Value) -> Result<Value, String> {
     }
     let lines: Vec<Value> = found.iter().map(|(sku, _, q)| json!({"sku": sku, "qty": q})).collect();
     let total: i64 = found.iter().map(|(sku, _, q)| item(&book, sku).map_or(0, |i| (i["unit_cents"].as_i64().unwrap_or(0) + i["install_cents"].as_i64().unwrap_or(0)) * q)).sum();
-    with_lock(|| {
+    with_lock(root, || {
         let mut all = read(&contracts_path(root), json!({}));
         if all.as_object().is_some_and(|m| m.values().any(|c| s(c, "contact_email") == email)) {
             return Err(format!("{email} already has a job on file"));

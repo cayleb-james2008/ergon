@@ -2511,7 +2511,7 @@ fn system_prompt_for_session(
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
 /// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
-const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
+const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file; by_hand_minutes if they said how long it takes by hand) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
 const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
 
 fn is_new_recurring_work(task: &str) -> bool {
@@ -4923,7 +4923,7 @@ fn run_loop(
             } else {
                 None
             };
-            let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
+            let _ = live_runs::record_step(root, lctx.person_id, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
         if let Some(token_economy::Stuck::Stop(times)) = stuck {
             improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[tool.as_str()]);
@@ -5095,6 +5095,7 @@ pub(crate) static RUNS_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::at
 struct RunGuard {
     live: Option<(LiveRuns, String)>,
     persist_root: Option<PathBuf>,
+    person_id: String,
     run_id: String,
     finished: bool,
 }
@@ -5194,6 +5195,7 @@ impl RunGuard {
         RunGuard {
             live: stored,
             persist_root: persist_root.map(Path::to_path_buf),
+            person_id: live.map(|(_, _, pid)| pid.to_string()).unwrap_or_default(),
             run_id: run_id.to_string(),
             finished: false,
         }
@@ -5213,6 +5215,7 @@ impl RunGuard {
         if let Some(ref root) = self.persist_root {
             let _ = live_runs::record_terminal(
                 root,
+                &self.person_id,
                 &self.run_id,
                 status,
                 written_files,
@@ -6222,6 +6225,9 @@ fn run_agent_inner(
             for art_id in &ledger.used_artifacts {
                 if let Some(item) = lib.get(art_id) {
                     if !item.builtin && matches!(item.kind.as_str(), "skill" | "tool" | "subagent") {
+                        if item.kind == "tool" {
+                            improve::measured::ran(&improve::cfg_in(&ctx.root_data_dir), &item.id, &ctx.person_id, thread_id, run_t0.elapsed().as_secs_f64());
+                        }
                         // A routine is only as good as its steps: one that never got through fails the whole run.
                         let step_failed = item.kind == "subagent"
                             && ledger.failed_artifacts.iter().any(|(t, _)| !ledger.used_artifacts.contains(t) && item.instructions.contains(t.as_str()));

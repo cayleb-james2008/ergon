@@ -28,9 +28,8 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
 }
 
 fn key_pair(dir: &Path) -> Result<EcdsaKeyPair, String> {
-    static MAKING: Mutex<()> = Mutex::new(());
-    let _one_at_a_time = MAKING.lock().unwrap_or_else(|p| p.into_inner());
     let file = dir.join("vapid.pk8");
+    lock_file!(file);
     let rng = ring::rand::SystemRandom::new();
     let pkcs8 = match std::fs::read(&file) {
         Ok(b) => b,

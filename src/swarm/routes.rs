@@ -521,6 +521,7 @@ pub fn dispatch_swarm_route(
                 200,
                 &json!({
                     "ok": true,
+                    "attention": scheduler::attention(&st),
                     "swarm": st.meta.to_json(),
                     "plan": st.plan.to_json(),
                     "members": Value::Object(members),
@@ -565,6 +566,7 @@ pub fn dispatch_swarm_route(
                 200,
                 &json!({
                     "ok": true,
+                    "attention": scheduler::attention(&st),
                     "head": st.meta.head_seq,
                     "messages": messages,
                     "members": Value::Object(members),
