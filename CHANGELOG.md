@@ -7,6 +7,7 @@ itself from the newest release (see README, "Versions and updates").
 ## Unreleased
 
 ### Fixed
+- **A plain request to test ideas gets to the one card faster.** The first step can start the test at once (given only the file it hands back the columns and what is in them), every idea's helper gets that data instead of looking it up again, the spending cap is optional ($1.00 unless you say), and asks worded "test four ways to…" or "which promo…" are recognised as idea tests. On the real AI, twelve plain asks in three wordings, today's main against this, same box: 6 of 12 ended in the one card with each idea's rule and row count before (the others had no card), 12 of 12 after; a run took a median 88 s instead of 199 s and the AI was called 19 times instead of 29 (`evidence/growth-idea-test-reliable-real-model.md`). In 3 of the 12 the agent counted cancelled orders too; the card names the rows it used.
 - **A question asked twice shows once, and a different question still goes through.** A second ask of what is already waiting now answers with the existing question instead of an error, so no run counts it as a failure.
 - **The Office desk shows "Set up" and "Estimate replies" to the owner of a local install**, and its card in the Library shows the desk instead of a blank box. A numbered list that numbers its own items no longer shows each number twice.
 
