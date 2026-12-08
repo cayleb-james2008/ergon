@@ -1,11 +1,9 @@
 name: writers-proof
 
-# Real-model runs of the improvement-writer proof (tests/improve_writers_real.rs and tests/improve_fixer_real.rs), started only by a change to .proof/plan.json
-# on a working branch (the plan says which parts run). It is removed before the branch merges.
+# Real-model runs of the improvement-writer proof (tests/improve_writers_real.rs and tests/improve_fixer_real.rs), started by hand
+# on the working branch (the plan in .proof/plan.json says which parts run). It is removed before the branch merges.
 on:
-  push:
-    branches: ["claude/project-thread-0b73au"]
-    paths: [".proof/plan.json"]
+  workflow_dispatch:
 
 permissions:
   contents: read

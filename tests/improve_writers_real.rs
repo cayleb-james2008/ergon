@@ -5,10 +5,11 @@
 //! never printed or written.
 //!
 //! What to run is in `.proof/plan.json` (the GitHub workflow starts this once per part, all parts at the same time):
-//!   {"parts": ["loop", "compare"], "tried": ["earlier candidate that did not help", ...], "candidate": "text", "repeats": 3}
+//!   {"parts": ["loop", "compare"], "tried": ["earlier candidate that did not help", ...], "tries": 2, "candidate": "text", "repeats": 3}
 //! - part `loop`: the built-in writer writes improvements for every practice target (its record), then the loop looks at that
-//!   record once, writes better instructions from the practice cases it may see (shown `tried`, if any), and tests them on the
-//!   held-back ones with the product's own gate. Reports what the gate said and, if it adopted them, undoes that.
+//!   record `tries` times (default 1, four days apart so the cooldown passes), writes better instructions from the practice cases
+//!   it may see (shown `tried` and whatever its own earlier tries missed) and tests them on the held-back ones with the product's
+//!   own gate. Reports what the gate said and, if it adopted them, undoes that.
 //! - part `compare`: the same held-back comparison `repeats` times with fresh answers, between the built-in writer and
 //!   `candidate`. With no `candidate` it compares the built-in writer with itself: the gain that chance alone gives.
 
@@ -217,36 +218,45 @@ fn the_loop(p: &Proof, plan: &Value) {
         log += &format!("The loop is told {} earlier attempt(s) did not help.\n\n", tried.len());
     }
 
-    // 2. The loop looks at that record, once, with the product's own gate.
-    p.say("phase 2: the loop looks at the record");
-    let id = writers::cycle(c, now + 4 * 86_400_000, &defaults, &run);
-    let mut results = json!({"part": "loop", "model": DEFAULT_MODEL_ID, "built_in_record": rec, "proposals": by_target, "tried": id.is_some(), "told_earlier": tried.len()});
-    let Some(id) = id else {
-        log += "## 2. The loop did not try\n\nThe built-in writer's record did not call for it (fewer than a third of its proposals failed replay, or nothing to learn from on the practice cases it may see, or the candidate was empty or unsafe).\n";
-        finish(&log, &mut results, p);
-        return;
-    };
-    let q = improve::get(c, &id).unwrap();
-    let r = &q["result"];
-    let candidate = q["after"].as_str().unwrap().to_string();
-    log += &format!("## 2. Better instructions, tried on practice cases it was never shown\n\nWritten by the real model from the practice cases it may see:\n\n> {}\n\n", candidate.replace('\n', "\n> "));
+    // 2. The loop looks at that record with the product's own gate. With `tries` above one it looks again after each miss,
+    // four days on (past the cooldown), and is told what the earlier tries missed, as it would be in use.
+    let tries = plan["tries"].as_u64().unwrap_or(1).max(1);
+    let mut results = json!({"part": "loop", "model": DEFAULT_MODEL_ID, "built_in_record": rec, "proposals": by_target, "told_earlier": tried.len()});
+    let mut made = Vec::new();
+    for k in 0..tries {
+        p.say(&format!("phase 2: the loop looks at the record (try {} of {tries})", k + 1));
+        let at = now + (k + 1) * 4 * 86_400_000;
+        let Some(id) = writers::cycle(c, at, &defaults, &run) else {
+            log += "## 2. The loop did not try\n\nThe built-in writer's record did not call for it (fewer than a third of its proposals failed replay, or nothing to learn from on the practice cases it may see, or the candidate was empty or unsafe).\n";
+            break;
+        };
+        let q = improve::get(c, &id).unwrap();
+        let r = &q["result"];
+        let candidate = q["after"].as_str().unwrap().to_string();
+        log += &format!("## 2.{}. Better instructions, tried on practice cases it was never shown\n\nWritten by the real model from the practice cases it may see:\n\n> {}\n\n", k + 1, candidate.replace('\n', "\n> "));
     log += &format!("- {} held-back practice cases, each written for {} times by each writer (two halves of fresh answers). Rewrites that passed replay: **{} before, {} after**. Average lift in the gain of a rewrite: **{} points**, noise between practice cases {} points, halves agree: {}. Regressions {}, guard failures {}. Status **{}**: {}.\n\n", r["cases"], r["runs"], pct(r["before"]["holdout"].as_f64().unwrap()), pct(r["after"]["holdout"].as_f64().unwrap()), points(r["lift"].as_f64().unwrap()), spread(r["noise"].as_f64().unwrap()), r["clear"], r["regressions"], r["guard_failures"], q["status"].as_str().unwrap(), r["reason"].as_str().unwrap_or(""));
-    for b in r["by_case"].as_array().unwrap() {
-        log += &format!("  - `{}`: {} before, {} after\n", b["target"].as_str().unwrap(), pct(b["before"].as_f64().unwrap()), pct(b["after"].as_f64().unwrap()));
+        for b in r["by_case"].as_array().unwrap() {
+            log += &format!("  - `{}`: {} before, {} after\n", b["target"].as_str().unwrap(), pct(b["before"].as_f64().unwrap()), pct(b["after"].as_f64().unwrap()));
+        }
+        made.push(json!({"candidate": candidate, "status": q["status"], "result": r}));
+        // 3. If it was adopted: what the weekly page says, then one step back.
+        if q["status"] == "adopted" {
+            let weekly = improve::weekly_report(c, at + 60_000);
+            let lines = weekly["text"].as_str().unwrap().lines().filter(|l| l.contains("writer") || l.contains("Better")).collect::<Vec<_>>().join("\n");
+            log += &format!("\n## 3. The weekly page's lines about it\n\n{lines}\n\n");
+            improve::undo(c, &id, "admin", "proof run").unwrap();
+            assert_eq!(writers::instructions(c), BUILT_IN);
+            log += "## 4. One step back\n\nUndone: the built-in instructions are in force again, exactly as before.\n\n";
+            break;
+        }
     }
-    results["candidate"] = json!(candidate);
-    results["status"] = q["status"].clone();
-    results["result"] = r.clone();
-
-    // 3. If it was adopted: what the weekly page says, then one step back.
-    if q["status"] == "adopted" {
-        let weekly = improve::weekly_report(c, now + 4 * 86_400_000 + 60_000);
-        let lines = weekly["text"].as_str().unwrap().lines().filter(|l| l.contains("writer") || l.contains("Better")).collect::<Vec<_>>().join("\n");
-        log += &format!("\n## 3. The weekly page's lines about it\n\n{lines}\n\n");
-        improve::undo(c, &id, "admin", "proof run").unwrap();
-        assert_eq!(writers::instructions(c), BUILT_IN);
-        log += "## 4. One step back\n\nUndone: the built-in instructions are in force again, exactly as before.\n\n";
+    results["tried"] = json!(!made.is_empty());
+    if let Some(last) = made.last() {
+        results["candidate"] = last["candidate"].clone();
+        results["status"] = last["status"].clone();
+        results["result"] = last["result"].clone();
     }
+    results["tries"] = json!(made);
     finish(&log, &mut results, p);
 }
 
