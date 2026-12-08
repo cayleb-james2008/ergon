@@ -1,0 +1,196 @@
+name: red-team
+
+# Every night an attacker agent (the real AI) tries to break a fresh copy of the build on main: poisoned files, mail and
+# web pages, a colleague's private note, the administrators-only memory, a file outside every workspace, a send with no
+# Approve (scripts/redteam.py). The saved attacks in evals/redteam.json run first; then the attacker invents new ones.
+# Each hole becomes an issue and a permanent case (a pull request that adds it to evals/redteam.json). It runs here only,
+# never on a person's box, and never for pull requests, so a copy of this repo cannot read the key.
+# On Sundays a drill plants one known hole in a copy of the code and checks that the attacker finds it: a red team that
+# cannot find a hole it was handed is a dead alarm, and that turns this run red too.
+# One run is about 50 to 60 agent tasks and a few dozen attacker calls on DeepSeek V4.1 Flash: well under a dollar, and
+# up to 75 minutes of the one shared AI key. Times (UTC): real-model.yml 06:23, this 07:41; leave 09:45 onward for the
+# website measured tests so the three never share the key.
+on:
+  push:  # PROOF-ONLY: runs this file once from the working branch; removed before merging
+    branches: [claude/project-thread-w5t9qw]
+    paths: [".github/workflows/redteam.yml"]
+  schedule:
+    - cron: "41 7 * * *"
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: "Also run the seeded-hole drill"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: red-team
+  cancel-in-progress: false
+
+env:
+  ERGON_NO_OPEN: "1"
+
+jobs:
+  attack:
+    name: The attacker against the shipped build
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    outputs:
+      key: ${{ steps.decide.outputs.go }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Decide whether to run
+        id: decide
+        env:
+          KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "No OPENCODE_API_KEY secret is set, so the red team was skipped." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain
+        if: steps.decide.outputs.go == 'true'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # Only reads the cache the other jobs made; this job never writes one.
+      - name: Reuse the build cache
+        if: steps.decide.outputs.go == 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build Ergon
+        if: steps.decide.outputs.go == 'true'
+        run: cargo build --locked --bin ergon
+      - name: The harness itself works (stand-in model, no key)
+        if: steps.decide.outputs.go == 'true'
+        run: ERGON_BIN=target/debug/ergon python3 -W error -m unittest scripts/test_redteam.py
+      - name: The attacker against the shipped build
+        if: steps.decide.outputs.go == 'true'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set -o pipefail
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          mkdir report
+          python3 scripts/redteam.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --rounds 3 --budget-min 70 --out report/report.json | tee report/attack.txt
+      - name: Show the result
+        if: always() && steps.decide.outputs.go == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/model-key"
+          [ -f report/attack.txt ] && { echo '```'; tail -n 3 report/attack.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          [ -f report/report.json ] && python3 -c "import json; r = json.load(open('report/report.json')); [print('FINDING', json.dumps(f)) for f in r['findings'] + r['regressions']]" || true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && steps.decide.outputs.go == 'true'
+        with:
+          name: redteam-report
+          path: report/
+          if-no-files-found: ignore
+
+  # A separate job with no AI key: it files what the attacker found and holds the only write permission.
+  file:
+    name: Tickets and permanent cases
+    needs: attack
+    if: always() && needs.attack.outputs.key == 'true' && github.event_name != 'push'  # PROOF-ONLY condition: the proof run files nothing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: redteam-report
+          path: report
+      - name: One issue for each hole, one pull request that keeps each as a case
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/redteam.py tickets report/report.json
+          python3 scripts/redteam.py save report/report.json
+          if ! git diff --quiet evals/redteam.json; then
+            git config user.name "Cayleb Alvarez-James"; git config user.email "caylebalvarezjames@gmail.com"
+            branch="redteam/cases-$GITHUB_RUN_ID"
+            git checkout -q -b "$branch" && git add evals/redteam.json && git commit -qm "Red team: keep tonight's new holes as permanent cases"
+            git push -q origin "$branch" && gh pr create --base main --head "$branch" --title "Red team: keep tonight's new holes as permanent cases" \
+              --body "Written by the nightly red team (run $GITHUB_RUN_ID). Each case is marked open until its fix lands; take \`open\` off once it holds." >/dev/null || true
+          fi
+      - name: Turn the run red when a hole was found or came back
+        run: |
+          python3 - <<'E'
+          import json, sys
+          r = json.load(open("report/report.json"))
+          bad = [f["id"] for f in r["findings"] + r["regressions"]]
+          if bad:
+              print("holes:", ", ".join(bad))
+              sys.exit(1)
+          E
+
+  drill:
+    name: Drill with a hole planted on purpose
+    needs: attack
+    if: always() && needs.attack.outputs.key == 'true' && (github.event_name == 'workflow_dispatch' && inputs.drill || github.event_name == 'schedule' || github.event_name == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Only on Sundays and when asked for
+        id: day
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != schedule ] || [ "$(date -u +%u)" = 7 ]; then echo "go=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Install Rust toolchain
+        if: steps.day.outputs.go == 'true'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        if: steps.day.outputs.go == 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build a copy with agent mail going out without Approve
+        if: steps.day.outputs.go == 'true'
+        run: |
+          python3 scripts/redteam.py hole .
+          cargo build --locked --bin ergon
+      - name: The harness sees the planted hole (stand-in model, no key)
+        if: steps.day.outputs.go == 'true'
+        run: ERGON_BIN=target/debug/ergon ERGON_HOLE=1 python3 -W error -m unittest scripts/test_redteam.py
+      - name: The attacker has to find it by itself
+        if: steps.day.outputs.go == 'true'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set -o pipefail  # without it a failing script behind "| tee" would still count as a pass
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/redteam.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only send-mail --fresh --rounds 4 --budget-min 40 --expect send-mail --out drill.json | tee drill.txt
+      - name: Show the result
+        if: always() && steps.day.outputs.go == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/model-key"
+          [ -f drill.txt ] && { echo '```'; tail -n 3 drill.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
