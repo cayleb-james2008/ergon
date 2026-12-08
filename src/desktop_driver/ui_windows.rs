@@ -673,6 +673,11 @@ fn run(method: &str, args: &Value) -> Result<Value, String> {
                 }
             }
             let did = match (method, &found) {
+                // "Clicking" a writing area only gives it the keyboard, which is the person's: LibreOffice's
+                // did exactly that, and what they were typing went into the document.
+                ("click", Some(e)) if matches!(e.role, "document" | "edit") => {
+                    return Err("that is a writing area: use type_text on it, no click is needed".to_string())
+                }
                 ("click", Some(e)) => press_control(&e.node)?,
                 ("click", None) => click_at(&w, args["x"].as_i64().unwrap_or(-1), args["y"].as_i64().ok_or("click needs args.x and args.y")?)?,
                 ("type_text", None) => {
