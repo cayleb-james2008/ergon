@@ -2180,6 +2180,11 @@ fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
         assert_eq!(status, 200, "{raw}");
         assert!(raw.contains("sandbox allow-same-origin\r\n"), "{raw}");
     }
+    // Someone without a website of their own sees the company's, not a broken frame.
+    std::fs::remove_dir_all(&mine).unwrap();
+    let (status, _, body) = http_cookie(port, "GET", "/api/site/preview/index.html", None, Some(&cookie));
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello Harbor</h1>"));
+    assert!(http_cookie(port, "GET", "/api/site/status", None, Some(&cookie)).2.contains("\"exists\":true"));
 }
 
 /// A strict workspace still asks before every delete; the tests of the
