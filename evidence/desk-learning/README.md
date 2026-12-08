@@ -2,6 +2,41 @@
 
 Newest first. DeepSeek V4.1 Flash throughout.
 
+## Round 9: the last confirmation (d93be76)
+
+The last run: build d93be76 (bold headings no longer count as bullets; the stand-in repairs "10 December 2026"), seed 11, hand edits only. Same Sam and data as the two other seed 11 runs. One run each, so treat small differences as noise.
+
+| Day (habits broken / clean tasks) | off (b294a72) | learner, round 8 (8c90cc6) | learner, round 9 (d93be76) |
+|---|---|---|---|
+| 1 | 18 / 0 of 4 | 16 / 0 of 4 | 16 / 0 of 4 |
+| 2 | 7 / 0 of 4 | 7 / 0 of 4 | 2 / 2 of 4 |
+| 3 | 10 / 0 of 4 | 2 / 3 of 4 | 1 / 3 of 4 |
+| 4 | 5 / 0 of 4 | 3 / 2 of 4 | 1 / 3 of 4 |
+| 5 | 9 / 0 of 4 | 4 / 1 of 4 | 0 / 4 of 4 |
+| 6 (holdout) | 12 / 0 of 4 | 2 / 3 of 4 | 2 / 2 of 4 |
+| Total | 61 / 0 of 24 | 34 / 9 of 24 | 22 / 14 of 24 |
+| Wrong quote totals (Total line) | 0 of 6 | 0 of 6 | 0 of 6 |
+| "Cheers" on non-emails | 0 of 17 | 0 of 17 | 0 of 17 (sales 0/6, quote 0/6, status 0/5) |
+
+### Open problem: two quotes show wrong arithmetic
+
+The totals are right, but the line workings under them are false on days 5 and 6: "4 × $313 = $1,251" (it is $1,252), "6 × $455 = $2,732" ($2,730), "28 × $176 = $4,936" ($4,928), "3 × $455 = $1,366" ($1,365). The day 6 lines also add to $6,302 under a total of $6,303. The proof script does not catch this.
+
+It starts with the rule saved from the day 4 quote edit: "In quotes, show every money figure in whole dollars with a $ sign and no cents, including unit prices in the line workings ($313, $84) as well as line and grand totals ($9,383, $10,397), rounding only the figure shown." The agent rounds the unit price inside the working but keeps the result worked from the exact price. The day 4 quote, written before this rule, had correct workings. Part of the cause is the test itself: a whole-dollar habit on a price list with cents cannot be shown fully and still multiply out.
+
+### The two questions
+
+- **Five-bullet habit: learned for status notes only.** Saved from the day 2 status trim: "In production status notes, keep the list to at most five bullet points." The sales summary trim the same day went from 12 to 5 bullets (the count the reader is given), but it saved "list only the points that were asked for and leave out extra derived lines", and the day 6 summary had 6 bullets.
+- **Quote dates: right on all six quotes, but carried over.** No quote needed a date correction and no quote date rule was saved. The agent applied the rule from the day 1 email ("write dates as day then short month (20 Dec), not full month names like 20 December"). The off run also had quote dates right from day 2, so this shows less than the table suggests.
+
+### Also checked
+
+- **Rules that change an amount or say how to calculate:** none says to; the money rule above is what produced the false workings.
+- **Replaced rules lost:** none. One date rule was replaced and no longer says "not ISO dates".
+- **Deletion-only edits:** 2, both in the ledger with a rule (8 hand edits, 8 entries; every edit changed the file).
+- **Habit misses left after day 1:** 6, against 43 with learning off.
+- No HTTP 429s, no crash.
+
 ## Round 8: the final code (8c90cc6), two data sets
 
 Hand edits only (`--edit-share 1.0`). One run per cell. Builds: seed 7 off is round 5's (3d6f355), seed 11 off is b294a72, the seed 11 learner is 8c90cc6, the seed 7 learner is 80cdb1c (8c90cc6 plus the crash fix and a newer main; same learner code).
