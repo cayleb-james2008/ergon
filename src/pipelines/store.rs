@@ -588,7 +588,7 @@ impl PipelineRun {
 }
 
 pub fn find_run_by_checkpoint_id(person_data_dir: &Path, checkpoint_id: &str) -> Option<PipelineRun> {
-    with_pipelines_lock(|| {
+    with_pipelines_lock(person_data_dir, || {
         load_runs_unlocked(person_data_dir)
             .into_iter()
             .rev()
@@ -657,11 +657,11 @@ pub(super) fn save_runs_unlocked(person_data_dir: &Path, runs: &[PipelineRun]) -
 }
 
 pub fn load_runs(person_data_dir: &Path) -> Vec<PipelineRun> {
-    with_pipelines_lock(|| load_runs_unlocked(person_data_dir))
+    with_pipelines_lock(person_data_dir, || load_runs_unlocked(person_data_dir))
 }
 
 pub fn get_run(person_data_dir: &Path, run_id: &str) -> Option<PipelineRun> {
-    with_pipelines_lock(|| {
+    with_pipelines_lock(person_data_dir, || {
         load_runs_unlocked(person_data_dir)
             .into_iter()
             .find(|r| r.run_id == run_id)
@@ -683,7 +683,7 @@ pub fn list_runs(
 }
 
 pub fn save_run(person_data_dir: &Path, run: &PipelineRun) -> Result<(), String> {
-    with_pipelines_lock(|| {
+    with_pipelines_lock(person_data_dir, || {
         let mut runs = load_runs_unlocked(person_data_dir);
         if let Some(pos) = runs.iter().position(|r| r.run_id == run.run_id) {
             runs[pos] = run.clone();
@@ -698,7 +698,7 @@ pub(super) fn mutate_run<F, R>(person_data_dir: &Path, run_id: &str, f: F) -> Re
 where
     F: FnOnce(&mut PipelineRun) -> Result<R, String>,
 {
-    with_pipelines_lock(|| {
+    with_pipelines_lock(person_data_dir, || {
         let mut runs = load_runs_unlocked(person_data_dir);
         let Some(pos) = runs.iter().position(|r| r.run_id == run_id) else {
             return Err("pipeline run not found".to_string());
@@ -713,7 +713,7 @@ pub(super) fn mutate_run_http<F, R>(person_data_dir: &Path, run_id: &str, f: F) 
 where
     F: FnOnce(&mut PipelineRun) -> Result<R, (u16, String)>,
 {
-    with_pipelines_lock(|| {
+    with_pipelines_lock(person_data_dir, || {
         let mut runs = load_runs_unlocked(person_data_dir);
         let Some(pos) = runs.iter().position(|r| r.run_id == run_id) else {
             return Err((404, "pipeline run not found".to_string()));
@@ -741,7 +741,7 @@ pub fn recover_stale_runs_on_boot(person_data_dir: &Path) -> usize {
 
 /// Force recovery scan (used at boot and in simulated-restart tests).
 pub fn force_recover_stale_runs(person_data_dir: &Path) -> usize {
-    with_pipelines_lock(|| {
+    with_pipelines_lock(person_data_dir, || {
         let mut runs = load_runs_unlocked(person_data_dir);
         let now_ms = records::now_millis();
         let mut changed = 0usize;
