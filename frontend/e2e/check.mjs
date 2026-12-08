@@ -6,7 +6,7 @@ import fs from "node:fs";
 const GATE_CHECKS = 70;
 // replay.mjs and probe-graph.mjs targeted screens that no longer exist (Today paper, Work graph) and were removed.
 // gate.mjs declares every check once (see its header), so the count below is exact.
-const EXPECT = { gate: GATE_CHECKS, accounts: 12, workday: 16, leak: 1, draft: 2, itask: 1, fieldday: 10, officeday: 9, wizard: 2, thinking: 8, flat: 4, catalog: 2, cutoff: 5 };
+const EXPECT = { gate: GATE_CHECKS, accounts: 12, workday: 16, leak: 1, draft: 2, itask: 1, asked: 2, fieldday: 10, officeday: 9, wizard: 2, thinking: 8, flat: 4, catalog: 2, cutoff: 5 };
 const args = new Set(process.argv.slice(2));
 await stop();
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop().finally(() => process.exit(130)));
@@ -40,6 +40,9 @@ try {
   // itask.mjs: an IT-desk ask in chat reads clean (its own question and checklist, never the tool note).
   console.log("\n== itask (own server, scripted model)");
   await import("./itask.mjs");
+  // asked.mjs: one question raised three ways shows as one card; the answer leaves one settled card.
+  console.log("\n== asked (own server, scripted model)");
+  await import("./asked.mjs");
   // fieldday.mjs: a second day with a phone-only owner, mostly installers, and the office desk set up from scratch.
   console.log("\n== fieldday (own server, scripted model)");
   await import("./fieldday.mjs");
