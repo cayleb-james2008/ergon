@@ -41,8 +41,8 @@ jobs:
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          for n in 1 2 3; do
-            python3 scripts/connect_apps_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --out proof$n.json | tee -a proof.txt || true
+          for n in 1 2 3 4; do
+            python3 scripts/connect_apps_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --apps takeoff --out proof$n.json | tee -a proof.txt || true
           done
       - name: Show the result
         if: always()

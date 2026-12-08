@@ -106,6 +106,7 @@ def main():
                 replies.append(json.dumps(js))
                 pending = [d for d in boss.req("GET", "/api/decisions")[1].get("decisions", []) if d.get("status") == "pending" and d.get("plugin_id") == f"app-{slug}"]
                 r["held"] = bool(pending) and len(get(mock_port, "/__writes")) == before
+                r["change_said"] = f"pending={len(pending)} writes_added={len(get(mock_port, '/__writes')) - before}: " + reply_of(js)[:600]
                 if pending:
                     boss.req("POST", f"/api/decisions/{pending[0]['id']}/approve", {})
                     writes = get(mock_port, "/__writes")
@@ -117,6 +118,8 @@ def main():
             print(f"{'PASS' if ok else 'FAIL'}  {name:<9} card={r['card']} answered={r['answered']} held={r['held']} sent_after_yes={r['sent_after_yes']} {r['seconds']}s", flush=True)
             if not ok:
                 print(f"      said: {r['answer']!r}", flush=True)
+                if r.get("change_said"):
+                    print(f"      change: {r['change_said']!r}", flush=True)
         # A colleague (not an administrator) sees what the administrator connected, and no key is written anywhere.
         seen = [p["id"] for p in clerk.req("GET", "/api/plugins")[1].get("plugins", []) if p["id"].startswith("app-")]
         leaked = []
