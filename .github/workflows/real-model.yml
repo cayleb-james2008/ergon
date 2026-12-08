@@ -3,11 +3,12 @@ name: real-model
 # Six everyday tasks and every saved mistake (evals/regressions.json, twice each) against the real AI: after changes
 # land on main (at most one run every three hours), once a night and by hand. A saved mistake that fails both tries
 # turns the run red: a fixed mistake is back. It never runs for pull requests, so a copy of this repo cannot read the
-# key. One run is about 33 chat requests to DeepSeek V4.1 Flash, a few cents.
+# key. One run is about 33 chat requests to DeepSeek V4.1 Flash, a few cents, plus five asks to restore a backup by chat
+# (an administrator is asked first and nothing changes before the yes; a person who is not an administrator is refused).
 on:
   push:
     branches: [main]
-    paths: ["src/**", "Cargo.toml", "Cargo.lock", "scripts/model_eval.py", "evals/regressions.json", ".github/workflows/real-model.yml"]
+    paths: ["src/**", "Cargo.toml", "Cargo.lock", "scripts/model_eval.py", "scripts/restore_by_chat_eval.py", "evals/regressions.json", ".github/workflows/real-model.yml"]
   schedule:
     - cron: "23 6 * * *"
   workflow_dispatch:
@@ -82,8 +83,16 @@ jobs:
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
           python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --min-pass 0.5 --cases evals/regressions.json --case-reps 2 --cases-strict --out eval.json main=target/debug/ergon | tee eval.txt
+      - name: Restore a backup by asking for it, on the real AI
+        if: always() && steps.decide.outputs.go == 'true'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/restore_by_chat_eval.py --key-file "$RUNNER_TEMP/model-key" target/debug/ergon | tee restore.txt
       - name: Show the result
         if: always() && steps.decide.outputs.go == 'true'
         run: |
           rm -f "$RUNNER_TEMP/model-key"
-          { echo '```'; tail -n 2 eval.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; tail -n 2 eval.txt; tail -n 1 restore.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

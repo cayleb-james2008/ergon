@@ -164,6 +164,25 @@ try {
     const href = await p.getByTestId("backups-panel").locator("a[download]").first().getAttribute("href");
     return { pass: /\/api\/backups\/download\?name=/.test(href || ""), detail: href };
   });
+  await step("Settings → Backups: Restore shows the checklist first, Not now changes nothing, Yes puts the backup back and the people stay", async () => {
+    const panel = p.getByTestId("backups-panel");
+    await panel.scrollIntoViewIfNeeded();
+    const restore = () => panel.getByRole("button", { name: /^Restore ergon-backup-/ }).first();
+    await restore().click();
+    await p.getByTestId("backups-restore").waitFor({ timeout: 15000 });
+    const asked = await p.getByTestId("backups-restore").innerText();
+    await panel.screenshot({ path: `${SHOTS}/backups-restore.png` });
+    await p.getByRole("button", { name: "Not now" }).click();
+    await p.getByTestId("backups-restore").waitFor({ state: "detached", timeout: 8000 });
+    await restore().click();
+    await p.getByTestId("backups-restore").waitFor({ timeout: 15000 });
+    await p.getByRole("button", { name: "Yes, restore it" }).click();
+    await p.getByText(/^Restored\. Everything is back/).waitFor({ timeout: 60000 });
+    await p.getByTestId("backups-restore").waitFor({ state: "detached", timeout: 8000 });
+    const users = await p.evaluate(async () => (await (await fetch("/api/auth/users")).json()).users.map((u) => u.username));
+    const safety = await panel.getByRole("button", { name: /^Restore pre-restore-/ }).count();
+    return { pass: /Restore the backup from/.test(asked) && users.includes("janis@example.com") && users.length >= 4 && safety === 1, detail: `asked="${asked.split("\n")[0]}" users=${users.length} safety=${safety}` };
+  });
   await step("Settings with the admin panels has no layout, contrast or target-size problems", async () => {
     await p.getByTestId("backups-panel").scrollIntoViewIfNeeded();
     const m = await p.evaluate(MEASURE);
