@@ -2942,7 +2942,7 @@ pub fn execute_tool_full(
             let auth = crate::auth::AuthStore::load(&ctx.root_data_dir);
             let people = std::sync::RwLock::new(PeopleState::load(&root_cfg));
             let library = ctx.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let it = crate::it_desk::Ctx { root: &root_cfg, auth: &auth, people: &people, library: &library };
+            let it = crate::it_desk::Ctx { root: &root_cfg, auth: &auth, people: &people, library: &library, updater: None, tell: None };
             let thread_id = args["_thread"].as_str().unwrap_or("");
             let asked = crate::it_desk::request(&it, &ctx.person_id, &cfg.data_dir, args, thread_id)?;
             let lines: Vec<String> = asked["steps"]
