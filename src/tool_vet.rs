@@ -19,16 +19,12 @@ use checks::{Facts, Verdict};
 pub use fetch::Sources;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 pub const KIND: &str = "tool_vet";
 const DAY_MS: u64 = 86_400_000;
 const NO_FOR_DAYS: u64 = 90;
 const CHECK_EVERY: u64 = 7 * DAY_MS;
 const SHOWN: usize = 6;
-
-/// One full check (install and trial) at a time: they share npm's cache and the machine's patience.
-static HEAVY: Mutex<()> = Mutex::new(());
 
 fn base(root: &Path) -> PathBuf {
     root.join("vetted_tools")
@@ -143,7 +139,9 @@ fn ai_read(cfg: &Config, f: &Facts, bin: &str) -> Option<Option<String>> {
 
 /// The whole check for one tool at one version. Leaves the install folder in place only when it passed.
 pub fn check(root: &Path, cfg: &Config, src: &Sources, package: &str, version: Option<&str>) -> Result<Checked, Failure> {
-    let _one_at_a_time = HEAVY.lock().unwrap_or_else(|p| p.into_inner());
+    // One full check (install and trial) at a time per company folder: they share npm's cache and the machine's patience.
+    let heavy = base(root).join("one-check-at-a-time");
+    lock_file!(heavy);
     let now = now_millis();
     let looked = fetch::look(root, src, now, package, version).map_err(Failure::Unchecked)?;
     let (mut facts, bin) = (looked.facts, looked.bin);
