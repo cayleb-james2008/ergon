@@ -645,8 +645,11 @@ pub(super) fn serve_inner(
         api_key: cfg.api_key.clone(),
         auto_detected,
     }));
-    let scheduler_disabled = tripwire::scheduler_disabled_override(&cfg.data_dir)
-        .unwrap_or_else(scheduler::is_scheduler_disabled_by_env);
+    // A throwaway copy run only to try a new version (`update_replay`): no schedulers, mail polling or update checks.
+    let replay_copy = env_truthy_server("ERGON_REPLAY_COPY");
+    let background_updates = background_updates && !replay_copy;
+    let scheduler_disabled = replay_copy
+        || tripwire::scheduler_disabled_override(&cfg.data_dir).unwrap_or_else(scheduler::is_scheduler_disabled_by_env);
     let voice = voice_engine::VoiceManager::new(&cfg.data_dir);
     let mgmt_allow_ips =
         parse_mgmt_allow_ips(&std::env::var("ERGON_MGMT_ALLOW_IPS").unwrap_or_default());
@@ -753,6 +756,7 @@ pub(super) fn serve_inner(
                 });
         }
     }
+    state.updater.link_box(&state.cfg.data_dir, state.model_cfg.clone());
     if background_updates {
         state.updater.start_background();
         crate::plugin_registry::start_background_sync(state.cfg.data_dir.clone());
