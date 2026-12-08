@@ -235,7 +235,12 @@ fn plugins_hybrid_local_execution_and_approval_gated_writes() {
     assert_eq!(res_x["mode"], json!("local"));
     assert!(td.cfg.workspace_dir.join("Q4 Budget Sheet.csv").exists());
 
-    // 3. Consequential cloud write must park a decision card on /phone & Today
+    // 3. Consequential cloud write must park a decision card on /phone & Today (once the company has signed in to the app)
+    ergon_rs::plugin_cloud::save_oauth_app_config(&td.cfg.data_dir, &json!({"provider": "microsoft", "client_id": "app-1"})).unwrap();
+    ergon_rs::secret_store::set_secret(&td.cfg.data_dir, "plugin_oauth:microsoft:access_token", "stand-in-token").unwrap();
+    std::fs::write(td.cfg.data_dir.join("plugin_connections.json"), json!({"connections": {"microsoft": {
+        "provider": "microsoft", "account_email": "pat@acme.com", "scopes": "Mail.Send Mail.Read", "expires_at_ms": 0, "connected_at_ms": 1,
+        "access_token_ref": ergon_rs::secret_store::vault_ref("plugin_oauth:microsoft:access_token")}}}).to_string()).unwrap();
     let (st_w, res_w, raw_w) = http_req(
         addr,
         "POST",

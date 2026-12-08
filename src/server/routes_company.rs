@@ -1933,6 +1933,16 @@ pub(super) fn try_route_company_work(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
+        // Ask for this week's growth ideas now (they also come on their own once a week).
+        ("POST", "/api/growth/ideas/run") => {
+            if auth_enforced && !principal.is_some_and(|p| p.role.is_admin()) {
+                return Some(respond_err(stream, 403, "forbidden: administrator role required"));
+            }
+            match growth_scout(state, records::now_millis(), true) {
+                Ok(cards) => respond_json(stream, 200, &json!({"ok": true, "ideas": cards})),
+                Err(e) => respond_json(stream, 200, &json!({"ok": true, "ideas": [], "note": e})),
+            }
+        }
         // 1-Click Task-to-Schedule Conversion (/api/routines/quick-schedule)
         ("POST", "/api/routines/quick-schedule") => {
             let parsed: Value = match serde_json::from_slice(&req.body) {
@@ -1993,4 +2003,16 @@ pub(super) fn analyze_and_stage(state: &AppState, runtime: &PersonRuntime, perso
         proactive_offers::build_in_background(eff, ctx, brief, state.events.clone());
     }
     analysis.to_json()
+}
+
+/// Once a week the first administrator gets up to three "Try this?" cards from the company's own numbers.
+/// `asked` skips the wait for the week, never the allowance.
+pub(super) fn growth_scout(state: &AppState, now: u64, asked: bool) -> Result<Vec<Value>, String> {
+    let admin = state.auth.list_users().into_iter().find(|u| u.role.is_admin() && !u.disabled).map(|u| u.person_id);
+    let people = state.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
+    // A computer with no accounts has one person: the cards are theirs.
+    let person = admin.and_then(|id| people.iter().find(|p| p.id == id)).or(people.first()).cloned().ok_or("there is no one to ask yet")?;
+    let runtime = runtime_for(state, &person);
+    let owner = crate::growth_ideas::Owner { id: &person.id, dir: &runtime.cfg.data_dir, events: Some(&state.events) };
+    crate::growth_ideas::look(&effective_cfg(state, &runtime), &state.cfg.data_dir, &owner, now, asked)
 }

@@ -720,7 +720,7 @@ pub fn prompt_summary(person_data_dir: &Path) -> String {
         ] {
             if !oauth_signed_in(arr, provider) && plugin_cloud::is_provider_configured(&root, provider) {
                 lines.push(format!(
-                    "         - {label}: your person has NOT signed in yet. When a task needs it, call {call} read_inbox once (that shows them a sign-in button), do the rest of the ask, and say in one sentence that this part waits for the button."
+                    "         - {label}: your person has NOT signed in yet. When a task needs it, call use_app {{\"app\": \"{call}\", \"action\": \"read_inbox\"}} once (that shows them a sign-in button), do the rest of the ask, and say in one sentence that this part waits for the button."
                 ));
             }
         }
@@ -930,7 +930,8 @@ pub fn execute_plugin_action(
         let summary = format!("\"{}\" to {}", crate::truncate(args["subject"].as_str().unwrap_or("(no subject)"), 120), k.split_once(':').map_or(k, |(_, to)| to));
         crate::trust::take(&cfg.data_dir, k, &summary)
     });
-    if act_spec.requires_approval && !asked && !trusted {
+    // An app this company has not connected is never asked about: a yes could not deliver anything.
+    if act_spec.requires_approval && !asked && !trusted && (resolved_mode != "cloud" || cloud_connected) {
         // The person is asked in words: one line for lists, the whole message on the card.
         let to = crate::ui_cards::words(&args["to"]);
         let sending = act_spec.name.starts_with("send") && !to.is_empty();
