@@ -848,7 +848,8 @@ pub fn step_signal(failed: bool, secs: u64) -> Option<&'static str> {
 /// Every settled card is a yes or a no about that kind of card.
 pub fn note_card(root: &Config, card: &Value, person_id: &str, approved: bool) {
     let kind = s(card, "kind");
-    if kind != KIND {
+    // A no on "which note is right?" is an answer, not a miss.
+    if kind != KIND && kind != crate::memory_keeper::KIND {
         let _ = record_signal(root, if approved { "approve" } else { "deny" }, &format!("card:{kind}"), person_id, None, None, None, "");
         measured::card_settled(root, card, approved);
         if !approved {
