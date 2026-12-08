@@ -303,6 +303,8 @@ fn the_weekly_page_comes_only_from_the_log_and_the_signals() {
     improve::record_signal(&c, "time_saved", "daily_brief", "p", None, None, Some(12.0), "morning scan").unwrap();
     improve::record_signal(&c, "friction", "screen:today", "p", None, None, None, "approve button hard to find").unwrap();
     improve::record_signal(&c, "friction", "screen:today", "q", None, None, None, "").unwrap();
+    improve::record_signal(&c, "error", "tool:query_company_db", "q", None, None, None, "").unwrap();
+    improve::record_signal(&c, "retry", "chat", "q", None, None, None, "").unwrap();
     improve::advance(&c, &id).unwrap();
     let r = improve::weekly_report(&c, records::now_millis());
     assert_eq!(r["adopted"], 1);
@@ -311,6 +313,8 @@ fn the_weekly_page_comes_only_from_the_log_and_the_signals() {
     assert_eq!(r["friction"][0]["count"], 2);
     let text = r["text"].as_str().unwrap();
     assert!(text.contains("modeled") && text.contains("You can undo it") && text.contains("Still rough: friction: screen:today (2 times)"), "{text}");
+    // What the machine noticed about itself reads in a person's words, never as tool names.
+    assert!(text.contains("Along the way: 1 step failed, 1 request was stopped or asked again.") && !text.contains("tool:") && !text.contains("retry: chat"), "{text}");
     // A signal with a secret in its note keeps the fact and drops the note.
     improve::record_signal(&c, "bug", "x", "p", None, None, None, "key sk-abcdefghijklmnopqrstuvwxyz0123456789").unwrap();
     assert!(!std::fs::read_to_string(c.data_dir.join("company/improve/signals.jsonl")).unwrap().contains("sk-abc"));

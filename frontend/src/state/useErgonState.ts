@@ -67,7 +67,7 @@ import {
   type UiCard,
   type UiCardActionPayload,
 } from "@/lib/v050";
-import { answerAfterCutOff } from "@/lib/cutOff";
+import { answerAfterCutOff, mayHaveRun } from "@/lib/cutOff";
 import { visibleStreamText } from "../lib/streamText";
 import { openSharedStream } from "../lib/sharedStream";
 import { announce } from "@/lib/announce";
@@ -206,6 +206,7 @@ export function useErgonState() {
   const [attachments, setAttachments] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const finishedRuns = useRef(new Set<string>());
   const [runStartedMs, setRunStartedMs] = useState<number>(0);
 
   // Live streaming thoughts & tool activity
@@ -576,10 +577,23 @@ export function useErgonState() {
       upsertCardInMessages(d.card as UiCard, typeof d.message_id === "string" ? d.message_id : undefined);
     };
 
-    // Answered somewhere else (Today, a phone): update the card if this chat holds it, and add nothing if not.
+    // The bootstrap carries the main chat only: a side chat reads its own saved answer, or it never shows.
+    const rereadChat = () => {
+      void loadBootstrap();
+      const id = threadIdRef.current;
+      if (id !== "main") {
+        void call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`).then((t) => {
+          if (t.ok && threadIdRef.current === id) setMessages((prev) => savedChatMessages(t.data.messages ?? []).map((m, i) => (prev[i]?.role === m.role ? { ...m, id: prev[i]!.id } : m)));
+        });
+      }
+    };
+
+    // Answered somewhere else (Today, a phone): update the card if this chat holds it, then read the chat again.
     const handleUiCardSettled = (ev: MessageEvent) => {
       const card = parseData(ev)?.card as UiCard | undefined;
       if (card) setMessages((prev) => prev.map((m) => (m.cards?.some((c) => c.id === card.id) ? { ...m, cards: m.cards.map((c) => (c.id === card.id ? card : c)) } : m)));
+      // Answered here or on another device: the chat also holds what happened ("Sent to ...") and the summary's new state.
+      if (card?.kind === "PermissionGateCard" && card.status !== "pending") rereadChat();
     };
 
     const handleSwarmBoardMsg = (ev: MessageEvent) => {
@@ -675,6 +689,7 @@ export function useErgonState() {
 
     const handleRunFinished = (ev: MessageEvent) => {
       const d = parseData(ev);
+      if (typeof d?.run_id === "string") finishedRuns.current.add(d.run_id);
       if (d && elsewhere(d)) return;
       setBusy(false);
       setActiveRunId(null);
@@ -695,14 +710,7 @@ export function useErgonState() {
         toast.error(text.length > 220 ? `${text.slice(0, 217)}…` : text);
         announce(`Task could not finish: ${text}`);
       }
-      void loadBootstrap();
-      // The bootstrap carries the main chat only: a side chat reads its own saved answer, or it never shows.
-      const id = threadIdRef.current;
-      if (id !== "main") {
-        void call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`).then((t) => {
-          if (t.ok && threadIdRef.current === id) setMessages((prev) => savedChatMessages(t.data.messages ?? []).map((m, i) => (prev[i]?.role === m.role ? { ...m, id: prev[i]!.id } : m)));
-        });
-      }
+      rereadChat();
     };
 
     const connect = async () => {
@@ -821,9 +829,9 @@ export function useErgonState() {
         });
       }
 
-      // No reply from Ergon itself (link dropped, or the proxy answered for a restarting server).
-      if (!res.ok && (res.status === 0 || (res.status >= 502 && res.status <= 504) || (res.status === 404 && !res.error))) {
-        setThoughts((prev) => prev.map((t) => ({ ...t, text: "The connection dropped. Checking on it..." })));
+      // Before "send that again", look in the chat: the server may have this ask, working or already answered in its own words.
+      if (!res.ok && mayHaveRun(res)) {
+        if (res.status !== 500) setThoughts((prev) => prev.map((t) => ({ ...t, text: "The connection dropped. Checking on it..." })));
         const chat = await answerAfterCutOff(
           async () => {
             const r = await call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(threadId)}`);
@@ -833,9 +841,15 @@ export function useErgonState() {
           messages.filter((m) => m.role === "user" && m.content === text).length,
         );
         if (chat) {
+          if (threadIdRef.current !== threadId) return; // the person moved to another chat meanwhile
           setMessages(savedChatMessages(chat));
           setBusy(false);
           setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+          // Nothing typed is lost: where Ergon's own words ask for a resend, the ask goes back in the box.
+          if (/send your request again/i.test(chat[chat.length - 1]?.content ?? "")) {
+            if (!textOverride) setDraft((cur) => cur || text);
+            setAttachments((cur) => (cur.length ? cur : sentAttachments));
+          }
           return;
         }
       }
@@ -988,7 +1002,7 @@ export function useErgonState() {
         // A key typed into a sign-in card: the agent picks the task back up, no need to ask again.
         if (payload.action === "submit" && r.data.card?.kind === "SetupWizardCard" && r.data.card.status === "connected") setSignedBack(true);
         // The server rewrites the "not deleted yet" note once settled; reload to show it.
-        if (payload.action === "approve" || payload.action === "deny") {
+        if (payload.action === "approve" || payload.action === "deny" || payload.action === "revise") {
           void loadBootstrap();
           // The bootstrap carries the main chat only: a side chat is read again so what happened shows there too.
           const id = threadIdRef.current;
@@ -1220,6 +1234,17 @@ export function useErgonState() {
     threadIdRef.current = id;
     setThreadId(id);
     setMessages(savedChatMessages(r.data.messages ?? []));
+    // The spinner and Stop belong to one chat: show this chat's own run, if it has one, and never the last one's.
+    setBusy(false);
+    setActiveRunId(null);
+    setThoughts([]);
+    const s = await call<{ runs?: { thread_id?: string; run_id: string; started_ms: number }[] }>("/api/runs/status");
+    const live = s.ok ? s.data.runs?.find((x) => x.thread_id === id && !finishedRuns.current.has(x.run_id)) : undefined;
+    if (live && threadIdRef.current === id) {
+      setBusy(true);
+      setActiveRunId(live.run_id);
+      setRunStartedMs(live.started_ms);
+    }
   }, []);
   const newChat = useCallback(async () => {
     const r = await call<{ id?: string }>("/api/threads", { method: "POST", body: {} });

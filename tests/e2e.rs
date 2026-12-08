@@ -2150,11 +2150,43 @@ fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
     let (status, body) = http(port, "GET", "/api/site/preview/", None);
     assert_eq!((status, body.as_str()), (200, "<h1>Hello Harbor</h1>"), "a folder shows its index page");
     assert_eq!(http(port, "GET", "/api/site/preview/css/a.css", None).0, 200);
+    // A real site links from "/": those stay inside the preview; links to other hosts are left alone.
+    std::fs::write(site.join("links.html"), r#"<link href="/css/a.css"><img src="//cdn.test/x.png"><a href="/">home</a>"#).unwrap();
+    let (_, body) = http(port, "GET", "/api/site/preview/links.html", None);
+    assert_eq!(body, r#"<link href="/api/site/preview/css/a.css"><img src="//cdn.test/x.png"><a href="/api/site/preview/">home</a>"#);
+    std::fs::write(site.join("css").join("b.css"), "a{src:url(/f.woff2)} b{background:url('/b.png')}").unwrap();
+    let (_, body) = http(port, "GET", "/api/site/preview/css/b.css", None);
+    assert_eq!(body, "a{src:url(/api/site/preview/f.woff2)} b{background:url('/api/site/preview/b.png')}");
+    std::fs::write(site.join("about.html"), "<h1>About</h1>").unwrap();
+    let (status, body) = http(port, "GET", "/api/site/preview/about", None);
+    assert_eq!((status, body.as_str()), (200, "<h1>About</h1>"), "a link that leaves .html off finds the page");
     for evil in ["../secret.txt", "..%2Fsecret.txt", "css/../../secret.txt", ".git/config"] {
         let (status, body) = http(port, "GET", &format!("/api/site/preview/{evil}"), None);
         assert!(status == 403 || status == 404, "{evil} must not be served: {status} {body}");
         assert!(!body.contains("private"), "{evil}");
     }
+
+    // With a sign-in, a page's styles only load if it may send the cookie: it keeps Ergon's origin and runs no scripts.
+    assert!(http_cookie(port, "GET", "/api/site/preview/index.html", None, None).1.contains("sandbox allow-scripts allow-forms\r\n"));
+    let (status, raw, body) = http_cookie(port, "POST", "/api/auth/setup", Some(r#"{"username":"owner","password":"Preview-Test-Pass-1"}"#), None);
+    assert_eq!(status, 201, "{body}");
+    // Session ids are case-sensitive, so take this one as sent.
+    let cookie = raw[raw.find("ergon_session=").unwrap()..].split(';').next().unwrap().to_string();
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["user"]["person_id"].as_str().unwrap().to_string();
+    let mine = root.join("data/people").join(id).join("workspace/website");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(mine.join("index.html"), "<h1>Mine</h1>").unwrap();
+    std::fs::write(mine.join("logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+    for page in ["index.html", "logo.svg"] {
+        let (status, raw, _) = http_cookie(port, "GET", &format!("/api/site/preview/{page}"), None, Some(&cookie));
+        assert_eq!(status, 200, "{raw}");
+        assert!(raw.contains("sandbox allow-same-origin\r\n"), "{raw}");
+    }
+    // Someone without a website of their own sees the company's, not a broken frame.
+    std::fs::remove_dir_all(&mine).unwrap();
+    let (status, _, body) = http_cookie(port, "GET", "/api/site/preview/index.html", None, Some(&cookie));
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello Harbor</h1>"));
+    assert!(http_cookie(port, "GET", "/api/site/status", None, Some(&cookie)).2.contains("\"exists\":true"));
 }
 
 /// A strict workspace still asks before every delete; the tests of the

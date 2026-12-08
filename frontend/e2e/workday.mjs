@@ -107,7 +107,7 @@ try {
     const composer = await m.locator("#composer-input").boundingBox();
     return { pass: box.y > 0 && box.y + box.height < composer.y, detail: `answer ${Math.round(box.y)} to ${Math.round(box.y + box.height)}, composer at ${Math.round(composer.y)}` };
   });
-  await mctx.close();
+  // His office screen stays open while he answers from the phone.
 
   // ---- Marcus on his phone at a job site, dark mode ----
   const { ctx: pctx, p: phone } = await open({ phone: true, dark: true });
@@ -124,6 +124,11 @@ try {
     await shot(phone, "06-phone-approved");
     return true;
   });
+  await step("the screen left open on his desk shows what happened, without a reload", async () => {
+    await m.locator('[aria-label^="Approval request:"]').filter({ hasText: "Approved" }).first().waitFor({ timeout: 15000 });
+    return (await m.getByRole("button", { name: "Yes, go ahead" }).count()) === 0;
+  });
+  await mctx.close();
   await step("from his phone Marcus asks IT for help and the form is clean afterwards", async () => {
     await phone.getByRole("button", { name: /menu|navigation/i }).first().click();
     await phone.getByText("Need help", { exact: true }).first().click();

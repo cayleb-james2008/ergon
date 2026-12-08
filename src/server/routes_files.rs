@@ -1,5 +1,31 @@
 use super::*;
 
+/// A site links from "/", which inside Ergon is Ergon itself: keep those links in the preview.
+// shortcut: covers href, src, poster and url(); add srcset when a site needs it.
+fn keep_links_in_preview(mut text: String) -> String {
+    const INSIDE: &str = "api/site/preview/";
+    for open in ["href=\"/", "src=\"/", "poster=\"/", "href='/", "src='/", "url(/", "url(\"/", "url('/"] {
+        let mut parts = text.split(open);
+        let mut out = parts.next().unwrap_or("").to_string();
+        for rest in parts {
+            out.push_str(open);
+            // "//host/…" is another site; an already rewritten link stays as it is.
+            if !rest.starts_with('/') && !rest.starts_with(INSIDE) {
+                out.push_str(INSIDE);
+            }
+            out.push_str(rest);
+        }
+        text = out;
+    }
+    text
+}
+
+/// Where the website to show lives: the person's own folder, or the company's until they have one.
+fn website_home<'a>(root_cfg: &'a Config, runtime: &'a PersonRuntime) -> &'a std::path::Path {
+    let mine = &runtime.cfg.workspace_dir;
+    if mine.join("website").exists() { mine } else { &root_cfg.workspace_dir }
+}
+
 /// Routes workspace file listing/content/upload/export, file history/restore, and audit bundles.
 pub(super) fn try_route_files_and_audit(
     stream: &mut ConnStream,
@@ -9,7 +35,6 @@ pub(super) fn try_route_files_and_audit(
     runtime: &Arc<PersonRuntime>,
 ) -> Option<std::io::Result<()>> {
     let root_cfg = &state.cfg;
-    let _ = root_cfg;
     Some(match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/files/history") => {
             let rel = query_param(&req.query, "path").unwrap_or_default();
@@ -824,9 +849,9 @@ pub(super) fn try_route_files_and_audit(
                 );
             })
         }
-        // The website the agent is editing, shown inside Ergon. The page runs sandboxed (no access to the app).
+        // The website the agent is editing, shown inside Ergon. The page runs sandboxed: its scripts never reach the app.
         ("GET", "/api/site/status") => {
-            let dir = runtime.cfg.workspace_dir.join("website");
+            let dir = website_home(root_cfg, runtime).join("website");
             let exists = dir.join("index.html").is_file();
             respond_json(stream, 200, &json!({ "exists": exists, "preview": "/api/site/preview/index.html" }))
         }
@@ -841,7 +866,12 @@ pub(super) fn try_route_files_and_audit(
             {
                 return Some(respond_err(stream, 403, "path escapes the website"));
             }
-            let full = match sandbox_path_resolving(&runtime.cfg.workspace_dir, &format!("website/{rel}"), true) {
+            // A site's own links often leave ".html" off ("/about").
+            let home = website_home(root_cfg, runtime);
+            let page = format!("{rel}.html");
+            let bare = !rel.rsplit('/').next().unwrap_or("").contains('.');
+            let rel = if bare && home.join("website").join(&page).is_file() { page } else { rel };
+            let full = match sandbox_path_resolving(home, &format!("website/{rel}"), true) {
                 Ok(p) => p,
                 Err(e) => return Some(respond_err(stream, 403, &e)),
             };
@@ -865,6 +895,13 @@ pub(super) fn try_route_files_and_audit(
                 "txt" => "text/plain; charset=utf-8",
                 _ => "application/octet-stream",
             };
+            let bytes = match std::str::from_utf8(&bytes) {
+                Ok(text) if matches!(ext.as_str(), "html" | "htm" | "css") => keep_links_in_preview(text.to_string()).into_bytes(),
+                _ => bytes,
+            };
+            // With a sign-in, the page's own styles and pictures load only if it may send the cookie. It then keeps
+            // Ergon's origin, so it runs no scripts or forms at all.
+            let sandbox = if state.auth.is_enforced(state.tls.is_some(), state.network_exposed) { "sandbox allow-same-origin" } else { "sandbox allow-scripts allow-forms" };
             respond_bytes(
                 stream,
                 200,
@@ -873,7 +910,7 @@ pub(super) fn try_route_files_and_audit(
                 &[
                     ("X-Content-Type-Options", "nosniff".to_string()),
                     ("X-Frame-Options", "SAMEORIGIN".to_string()),
-                    ("Content-Security-Policy", "sandbox allow-scripts allow-forms".to_string()),
+                    ("Content-Security-Policy", sandbox.to_string()),
                     ("Cross-Origin-Resource-Policy", "cross-origin".to_string()),
                     ("Cache-Control", "no-store".to_string()),
                 ],

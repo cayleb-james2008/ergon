@@ -1436,15 +1436,14 @@ fn dsml_call(s: &str) -> Option<Value> {
         };
         return (!list.is_empty()).then(|| json!({ "calls": list }));
     }
-    // parameter name="tool" beside parameter name="args": the call as it was meant.
-    if let (Some(t), Some(a)) = (args.get("tool").and_then(|v| v.as_str()), args.get("args").and_then(|v| v.as_object())) {
+    // parameter name="args" (or "_raw") holding the whole argument object: those are the arguments.
+    let whole = args.get("args").or_else(|| args.get("_raw")).and_then(|v| v.as_object()).cloned();
+    // parameter name="tool" beside it: the call as it was meant.
+    if let (Some(t), Some(a)) = (args.get("tool").and_then(|v| v.as_str()), &whole) {
         return Some(json!({ "tool": t, "args": a }));
     }
-    // parameter name="args" holding the whole argument object: those are the arguments.
-    if args.len() == 1 {
-        if let Some(inner) = args.get("args").and_then(|v| v.as_object()).cloned() {
-            args = inner;
-        }
+    if let (1, Some(inner)) = (args.len(), whole) {
+        args = inner;
     }
     (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
 }
@@ -1617,6 +1616,8 @@ mod tests {
         assert_eq!((m["calls"][0]["tool"].as_str(), m["calls"][1]["args"]["path"].as_str()), (Some("list_dir"), Some("b")));
         let c = parse_model_reply("<｜DSML｜invoke name=\"x\"><｜DSML｜parameter name=\"tool\" string=\"true\">query_table</｜DSML｜parameter><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
         assert_eq!((c["tool"].as_str(), c["args"]["path"].as_str()), (Some("query_table"), Some("a.xlsx")));
+        let r = parse_model_reply("<｜DSML｜invoke name=\"run_experiments\"><｜DSML｜parameter name=\"_raw\">{\"ideas\":[\"a\"]}</｜DSML｜parameter><｜DSML｜parameter name=\"tool\" string=\"true\">growth_loop</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!((r["tool"].as_str(), r["args"]["ideas"][0].as_str()), (Some("growth_loop"), Some("a")));
     }
 
     #[test]

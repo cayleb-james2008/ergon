@@ -1,6 +1,6 @@
 // thinking.mjs: the live "Thinking" line shows what is about to be done, never the model talking to itself.
 import { report } from "./fixture.mjs";
-import { thinkingLine } from "../src/lib/thinking.ts";
+import { collapseRepeats, thinkingLine } from "../src/lib/thinking.ts";
 
 const said = (raw, want) => ({ pass: thinkingLine(raw) === want, raw, got: thinkingLine(raw) });
 const checks = [
@@ -13,5 +13,9 @@ const checks = [
   said("Note the previous assistant turn had weird formatting. ", ""),
   said("I should check what the user meant. ", ""),
 ];
+// The same step over and over is one line with a count, keeping the newest; a different step in between starts again.
+const rows = collapseRepeats([{ id: 1, text: "Searching" }, { id: 2, text: "Searching" }, { id: 3, text: "Reading" }, { id: 4, text: "Searching" }]);
+const shape = rows.map((r) => `${r.id}:${r.text}x${r.times}`).join(" ");
+checks.push({ pass: shape === "2:Searchingx2 3:Readingx1 4:Searchingx1", raw: "repeats", got: shape });
 for (const c of checks) if (!c.pass) console.log(`FAIL ${JSON.stringify(c.raw)} -> ${JSON.stringify(c.got)}`);
 report("thinking", checks);

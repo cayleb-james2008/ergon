@@ -570,3 +570,10 @@ mod unix_deploy_tests {
         );
     }
 }
+
+#[test]
+fn the_company_server_image_builds_its_own_screens() {
+    // A release is tagged before assets/ on main is rebuilt, so an image built from a tag must not take the committed copy.
+    let recipe = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Dockerfile")).unwrap();
+    assert!(recipe.contains("npm run build") && recipe.contains("COPY --from=screens /src/assets ./assets") && !recipe.contains("COPY assets"), "{recipe}");
+}
