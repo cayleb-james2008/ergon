@@ -46,16 +46,22 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
         let Some(d) = ended else { continue };
         let approved = d["status"] == "approved";
         let outcome = d["outcome"].as_str().unwrap_or("").trim().to_string();
+        let settled_line = if approved && !outcome.is_empty() { outcome.clone() } else if approved { "You said yes.".to_string() } else { "You said no, so nothing was changed.".to_string() };
         for card in message["ui_cards"].as_array_mut().into_iter().flatten().filter(|c| c["kind"] == "SummaryCard") {
             card["status"] = json!(if approved { "Approved" } else { "Not approved" });
-            // A held message keeps its own text (the draft); only the status follows the record.
-            if d["kind"] == "connector_delivery" {
-                continue;
+            card["summary"] = json!(settled_line);
+            for f in card["fields"].as_array_mut().into_iter().flatten() {
+                if matches!(f["label"].as_str().map(|l| l.to_ascii_lowercase()).as_deref(), Some("state" | "status")) {
+                    f["value"] = json!(if approved { "Approved" } else { "Not approved" });
+                }
             }
-            card["summary"] = json!(if approved && !outcome.is_empty() { outcome.clone() } else if approved { "You said yes.".to_string() } else { "You said no, so nothing was changed.".to_string() });
             if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
                 card["title"] = json!(if approved { "Approved" } else { "Not approved" });
             }
+        }
+        // The agent's words were written while the yes was open. An IT request is fully told by its card and the record.
+        if message["role"] == "assistant" {
+            message["content"] = json!(if d["kind"] == "it_change" { settled_line } else { format!("{}\n\n{settled_line}", message["content"].as_str().unwrap_or("")).trim().to_string() });
         }
     }
 }
@@ -2355,8 +2361,13 @@ mod settled_card_tests {
         assert_eq!((c["status"].clone(), c["title"].clone(), c["summary"].clone()), (json!("Not approved"), json!("Not approved"), json!("You said no, so nothing was changed.")));
         write("approved");
         let mut t = thread();
+        t["messages"][0]["role"] = json!("assistant");
+        t["messages"][0]["content"] = json!("Filed, waiting on your yes.");
+        t["messages"][0]["ui_cards"][1]["fields"] = json!([{"label": "State", "value": "Filed, waiting for your yes"}]);
         show_settled_cards(&mut t, &dir);
         assert_eq!(t["messages"][0]["ui_cards"][1]["summary"], "Done. Erased.");
+        assert_eq!(t["messages"][0]["ui_cards"][1]["fields"][0]["value"], "Approved");
+        assert!(t["messages"][0]["content"].as_str().unwrap().ends_with("Done. Erased."));
         assert_eq!(t["messages"][1]["ui_cards"][0]["summary"], "Other", "cards of other messages are left alone");
     }
 }
