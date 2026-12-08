@@ -6,6 +6,9 @@ name: apps-proof
 # By hand only: it needs the AI key, takes about an hour and costs a few cents. Evidence goes to evidence/apps-kit/.
 on:
   workflow_dispatch:
+  push:
+    branches: [claude/project-thread-s1igmz]
+    paths: [".github/workflows/apps-proof.yml"]
 
 permissions:
   contents: read
