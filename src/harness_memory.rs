@@ -280,34 +280,40 @@ pub fn recall_lessons(
         return items;
     }
 
-    // Deterministic BM25 ranking
-    let docs: Vec<Vec<String>> = items
+    // BM25 with Harness²'s weights: a match on when a lesson applies counts for more than one in its name,
+    // and its name for more than its text.
+    let docs: Vec<HashMap<String, f64>> = items
         .iter()
-        .map(|l| tokenize(&format!("{} {} {} {} {}", l.domain, l.slug, l.cue, l.lesson, l.evidence)))
+        .map(|l| {
+            let mut tf = HashMap::new();
+            for (text, weight) in [(l.cue.clone(), 2.5), (format!("{} {}", l.domain, l.slug), 1.5), (l.lesson.clone(), 1.0)] {
+                for t in tokenize(&text) {
+                    *tf.entry(t).or_insert(0.0) += weight;
+                }
+            }
+            tf
+        })
         .collect();
     let n = docs.len() as f64;
-    let avgdl = (docs.iter().map(|d| d.len()).sum::<usize>() as f64 / n).max(1.0);
+    let lengths: Vec<f64> = docs.iter().map(|d| d.values().sum()).collect();
+    let avgdl = (lengths.iter().sum::<f64>() / n).max(1.0);
     let mut df: HashMap<&str, usize> = HashMap::new();
     let unique_q: HashSet<&str> = q_tokens.iter().map(String::as_str).collect();
     for term in &unique_q {
-        let count = docs
-            .iter()
-            .filter(|doc| doc.iter().any(|w| w == term))
-            .count();
-        df.insert(*term, count);
+        df.insert(*term, docs.iter().filter(|d| d.contains_key(*term)).count());
     }
 
-    let k1 = 1.5_f64;
+    let k1 = 1.2_f64;
     let b = 0.75_f64;
     let mut scored: Vec<(f64, ExperienceLesson)> = items
         .into_iter()
         .enumerate()
         .map(|(idx, lesson)| {
             let doc = &docs[idx];
-            let dl = doc.len().max(1) as f64;
+            let dl = lengths[idx].max(1.0);
             let mut bm25 = 0.0_f64;
             for term in &unique_q {
-                let tf = doc.iter().filter(|w| w.as_str() == *term).count() as f64;
+                let tf = doc.get(*term).copied().unwrap_or(0.0);
                 if tf <= 0.0 {
                     continue;
                 }
@@ -371,4 +377,23 @@ pub fn render_lessons_for_prompt(root_data_dir: &Path, task: Option<&str>) -> St
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn when_a_lesson_applies_counts_for_more_than_its_wording() {
+        let root = std::env::temp_dir().join(format!("ergon-lessons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("company")).unwrap();
+        let keep = |slug: &str, cue: &str, lesson: &str| {
+            record_lesson(&root, "a", &serde_json::json!({"slug": slug, "cue": cue, "lesson": lesson})).unwrap();
+        };
+        keep("one", "printing labels", "check the pallet first, then the pallet count");
+        keep("two", "a pallet arrives short", "photograph it before signing");
+        assert_eq!(recall_lessons(&root, "pallet", None, 5)[0].slug, "two");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

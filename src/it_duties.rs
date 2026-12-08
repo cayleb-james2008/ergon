@@ -17,7 +17,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use crate::{phish, Config, PeopleState};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Mutex, RwLock};
+use std::sync::RwLock;
 
 const DAY_MS: u64 = 86_400_000;
 const ACCESS_REVIEW_EVERY: u64 = 7 * DAY_MS;
@@ -26,8 +26,6 @@ const NEVER_SIGNED_IN_DAYS: u64 = 14;
 const STALE_KEY_DAYS: u64 = 90;
 const REPEAT_QUIET_DAYS: u64 = 7;
 const MAX_ADMINS: usize = 3;
-
-static LOCK: Mutex<()> = Mutex::new(());
 
 pub struct Ctx<'a> {
     pub root: &'a Config,
@@ -44,7 +42,7 @@ pub fn state(root: &Config) -> Value {
 }
 
 fn update_state(root: &Config, f: impl FnOnce(&mut Value)) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(path(root));
     let mut st = state(root);
     f(&mut st);
     if let Ok(bytes) = serde_json::to_vec_pretty(&st) {
@@ -130,11 +128,29 @@ pub(crate) fn post_finding(dir: &std::path::Path, title: &str, summary: &str, li
     )
 }
 
+/// Posts a finding card, unless the same findings are already waiting, were acknowledged, or were put off within the last week.
+/// `on_new` is told the summary of a card that was posted, so the admin's phone can ping.
+pub(crate) fn raise_finding(dir: &std::path::Path, title: &str, summary: &str, lines: &[String], fingerprint: &str, now: u64, on_new: impl FnOnce(&str)) {
+    let already = records::load_decisions(dir).iter().any(|d| {
+        d["kind"] == "it_finding"
+            && d["fingerprint"] == fingerprint
+            && match d["status"].as_str() {
+                Some("denied") => now.saturating_sub(d["resolved_ts"].as_u64().unwrap_or(0)) < REPEAT_QUIET_DAYS * DAY_MS,
+                _ => true,
+            }
+    });
+    if !already {
+        post_finding(dir, title, summary, lines, fingerprint);
+        on_new(summary);
+    }
+}
+
 /// Runs whatever is due. Returns the duties that ran, so the caller can say what happened.
 /// `notify` is told about each new card so the admin's phone can ping.
 pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
     let mut ran = Vec::new();
     crate::update_rings::duty(ctx, now, &mut notify);
+    crate::pc_inventory::duty(ctx, now, &mut notify);
     let last = state(ctx.root)["duties"]["access_review"]["last_run_ms"].as_u64().unwrap_or(0);
     if !ctx.auth.has_users() || now.saturating_sub(last) < ACCESS_REVIEW_EVERY {
         return ran;
@@ -147,19 +163,7 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
         let lines: Vec<String> = findings.iter().map(|f| f.line.clone()).collect();
         let summary = format!("Access review: {} thing{} to look at", lines.len(), if lines.len() == 1 { "" } else { "s" });
         for (pid, dir) in admin_dirs(ctx) {
-            // The same findings are not raised again while the card waits, after "Got it", or within a week of "Remind me later".
-            let already = records::load_decisions(&dir).iter().any(|d| {
-                d["kind"] == "it_finding"
-                    && d["fingerprint"] == fingerprint.as_str()
-                    && match d["status"].as_str() {
-                        Some("denied") => now.saturating_sub(d["resolved_ts"].as_u64().unwrap_or(0)) < REPEAT_QUIET_DAYS * DAY_MS,
-                        _ => true,
-                    }
-            });
-            if !already {
-                post_finding(&dir, "Worth a look: who has access", &summary, &lines, &fingerprint);
-                notify(&pid, &summary, &lines.join(". "));
-            }
+            raise_finding(&dir, "Worth a look: who has access", &summary, &lines, &fingerprint, now, |_| notify(&pid, &summary, &lines.join(". ")));
         }
     }
     update_state(ctx.root, |st| {
@@ -256,8 +260,8 @@ pub fn settle(root: &Config, decision: &Value, approve: bool) -> Option<String> 
 // Coverage
 // ---------------------------------------------------------------------------
 
-/// What Box Health says about two IT areas, from what the duties have really done.
-pub fn coverage(data_dir: &std::path::Path, now: u64) -> [(&'static str, &'static str, String); 2] {
+/// What Box Health says about three IT areas, from what the duties have really done.
+pub fn coverage(data_dir: &std::path::Path, now: u64) -> [(&'static str, &'static str, String); 3] {
     let root = &Config { data_dir: data_dir.to_path_buf(), workspace_dir: data_dir.join("workspace"), memory_path: data_dir.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
     let st = state(root);
     let inbox_on = crate::desk::inbox::status(root)["enabled"] == true;
@@ -279,7 +283,7 @@ pub fn coverage(data_dir: &std::path::Path, now: u64) -> [(&'static str, &'stati
             days_since(now, t), a["findings"].as_u64().unwrap_or(0))),
         None => ("Accounts and access", "partly", "Admins add people, reset passwords and turn accounts off, and joiner and leaver changes need one approval. The weekly access review has not run yet. Ergon cannot see accounts inside Microsoft, Google or other apps.".to_string()),
     };
-    [access, mail]
+    [access, mail, crate::pc_inventory::coverage(data_dir, now)]
 }
 
 #[cfg(test)]
@@ -291,7 +295,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ergon-duties-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let cfg = Config { data_dir: root.clone(), workspace_dir: root.join("w"), memory_path: root.join("m.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
-        let [access, mail] = coverage(&cfg.data_dir, now_millis());
+        let [access, mail, pcs] = coverage(&cfg.data_dir, now_millis());
+        assert_eq!(pcs.1, "partly");
         assert_eq!(access.1, "partly");
         assert_eq!(mail.1, "not_covered");
     }

@@ -1109,9 +1109,7 @@ impl SwarmHandle {
                                     m.state = "waiting".to_string();
                                     m.wait_since = m.wait_since.max(max_handled);
                                     m.last_read_seq = m.last_read_seq.max(max_handled);
-                                    if let Err(ref e) = turn_res {
-                                        m.last_error = Some(truncate(e, 400));
-                                    }
+                                    m.last_error = turn_res.as_ref().err().map(|e| truncate(e, 400));
                                     Some(m.clone())
                                 } else {
                                     None

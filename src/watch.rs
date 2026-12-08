@@ -13,15 +13,6 @@ const DRILL_EVERY_MS: u64 = 7 * DAY_MS;
 const DRILL_SAMPLE: usize = 49;
 /// Bumped when the drill proves more than before; a green answer from an older drill is not trusted.
 const DRILL_V: u64 = 2;
-/// The data folders being drilled right now: one drill at a time in each.
-static DRILLING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-struct Drilling(PathBuf);
-impl Drop for Drilling {
-    fn drop(&mut self) {
-        DRILLING.lock().unwrap_or_else(|p| p.into_inner()).retain(|d| *d != self.0);
-    }
-}
 
 pub struct Inputs {
     pub data_dir: PathBuf,
@@ -86,13 +77,11 @@ pub fn run_restore_test(data_dir: &Path, now: u64) {
     if (prior["ok"] == true && prior["v"] == DRILL_V && age < DRILL_EVERY_MS) || kept_red {
         return;
     }
-    let _one_at_a_time = {
-        let mut busy = DRILLING.lock().unwrap_or_else(|p| p.into_inner());
-        if busy.iter().any(|d| d == data_dir) {
-            return;
-        }
-        busy.push(data_dir.to_path_buf());
-        Drilling(data_dir.to_path_buf())
+    let drilling = crate::tools::path_lock(&data_dir.join("watch-restore.lock"));
+    let _one_at_a_time = match drilling.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(_) => return,
     };
     let scratch = data_dir.join(format!("watch-restore-{now}"));
     let budget = disk_free(data_dir).map_or(1 << 30, |(free, _)| free / 4);
@@ -142,13 +131,13 @@ fn restore_check(data_dir: &Path, now: u64) -> Value {
 }
 
 #[cfg(unix)]
-fn disk_free(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn disk_free(path: &Path) -> Option<(u64, u64)> {
     let c = std::ffi::CString::new(path.to_str()?).ok()?;
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| (s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64))
 }
 #[cfg(windows)]
-fn disk_free(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn disk_free(path: &Path) -> Option<(u64, u64)> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -159,7 +148,7 @@ fn disk_free(path: &Path) -> Option<(u64, u64)> {
     (unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, &mut any) } != 0).then_some((free, total))
 }
 #[cfg(not(any(unix, windows)))]
-fn disk_free(_: &Path) -> Option<(u64, u64)> {
+pub(crate) fn disk_free(_: &Path) -> Option<(u64, u64)> {
     None
 }
 
@@ -290,7 +279,7 @@ fn tlv(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
 }
 
 /// When the certificate in this PEM file stops being valid, in ms since 1970.
-fn cert_expiry_ms(pem: &str) -> Option<u64> {
+pub(crate) fn cert_expiry_ms(pem: &str) -> Option<u64> {
     let body: String = pem.lines().skip_while(|l| !l.starts_with("-----BEGIN CERT")).skip(1).take_while(|l| !l.starts_with("-----")).collect();
     let der = tripwire::base64_decode(&body)?;
     let (_, cert, _) = tlv(&der)?;
@@ -448,7 +437,7 @@ const IT_DESK: [(&str, &str, &str); 8] = [
     ("Updates and patching", "partly", "Ergon updates itself and puts the old version back if a new one will not start or does not answer (tested on Windows and Linux). Free disk and memory are watched on Windows and Linux. The operating system underneath is not patched by Ergon."),
     ("Accounts and access", "partly", "Admins add people, reset passwords, turn accounts off, and failed sign-ins are throttled and watched."),
     ("Onboarding and offboarding", "partly", "One approval sets up a new person (account, starter agent set, mail directory) or shuts a leaver down (sessions, keys, saved sign-ins, files and mail handed over, undo window). Ergon cannot remove access inside Microsoft, Google or other outside apps, or enroll a PC for them."),
-    ("Device and software inventory", "partly", "Enrolled PCs are listed with their status. Installed software and patch levels are not collected."),
+    ("Device and software inventory", "partly", "Enrolled PCs report their software, waiting updates, disk space and certificates, and Ergon installs updates after one approval and checks afterwards."),
     ("Email and phishing safety", "not_covered", "Turn on mail routing and Ergon checks new mail in connected mailboxes for fakes."),
     ("Help requests", "partly", "Support tickets are triaged and a solver can fix some on connected PCs. There is no service-level tracking."),
     ("Key and secret health", "partly", "Employee AI keys are tested and flagged when broken. Admins are reminded until the recovery code that unlocks saved passwords in a backup is written down. Other stored passwords and keys are not tracked for expiry."),

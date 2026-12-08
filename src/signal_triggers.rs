@@ -12,9 +12,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
-static SIGNAL_LOCK: Mutex<()> = Mutex::new(());
 static SIGNAL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub const SUPPORTED_SIGNALS: &[&str] = &[
@@ -124,8 +122,9 @@ impl SignalEvent {
     }
 }
 
-fn with_signal_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = SIGNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+/// One lock per company, held on its rules file; the events file only changes while it is held.
+fn with_signal_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(signal_rules_path(root_data_dir));
     f()
 }
 
@@ -212,7 +211,7 @@ fn clean_text(field: &str, raw: &str, max_len: usize) -> Result<String, String> 
 }
 
 pub fn list_rules_and_events(root_data_dir: &Path) -> (Vec<SignalRule>, Vec<SignalEvent>) {
-    with_signal_lock(|| {
+    with_signal_lock(root_data_dir, || {
         let rules = load_rules_unlocked(root_data_dir);
         let events = load_events_unlocked(root_data_dir);
         (rules, events)
@@ -269,7 +268,7 @@ pub fn create_rule(
         last_triggered_ms: None,
     };
 
-    with_signal_lock(|| {
+    with_signal_lock(root_data_dir, || {
         let mut rules = load_rules_unlocked(root_data_dir);
         rules.push(rule.clone());
         save_rules_unlocked(root_data_dir, &rules)?;
@@ -291,7 +290,7 @@ pub fn emit_signal(
     let summary_low = summary.to_ascii_lowercase();
     let payload_low = payload.to_string().to_ascii_lowercase();
 
-    with_signal_lock(|| {
+    with_signal_lock(root_data_dir, || {
         let now_ms = now_millis();
         let mut rules = load_rules_unlocked(root_data_dir);
         let mut matched = Vec::new();

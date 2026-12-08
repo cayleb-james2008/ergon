@@ -50,9 +50,13 @@ export function SetupWizardCard({
       </div>
 
       <p className="mt-1 text-sm text-ink-2">
-        {connected
-          ? `${scrubUserText(card.app_name)} is connected. Ask again and your agent can use it.`
-          : "Sign in once with your work account and your agent can finish this."}
+        {card.auth_kind === "api_key"
+          ? connected
+            ? "Saved. Your agent is carrying on with what you asked."
+            : "Paste it once and your agent can finish this. It never goes in the chat."
+          : connected
+            ? `${scrubUserText(card.app_name)} is connected. Ask again and your agent can use it.`
+            : "Sign in once with your work account and your agent can finish this."}
       </p>
 
       {!connected && !dismissed && (

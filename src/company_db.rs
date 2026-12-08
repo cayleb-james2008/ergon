@@ -775,10 +775,16 @@ pub fn query_company_db(
 
     match table_norm.as_str() {
         "people" => {
+            // Whether an account is turned off is for administrators only: it is how "who was shut down?" gets its answer.
+            let off: Vec<String> = if role.is_admin() {
+                crate::auth::AuthStore::load(root_data_dir).list_users().iter().filter(|u| u.disabled).map(|u| u.person_id.clone()).collect()
+            } else {
+                Vec::new()
+            };
             let rows: Vec<Value> = people
                 .people
                 .iter()
-                .map(|p| json!({ "id": p.id, "name": p.name, "role": p.role }))
+                .map(|p| if off.contains(&p.id) { json!({ "id": p.id, "name": p.name, "role": p.role, "account": "turned off" }) } else { json!({ "id": p.id, "name": p.name, "role": p.role }) })
                 .collect();
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "people", "total": total, "limit": limit, "rows": rows }))
@@ -837,6 +843,18 @@ pub fn query_company_db(
         "imports" | "imported" => {
             let (total, rows) = crate::import::query(root_data_dir, role, &table_norm, q, limit)?;
             Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
+        }
+        // What every company PC reported, and why each is behind: for the IT desk's agent, administrators only.
+        "pcs" => {
+            if !role.is_admin() {
+                return Err((403, "forbidden: only an administrator can see what is on the company's PCs".to_string()));
+            }
+            let (names, now): (Vec<(String, String)>, u64) = (people.people.iter().map(|p| (p.id.clone(), p.name.clone())).collect(), crate::records::now_millis());
+            // Whoever asks gets what the PCs last said; any report older than half an hour is renewed for the next question.
+            let asked_again = crate::pc_inventory::refresh_stale(root_data_dir, now, 30 * 60_000);
+            let (total, rows) = filter_and_cap(crate::pc_inventory::rows(root_data_dir, now, &names), q, limit);
+            Ok(json!({ "table": "pcs", "total": total, "limit": limit, "rows": rows, "refreshing": asked_again,
+                "note": "One row per enrolled PC, from its own latest report (last_report says how old; refreshing PCs will have newer numbers in a minute). behind_because lists the reasons in plain words. Names of apps and updates come from the PCs themselves." }))
         }
         // The office desk: the same mail and quote cases this person sees on screen.
         "mail" | "waiting" => {
@@ -934,7 +952,7 @@ pub fn query_company_db(
         _ => Err((
             400,
             format!(
-                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, mail, imports, imported, or summary"
+                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, mail, imports, imported, pcs, or summary"
             ),
         )),
     }
