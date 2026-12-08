@@ -15,7 +15,6 @@ use crate::{import, shared_files, Config};
 use serde_json::json;
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Mutex;
 
 pub const CATEGORIES: [&str; 12] = [
     "Customers & contacts", "Quotes & estimates", "Orders & purchasing", "Invoices & payments",
@@ -24,7 +23,10 @@ pub const CATEGORIES: [&str; 12] = [
 ];
 const BATCH: usize = 10;
 
-static RUNNING: Mutex<()> = Mutex::new(());
+/// One filing run at a time for a company, never for the whole process.
+fn running_path(root: &Path) -> std::path::PathBuf {
+    root.join("company").join("filing.run")
+}
 
 /// A category from a name as a person or model might write it ("customers", "Invoices and payments").
 pub fn pick(raw: &str) -> Option<&'static str> {
@@ -186,7 +188,7 @@ fn put(root: &Path, it: &Item, category: &str, by: &str) {
 
 /// Files everything waiting, now (one run at a time).
 pub fn sweep(cfg: &Config, root: &Path) -> usize {
-    let _g = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(running_path(root));
     run(cfg, root)
 }
 
@@ -196,7 +198,9 @@ pub fn kick(cfg: &Config, root: &Path) {
     let (cfg, root) = (cfg.clone(), root.to_path_buf());
     std::thread::spawn(move || {
         name_new(&root);
-        if let Ok(_g) = RUNNING.try_lock() {
+        let lock = crate::tools::path_lock(&running_path(&root));
+        let free = lock.try_lock();
+        if free.is_ok() {
             run(&cfg, &root);
         }
     });
