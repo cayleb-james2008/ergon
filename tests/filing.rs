@@ -230,5 +230,5 @@ fn the_agent_tool_lists_categories_and_files_on_request() {
     let kept = ask(json!({"action": "write", "path": "x.txt", "content": "x", "category": "..."})).unwrap();
     assert!(kept["saved"]["category"].is_null(), "{kept}");
     filing::sweep(&cfg, &root);
-    assert_eq!(category_of(&root, Role::Admin, "x.txt"), "Reports & notes", "Ergon filed it, nobody locked it");
+    assert_eq!(category_of(&root, Role::Admin, "x.txt"), "Other", "Ergon filed it by name (this box has no model), nobody locked it");
 }

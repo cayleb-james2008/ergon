@@ -43,13 +43,15 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
   const [own, setQ] = useState("");
   const tries = useRef(0);
   const keep = useRef<{ attr: string; value: string } | null>(null);
+  const latest = useRef(0);
   const [wide, setWide] = useState<string[]>([]);
   const q = query ?? own;
   const pick = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
+    const mine = ++latest.current;
     const r = await call<{ files?: CompanyFile[]; tables?: Table[]; categories?: string[]; removed?: Removed[] }>(`/api/company/files?q=${encodeURIComponent(q.trim())}`);
-    if (!r.ok) return;
+    if (!r.ok || mine !== latest.current) return; // an older answer arriving late must not undo a newer search
     setFiles(r.data.files ?? []);
     setTables(r.data.tables ?? []);
     setCategories(r.data.categories ?? []);
