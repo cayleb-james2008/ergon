@@ -112,6 +112,8 @@ pub use server::{
 };
 pub mod skill_catalog;
 pub mod skills;
+pub mod space_device;
+pub mod space_events;
 pub mod space_files;
 pub mod spaces;
 pub mod sse;
@@ -1458,6 +1460,7 @@ impl Store {
             "threads": self.threads.iter().map(thread_to_json).collect::<Vec<_>>(),
         });
         let _ = atomic_write_bytes(path, v.to_string().as_bytes());
+        space_events::saved(path);
     }
 }
 
@@ -2677,6 +2680,11 @@ fn unseen_figures(summary: &str, seen: &str, tools: &str) -> Vec<String> {
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
+/// A file on the person's own computer is cited by its file name, not by its whole path.
+fn source_label(n: &str) -> &str {
+    if n.starts_with(['/', '~']) || n.as_bytes().get(1) == Some(&b':') { n.rsplit(['/', '\\']).next().unwrap_or(n) } else { n }
+}
+
 fn with_sources(mut summary: String, ledger: &WriteLedger) -> String {
     // A model copies this line from earlier answers, internal app id and all: drop it and write the real one.
     if let Some((body, line)) = summary.rsplit_once("\n\nFrom: ") {
@@ -2698,7 +2706,7 @@ fn with_sources(mut summary: String, ledger: &WriteLedger) -> String {
     // The ones the answer speaks of; when it names none, the first few that were opened.
     let low = summary.to_lowercase();
     let spoken = |n: &str| {
-        let n = n.to_lowercase();
+        let n = source_label(n).to_lowercase();
         let stem = n.rsplit_once('.').map_or(n.as_str(), |(stem, _)| stem);
         let words: &[&str] = match n.as_str() {
             "the warehouse board" => &["board"],
@@ -2715,7 +2723,7 @@ fn with_sources(mut summary: String, ledger: &WriteLedger) -> String {
     if named.is_empty() {
         return summary;
     }
-    format!("{summary}\n\nFrom: {}", named.join(", "))
+    format!("{summary}\n\nFrom: {}", named.iter().map(|n| source_label(n)).collect::<Vec<_>>().join(", "))
 }
 
 fn credit_reads(ledger: &mut WriteLedger, args: &Value) {
@@ -2821,6 +2829,18 @@ fn found_nothing(result_text: &str) -> bool {
     serde_json::from_str::<Value>(result_text).is_ok_and(|v| v["total"] == 0 || ["rows", "files"].iter().any(|k| v[*k].as_array().is_some_and(Vec::is_empty)))
 }
 
+/// Every `path` a `space` answer names (changes, put-backs, held versions).
+fn space_paths(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => m.iter().for_each(|(k, x)| match (k.as_str(), x.as_str()) {
+            ("path", Some(p)) => out.push(p.to_string()),
+            _ => space_paths(x, out),
+        }),
+        Value::Array(a) => a.iter().for_each(|x| space_paths(x, out)),
+        _ => {}
+    }
+}
+
 fn credit_writes(
     ledger: &mut WriteLedger,
     cfg: &Config,
@@ -2885,6 +2905,8 @@ fn credit_writes(
             if let Ok(v) = serde_json::from_str::<Value>(result_text) {
                 let put_back = v["put_back"].as_array().into_iter().flatten().filter_map(|d| d["path"].as_str());
                 ledger.written.extend(put_back.chain(v["path"].as_str()).map(str::to_string));
+                // Files the space lists live in the space, so naming them is not a claim about this workspace.
+                space_paths(&v, &mut ledger.consumed);
             }
         }
         // A tool's try-out saves what it made under tries/.
@@ -4271,6 +4293,12 @@ fn run_loop(
                             spaces::Gate::As(narrowed) => execute_tool_full(cfg, &narrowed, &tool, &args),
                             spaces::Gate::Deny(why) => Err(why),
                         };
+                        // In a space kept on someone's computer a change counts only once it has reached that computer.
+                        let res = match (res, space_device::after_tool()) {
+                            (Ok(_), Err(e)) => Err(e),
+                            (r, _) => r,
+                        };
+                        space_files::note_done();
                         if dynamic_skills.contains(&tool) {
                             for (id, values, worked) in skills::take_nested() {
                                 if !worked {
@@ -7810,6 +7838,9 @@ mod answer_source_tests {
         l.read = vec![];
         l.sources = vec!["the price book".into()];
         assert_eq!(with_sources("40 chairs come to $1,820.".into(), &l), "40 chairs come to $1,820.\n\nFrom: the price book");
+        l.sources = vec![];
+        l.read = vec![r"C:\Users\Dana\Quotes\price-list.md".into()];
+        assert_eq!(with_sources("Delivery is $95.00 per price-list.md.".into(), &l), "Delivery is $95.00 per price-list.md.\n\nFrom: price-list.md", "a file on their computer is cited by name");
     }
 
     #[test]
@@ -7834,6 +7865,19 @@ mod answer_source_tests {
         assert!(looked("query_company_db", r#"{"table":"work","total":0,"limit":50,"rows":[]}"#).is_empty());
         assert_eq!(looked("company_files", r#"{"files":[{"path":"a.txt"}]}"#), ["company files"]);
         assert_eq!(looked("query_company_db", r#"{"table":"work","total":2,"rows":[{"id":1},{"id":2}]}"#), ["the company database"]);
+    }
+
+    #[test]
+    fn a_file_a_space_answer_names_is_not_called_missing_from_the_workspace() {
+        let dir = std::env::temp_dir().join("ergon-space-names");
+        let _ = std::fs::create_dir_all(&dir);
+        let cfg = Config { workspace_dir: dir.clone(), memory_path: dir.join("m.md"), data_dir: dir, model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let mut l = WriteLedger::default();
+        credit_writes(&mut l, &cfg, "space", &json!({"action": "changes"}), r#"{"changes":[{"id":"c1","path":"price-list.md","by":"p1"},{"id":"c2","path":"deep/quote-1042.md"}]}"#, &Default::default());
+        let (missing, _) = check_mentions("Your own edit to price-list.md stays; quote-1042.md is put back.", &cfg.workspace_dir, &l.written, &l.consumed);
+        assert!(missing.is_empty(), "{missing:?}");
+        let (missing, _) = check_mentions("ghost.md is done", &cfg.workspace_dir, &l.written, &l.consumed);
+        assert_eq!(missing, ["ghost.md"], "a file nobody named is still missing");
     }
 }
 

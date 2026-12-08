@@ -7,7 +7,8 @@ const code = (t: string): ReactNode[] =>
 const bold = (t: string): ReactNode[] =>
   t.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i} className="font-medium">{code(part)}</strong> : code(part)));
 
-export function Prose({ text }: { text: string }) {
+/** `headings`: lines starting with # are headings (a document being read); in chat they stay as written. */
+export function Prose({ text, headings = false }: { text: string; headings?: boolean }) {
   const blocks: ReactNode[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
   const flush = () => {
@@ -42,6 +43,14 @@ export function Prose({ text }: { text: string }) {
     para = [];
   };
   for (const line of text.split("\n")) {
+    const head = headings ? line.match(/^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/) : null;
+    if (head) {
+      flush();
+      endPara();
+      endTable();
+      blocks.push(<p key={blocks.length} role="heading" aria-level={Math.min(6, head[1].length + 2)} className={head[1].length <= 2 ? "pt-1 text-[18px] font-medium leading-7 text-ink" : "pt-0.5 text-ui font-medium text-ink"}>{bold(head[2])}</p>);
+      continue;
+    }
     if (/^\s*\|.*\|\s*$/.test(line)) {
       flush();
       endPara();

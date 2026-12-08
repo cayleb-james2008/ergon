@@ -1604,6 +1604,8 @@ fn execute_tool_with_scope(
             // follows links and calls a dangling link "not there".
             let src = sandbox_path_resolving(&cfg.workspace_dir, from, false)?;
             let dst = sandbox_path_resolving(&cfg.workspace_dir, to, false)?;
+            crate::space_files::refuse_if_read_only(&src, "moved")?;
+            crate::space_files::refuse_if_read_only(&dst, "replaced")?;
             if src.symlink_metadata().is_err() {
                 return Err(format!("move_file: no such file: {from}"));
             }
@@ -1619,6 +1621,8 @@ fn execute_tool_with_scope(
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("move_file mkdir: {e}"))?;
             }
+            crate::space_files::claim(&src);
+            crate::space_files::claim(&dst);
             std::fs::rename(&src, &dst)
                 .map_err(|e| format!("move_file {from} -> {to}: {e}"))?;
             Ok(format!("moved {from} to {to}"))
@@ -1882,6 +1886,7 @@ pub fn execute_tool_full(
     name: &str,
     args: &Value,
 ) -> Result<String, String> {
+    crate::space_files::note_doing(name, args);
     match name {
         "list_plugins" => {
             let suite_filter = args["suite"].as_str().map(str::trim).unwrap_or("");
@@ -2295,6 +2300,7 @@ pub fn execute_tool_full(
             // file is itself a file that exists and can be parked
             // for deletion (of the link, never its target).
             let full = sandbox_path_resolving(&cfg.workspace_dir, rel, false)?;
+            crate::space_files::refuse_if_read_only(&full, "deleted")?;
             if full.symlink_metadata().is_err() {
                 return Err(format!("delete_file: no such file: {rel}"));
             }
@@ -2312,6 +2318,7 @@ pub fn execute_tool_full(
                     Ok(Some(_))
                 );
             if restorable {
+                crate::space_files::claim(&full);
                 std::fs::remove_file(&full).map_err(|e| format!("delete_file: {rel}: {e}"))?;
                 return Ok(format!(
                     "deleted {rel}. Your person can put it back with the Undo button in this chat."

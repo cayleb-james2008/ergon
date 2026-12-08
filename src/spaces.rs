@@ -62,11 +62,13 @@ pub struct Space {
     pub link: Option<(String, Access)>,
     pub created_ms: u64,
     pub closed: bool,
+    /// Set when the folder lives on the host's own computer: `folder` is then only a name, and the box keeps a working copy.
+    pub device: Option<crate::space_device::Home>,
 }
 
 impl Space {
     fn to_json(&self) -> Value {
-        json!({"id": self.id, "title": self.title, "host": self.host, "folder": self.folder, "created_ms": self.created_ms, "closed": self.closed,
+        json!({"id": self.id, "title": self.title, "host": self.host, "folder": self.folder, "created_ms": self.created_ms, "closed": self.closed, "device": self.device.as_ref().map(|h| h.to_json()),
             "members": self.members.iter().map(|(p, a)| (p.clone(), json!(a.as_str()))).collect::<serde_json::Map<_, _>>(),
             "link": self.link.as_ref().map(|(t, a)| json!({"token": t, "role": a.as_str()}))})
     }
@@ -81,6 +83,7 @@ impl Space {
             link: v["link"]["token"].as_str().zip(v["link"]["role"].as_str().and_then(Access::parse)).map(|(t, a)| (t.to_string(), a)),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             closed: v["closed"].as_bool().unwrap_or(false),
+            device: crate::space_device::Home::from_json(&v["device"]),
         })
     }
 
@@ -112,6 +115,7 @@ pub fn load(root: &Path, id: &str) -> Option<Space> {
 }
 
 fn save(root: &Path, s: &Space) -> Result<(), String> {
+    crate::space_events::forget(&dir(root, &s.id));
     atomic_write_bytes(&dir(root, &s.id).join("space.json"), s.to_json().to_string().as_bytes()).map_err(|e| format!("could not save the space: {e}"))
 }
 
@@ -133,6 +137,9 @@ pub fn all(root: &Path) -> Vec<Space> {
 }
 
 pub fn folder_of(root: &Path, s: &Space) -> PathBuf {
+    if s.device.is_some() {
+        return dir(root, &s.id).join("mirror");
+    }
     let host = Person { id: s.host.clone(), name: String::new(), role: String::new() };
     let base = Config { data_dir: root.to_path_buf(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
     base.person_config(&host).workspace_dir.join(&s.folder)
@@ -162,13 +169,23 @@ pub fn store(root: &Path, id: &str) -> SharedStore {
 
 static SEEN: OnceLock<Mutex<HashMap<(String, String), u64>>> = OnceLock::new();
 
-pub fn ping(space: &str, person: &str) {
-    SEEN.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).insert((space.to_string(), person.to_string()), now_millis());
+/// A screen looks again at least this often, so someone who stopped looking drops out after twice that.
+const PRESENT_MS: u64 = 30_000;
+
+/// Marks the person as here; true when they were not a moment ago.
+pub fn ping(space: &str, person: &str) -> bool {
+    let now = now_millis();
+    let before = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).insert((space.to_string(), person.to_string()), now);
+    before.is_none_or(|t| now.saturating_sub(t) >= PRESENT_MS)
+}
+
+pub fn anyone_here(space: &str) -> bool {
+    !present(space).is_empty()
 }
 
 fn present(space: &str) -> Vec<String> {
     let now = now_millis();
-    SEEN.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|((s, _), t)| s == space && now.saturating_sub(**t) < 15_000).map(|((_, p), _)| p.clone()).collect()
+    SEEN.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|((s, _), t)| s == space && now.saturating_sub(**t) < PRESENT_MS).map(|((_, p), _)| p.clone()).collect()
 }
 
 pub fn audit(root: &Path, id: &str, by: &str, action: &str, detail: &str) {
@@ -255,7 +272,23 @@ fn people_list(args: &Value) -> Vec<String> {
     }
 }
 
+/// Does one thing to a space, and tells everyone in it (including anyone just removed) so their windows refresh.
 pub fn act(w: &Who, args: &Value) -> Result<Value, String> {
+    let action = args["action"].as_str().unwrap_or("").trim().to_lowercase();
+    let known = parse_ref(args["space"].as_str().unwrap_or("")).0;
+    let known = if known.is_empty() { w.thread.filter(|t| t.starts_with("sp-")).unwrap_or("").to_string() } else { known };
+    let before: Vec<String> = load(w.root, &known).map(|s| s.members.keys().cloned().collect()).unwrap_or_default();
+    let out = act_inner(w, args)?;
+    if !matches!(action.as_str(), "list" | "state" | "get" | "audit" | "changes") {
+        let id = if known.is_empty() { out["space"].as_str().unwrap_or("").to_string() } else { known };
+        if !id.is_empty() {
+            crate::space_events::touch_dir(&dir(w.root, &id), &action, &before);
+        }
+    }
+    Ok(out)
+}
+
+fn act_inner(w: &Who, args: &Value) -> Result<Value, String> {
     let action = args["action"].as_str().unwrap_or("").trim().to_lowercase();
     let (mut id, token) = parse_ref(args["space"].as_str().or(args["link"].as_str()).or(args["token"].as_str().map(|_| "")).unwrap_or(""));
     let token = token.or_else(|| args["token"].as_str().map(str::to_string));
@@ -361,9 +394,10 @@ pub fn act(w: &Who, args: &Value) -> Result<Value, String> {
             if level < Access::Drive {
                 return Err("only people who can drive this space can put changes back".into());
             }
+            crate::space_device::need_online(&s)?;
             let all = files::changes(&sdir);
             let live = |c: &&Value| c["op"] != "revert" && c["undone_by"].is_null();
-            let (change, batch, who) = (args["change"].as_str(), args["batch"].as_str(), args["who"].as_str());
+            let (change, batch, who) = (args["change"].as_str().or(args["id"].as_str()), args["batch"].as_str(), args["who"].as_str());
             let target_batch: Option<String> = match (change, batch, who) {
                 (Some(_), _, _) => None,
                 (None, Some(b), _) => Some(b.to_string()),
@@ -371,10 +405,12 @@ pub fn act(w: &Who, args: &Value) -> Result<Value, String> {
                     let p = find_person(w.people, name)?;
                     Some(all.iter().rev().filter(live).find(|c| c["by"] == p.id.as_str()).and_then(|c| c["batch"].as_str()).ok_or_else(|| format!("{} has no change to put back", p.name))?.to_string())
                 }
-                _ => Some(all.iter().rev().filter(live).find_map(|c| c["batch"].as_str()).ok_or("nothing has changed yet")?.to_string()),
+                // "Put back the last change" means the last change an agent made, never the person's own edit on their computer.
+                _ => Some(all.iter().rev().filter(live).filter(|c| !c["batch"].as_str().unwrap_or("").starts_with("outside")).find_map(|c| c["batch"].as_str()).ok_or("no agent has changed anything yet (to put back an edit made outside Ergon, name who made it)")?.to_string()),
             };
             let can_touch = |c: &Value| s.host == me || c["by"] == me;
             let out = files::revert(&sdir, &folder, me, &|c| can_touch(c) && match (change, &target_batch) { (Some(id), _) => c["id"] == id, (_, Some(b)) => c["batch"] == b.as_str(), _ => false }, args["force"].as_bool().unwrap_or(false))?;
+            crate::space_device::push(root, &s, me)?;
             let paths: Vec<String> = out["put_back"].as_array().into_iter().flatten().filter_map(|d| d["path"].as_str().map(str::to_string)).collect();
             if !paths.is_empty() {
                 let line = format!("{} put back {}", nm(me), paths.join(", "));
@@ -391,7 +427,12 @@ pub fn act(w: &Who, args: &Value) -> Result<Value, String> {
             if !matches!(pick, "mine" | "theirs") {
                 return Err("use must be \"mine\" (the held version) or \"theirs\" (what is there now)".into());
             }
+            // Keeping what is there changes no file; keeping the held version writes it, so the computer must be there to take it.
+            if pick == "mine" {
+                crate::space_device::need_online(&s)?;
+            }
             let out = files::resolve(&sdir, &folder, args["conflict"].as_str().unwrap_or(""), pick == "mine", me)?;
+            crate::space_device::push(root, &s, me)?;
             let line = format!("{} settled {}: kept {}", nm(me), out["path"].as_str().unwrap_or(""), if pick == "mine" { "the held version" } else { "the version that was there" });
             audit(root, &id, me, "resolved", &line);
             store(root, &id).lock().unwrap_or_else(|p| p.into_inner()).push(&id, "step", &line);
@@ -442,6 +483,9 @@ pub fn post(w: &Who, s: &Space, level: Access, text: &str) -> Result<Value, Stri
 }
 
 fn share(w: &Who, args: &Value) -> Result<Value, String> {
+    if let Some(path) = args["folder"].as_str().map(str::trim).filter(|f| crate::space_device::is_computer_path(f)) {
+        return share_from_computer(w, args, path);
+    }
     let title = crate::truncate(args["title"].as_str().unwrap_or("").trim(), 80);
     let title = if title.is_empty() { "Shared space".to_string() } else { title };
     let folder = args["folder"].as_str().map(|f| f.trim().trim_matches('/').to_string()).filter(|f| !f.is_empty()).unwrap_or_else(|| format!("Spaces/{}", slug(&title)));
@@ -462,7 +506,7 @@ fn share(w: &Who, args: &Value) -> Result<Value, String> {
         Some(s) => s,
         None => {
             let id = format!("sp-{}", crate::new_thread_id());
-            let s = Space { id: id.clone(), title, host: w.me.to_string(), folder, members: BTreeMap::new(), link: None, created_ms: now_millis(), closed: false };
+            let s = Space { id: id.clone(), title, host: w.me.to_string(), folder, members: BTreeMap::new(), link: None, created_ms: now_millis(), closed: false, device: None };
             std::fs::create_dir_all(dir(w.root, &id)).map_err(|e| e.to_string())?;
             save(w.root, &s)?;
             files::begin(&dir(w.root, &id), &abs);
@@ -471,6 +515,10 @@ fn share(w: &Who, args: &Value) -> Result<Value, String> {
             s
         }
     };
+    shared(w, args, &s)
+}
+
+fn shared(w: &Who, args: &Value, s: &Space) -> Result<Value, String> {
     let mut out = json!({"ok": true, "space": s.id, "title": s.title, "folder": s.folder, "open_with": format!("#space={}", s.id)});
     if !people_list(args).is_empty() {
         let mut a = args.clone();
@@ -479,6 +527,40 @@ fn share(w: &Who, args: &Value) -> Result<Value, String> {
         out["said"] = act(w, &a)?["said"].clone();
     }
     Ok(out)
+}
+
+/// Shares a folder that lives on the person's own computer. The computer stays the truth; the box keeps a working copy.
+// shortcut: the first computer of theirs that is connected, upgrade when people share from more than one.
+fn share_from_computer(w: &Who, args: &Value, path: &str) -> Result<Value, String> {
+    let (node, name) = crate::desktop_control::connected_computer_of(w.root, w.me).ok_or("your computer is not connected to Ergon right now: open Ergon on it, then share again")?;
+    let found = crate::remote_tunnel::rpc_call_from_control(&node, "fs.list", json!({"path": path}), w.me, "employee", None, 20_000).map_err(|e| format!("could not open {path} on {name}: {e}"))?;
+    let real = found["root"].as_str().unwrap_or(path).trim_start_matches(r"\\?\").to_string();
+    // A copy this big would take minutes and fill the box: ask for a smaller folder before anything is copied.
+    let bytes: u64 = found["files"].as_array().into_iter().flatten().filter_map(|f| f["bytes"].as_u64()).sum();
+    if found["complete"].as_bool() != Some(true) || bytes > 200 * 1024 * 1024 {
+        return Err(format!("{real} is too big to share (more than 5,000 files or 200 MB): pick a smaller folder inside it"));
+    }
+    let leaf = real.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").to_string();
+    let title = crate::truncate(args["title"].as_str().unwrap_or("").trim(), 80);
+    let title = if title.is_empty() { if leaf.is_empty() { "Shared space".to_string() } else { leaf.clone() } } else { title };
+    let existing = all(w.root).into_iter().find(|s| !s.closed && s.host == w.me && s.device.as_ref().is_some_and(|h| h.node == node && h.path == real));
+    let s = match existing {
+        Some(s) => s,
+        None => {
+            let id = format!("sp-{}", crate::new_thread_id());
+            let s = Space { id: id.clone(), title, host: w.me.to_string(), folder: slug(&leaf), members: BTreeMap::new(), link: None, created_ms: now_millis(), closed: false, device: Some(crate::space_device::Home { node, path: real.clone(), name: name.clone() }) };
+            std::fs::create_dir_all(dir(w.root, &id)).map_err(|e| e.to_string())?;
+            // The space is only recorded once the copy is whole: the background sync must never find a half-made one.
+            if let Err(e) = crate::space_device::pull(w.root, &s, true).and_then(|_| save(w.root, &s)) {
+                let _ = std::fs::remove_dir_all(dir(w.root, &id));
+                return Err(format!("could not copy {real} from {name}: {e}"));
+            }
+            let _ = store(w.root, &id);
+            audit(w.root, &id, w.me, "shared", &format!("{leaf} on {name}"));
+            s
+        }
+    };
+    shared(w, args, &s)
 }
 
 fn join(w: &Who, id: &str, token: Option<&str>) -> Result<Value, String> {
@@ -503,7 +585,8 @@ fn list(w: &Who) -> Vec<Value> {
             let level = s.access(w.me)?;
             let working: Vec<String> = files::working_people(&s.id).iter().map(|p| name_of(w.people, p)).collect();
             Some(json!({"id": s.id, "title": s.title, "host": s.host, "host_name": name_of(w.people, &s.host), "you_can": level.as_str(), "people": s.members.len() + 1,
-                "here": present(&s.id).iter().map(|p| name_of(w.people, p)).collect::<Vec<_>>(), "working": working, "created_ms": s.created_ms}))
+                "here": present(&s.id).iter().map(|p| name_of(w.people, p)).collect::<Vec<_>>(), "working": working, "created_ms": s.created_ms,
+                "computer": s.device.as_ref().map(|h| json!({"name": h.name, "online": crate::space_device::online(&s)}))}))
         })
         .collect()
 }
@@ -512,20 +595,30 @@ fn list(w: &Who) -> Vec<Value> {
 pub fn state(w: &Who, id: &str) -> Result<Value, String> {
     let s = load(w.root, id).ok_or("there is no such space")?;
     let level = s.access(w.me).ok_or("you are not in that space")?;
-    ping(id, w.me);
     let sdir = dir(w.root, id);
+    if ping(id, w.me) {
+        crate::space_events::touch_dir(&sdir, "here", &[]);
+    }
     let folder = folder_of(w.root, &s);
     let (here, working) = (present(id), files::working_people(id));
     let _ = files::sweep(&sdir, &folder, None);
     let mut who: Vec<(String, &str)> = vec![(s.host.clone(), "host")];
     who.extend(s.members.iter().map(|(p, a)| (p.clone(), a.as_str())));
-    let members: Vec<Value> = who.iter().map(|(p, r)| json!({"person": p, "name": name_of(w.people, p), "role": if *r == "host" { "drive" } else { r }, "host": *r == "host", "here": here.contains(p), "working": working.contains(p)})).collect();
+    let doing = files::doing_in(id);
+    let members: Vec<Value> = who.iter().map(|(p, r)| json!({"person": p, "name": name_of(w.people, p), "role": if *r == "host" { "drive" } else { r }, "host": *r == "host", "here": here.contains(p), "working": working.contains(p),
+        "doing": doing.iter().find(|d| d.0 == *p).and_then(|(_, task, steps)| {
+            let now = steps.last();
+            let earlier: Vec<Value> = steps.iter().rev().skip(1).filter(|s| s.1.is_some()).map(|s| json!({"tool": s.0, "path": s.1, "since": s.2})).collect();
+            Some(json!({"task": task, "tool": now.map(|n| &n.0), "path": now.and_then(|n| n.1.as_ref()), "since": now.map(|n| n.2), "done": now.is_some_and(|n| n.3), "earlier": earlier}))
+        })})).collect();
     let messages = store(w.root, id).lock().unwrap_or_else(|p| p.into_inner()).thread_json(id).map_or(json!([]), |t| t["messages"].clone());
     let all = files::changes(&sdir);
     let recent: Vec<Value> = all[all.len().saturating_sub(40)..].iter().rev().map(|c| named(c, w.people)).collect();
     let link = s.link.as_ref().map(|(t, a)| if s.host == w.me { json!({"role": a.as_str(), "path": format!("#space={id}&t={t}")}) } else { json!({"role": a.as_str()}) });
-    Ok(json!({"space": {"id": s.id, "title": s.title, "host": s.host, "host_name": name_of(w.people, &s.host), "folder": s.folder, "you": w.me, "you_can": level.as_str(), "you_host": s.host == w.me, "link": link},
-        "members": members, "messages": messages, "changes": recent, "conflicts": files::conflicts(&sdir), "files": files::files(&folder)}))
+    Ok(json!({"space": {"id": s.id, "title": s.title, "host": s.host, "host_name": name_of(w.people, &s.host), "folder": s.folder, "you": w.me, "you_can": level.as_str(), "you_host": s.host == w.me, "link": link,
+        "computer": s.device.as_ref().map(|h| json!({"name": h.name, "online": crate::space_device::online(&s), "synced_ms": crate::space_device::synced_ms(w.root, id), "path": (s.host == w.me).then_some(&h.path),
+            "folder": h.path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next(), "left_out": crate::space_device::left_out(w.root, id)}))},
+        "members": members, "messages": messages, "changes": recent, "conflicts": files::conflicts(&sdir, &folder), "files": files::files(&folder), "now_ms": now_millis()}))
 }
 
 // ---------------------------------------------------------------------------
@@ -617,6 +710,7 @@ pub fn history(root: &Path, store: &SharedStore, id: &str, people: &[Person]) ->
             let content = match (m.role.as_str(), who) {
                 ("user", Some(n)) => format!("[{n}] {}", crate::truncate(&m.content, 1500)),
                 ("assistant", Some(n)) => format!("[{n}'s agent] {}", crate::truncate(&m.content, 1500)),
+                ("step", _) if m.content.contains(" put back ") => format!("[Space note] {}. That was on purpose: do not redo it, or offer to, unless someone asks.", crate::truncate(&m.content, 300)),
                 ("step", _) => format!("[Space note] {}", crate::truncate(&m.content, 300)),
                 _ => crate::truncate(&m.content, 1500),
             };
