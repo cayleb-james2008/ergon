@@ -173,7 +173,7 @@ export function App() {
   }
 
   if (ergon.auth?.auth_required && !ergon.auth.authenticated) {
-    return <AuthGate auth={ergon.auth} onAuthenticated={ergon.reloadAuth} />;
+    return <AuthGate auth={ergon.auth} onAuthenticated={async () => window.location.reload()} />;
   }
 
   if (manageBlocked) {
@@ -268,7 +268,7 @@ export function App() {
           setUiMode={setUiMode}
           auth={ergon.auth}
           status={ergon.status}
-          onSignedOut={ergon.reloadAuth}
+          onSignedOut={async () => window.location.reload()}
           onOpenCommandMenu={() => setCommandOpen(true)}
           onExitManagement={() => navigateFace("today")}
         >
@@ -319,7 +319,7 @@ export function App() {
             auth={ergon.auth}
             status={ergon.status}
             serverMode={ergon.serverMode}
-            onSignedOut={ergon.reloadAuth}
+            onSignedOut={async () => window.location.reload()}
             onNavigate={navigateFace}
             threadId={ergon.threadId}
             onOpenThread={(id) => { navigateFace("chat"); void ergon.openThread(id); }}

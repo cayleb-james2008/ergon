@@ -36,3 +36,20 @@ Optional flags:
 Artifacts generated:
 - [`evals/results/latest.json`](results/latest.json)
 - [`evals/results/report.md`](results/report.md)
+
+## Saved mistakes (`regressions.json`, `unfix.py`)
+
+Every mistake Ergon saw (a no, a changed draft, a repeated ask, a Stop, a run with no answer, an unreadable reply) is kept as a scrubbed case; see "Mistakes kept as tests" in `docs/SELF-IMPROVEMENT.md`. `regressions.json` holds the ones found in the simulator and lab runs: a request, the checks a good answer passes, what fixed it (`fix`) and which fixes `unfix.py` can put back (`unfix`).
+
+```sh
+# the nightly run: six everyday tasks plus every saved case, twice each; exit 1 when a case fails both tries
+python3 scripts/model_eval.py --key-file KEY --model deepseek-v4.1-flash --cases evals/regressions.json --case-reps 2 --cases-strict main=target/debug/ergon
+# does a case guard its fix? build a copy with the fix undone, run the saved cases on both builds
+cp -r . /tmp/ergon-unfixed && python3 evals/unfix.py /tmp/ergon-unfixed
+(cd /tmp/ergon-unfixed && cargo build --bin ergon)
+python3 scripts/model_eval.py --key-file KEY --model deepseek-v4.1-flash --cases evals/regressions.json --cases-only --case-reps 3 fixed=target/debug/ergon unfixed=/tmp/ergon-unfixed/target/debug/ergon
+```
+
+A case that does not pass steadily with its fix in carries `"open": "why"`: the run lists it and does not count it, so a case the model cannot do yet never turns the nightly check red (and every box's "AI check" amber). Drop `open` when it passes.
+
+A case is added to `regressions.json` with its fix in `unfix.py`; the Rust test `tests/mistakes.rs` fails when a case holds anything private or a fix has moved without its undo.
