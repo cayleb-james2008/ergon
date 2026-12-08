@@ -1403,8 +1403,9 @@ pub fn build_backup_archive(
     let now_ms = records::now_millis();
     let created_at_utc = format_utc_iso(now_ms);
 
-    // The voice folder holds downloaded models and a Python runtime (over 1 GB), all re-downloadable.
-    let mut excluded: Vec<PathBuf> = vec![canonical_or_normalized(&data_dir.join("backups")), canonical_or_normalized(&data_dir.join("voice"))];
+    // The voice folder holds downloaded models and a Python runtime (over 1 GB), all re-downloadable. `update-check`
+    // is the scratch copy a new version is tried on, thrown away when the check ends.
+    let mut excluded: Vec<PathBuf> = ["backups", "voice", "update-check"].iter().map(|d| canonical_or_normalized(&data_dir.join(d))).collect();
     for p in extra_excludes {
         excluded.push(canonical_or_normalized(p));
     }

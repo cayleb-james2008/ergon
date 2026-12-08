@@ -388,7 +388,7 @@ pub fn run_bounded_exec(
 
 /// Hard deny-list for remote `fs.read` / `fs.write` protecting credentials, wallets, and keys.
 pub fn is_sensitive_fs_path(path: &Path) -> bool {
-    let s = path.to_string_lossy().to_ascii_lowercase();
+    let s = path.to_string_lossy().to_ascii_lowercase().replace('\\', "/");
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -407,7 +407,150 @@ pub fn is_sensitive_fs_path(path: &Path) -> bool {
         || s.contains("/etc/shadow")
 }
 
+/// A file inside a shared folder: `rel` must be a plain relative path of visible names, and nothing on the way may
+/// lead out of `root` (a link, say). Used when a shared space keeps a copy of a folder on this computer.
+fn confined(root: &str, rel: &str) -> Result<std::path::PathBuf, String> {
+    use std::path::Component;
+    let base = Path::new(root).canonicalize().ok().filter(|b| b.is_dir()).ok_or_else(|| format!("no folder {root} on this computer"))?;
+    let plain = !rel.is_empty() && Path::new(rel).components().all(|c| matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with('.')));
+    if !plain {
+        return Err(format!("{rel} is not a file inside the shared folder"));
+    }
+    let full = base.join(rel);
+    let mut near = full.clone();
+    while !near.exists() && near.pop() {}
+    if !near.canonicalize().is_ok_and(|c| c.starts_with(&base)) || std::fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{rel} leads out of the shared folder"));
+    }
+    if is_sensitive_fs_path(&full) {
+        return Err("forbidden: sensitive credential or key path is blocked".to_string());
+    }
+    Ok(full)
+}
+
+/// `args` with `path` made the full path of a file inside `root`, when a `root` is given.
+fn within_root(args: &Value) -> Result<Value, String> {
+    let Some(root) = args["root"].as_str().filter(|r| !r.trim().is_empty()) else { return Ok(args.clone()) };
+    let mut a = args.clone();
+    a["path"] = json!(confined(root, args["path"].as_str().unwrap_or(""))?.to_string_lossy());
+    Ok(a)
+}
+
+/// Every file under `path` (visible ones only, no links, nothing sensitive) with its size and time, so a shared
+/// space can tell what changed. Hashes come from reading a file, not from the list.
+pub fn run_fs_list(args: &Value) -> Result<Value, String> {
+    const MAX_LISTED: usize = 5000;
+    let root = folder_here(args["path"].as_str().unwrap_or(""))?;
+    if let Some(what) = too_wide(&root) {
+        return Err(format!("{} is {what}, so it cannot be shared. Ask the person which folder inside it they mean; do not share something else instead", shown(&root)));
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let (mut files, mut stack, mut complete) = (Vec::new(), vec![root.clone()], true);
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
+            if e.file_name().to_string_lossy().starts_with('.') || hidden_by_system(&meta) || meta.file_type().is_symlink() || is_sensitive_fs_path(&e.path()) {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(e.path());
+            } else if files.len() >= MAX_LISTED || std::time::Instant::now() > until {
+                complete = false;
+            } else if let Ok(rel) = e.path().strip_prefix(&root) {
+                let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+                files.push(json!({"path": rel.to_string_lossy().replace('\\', "/"), "bytes": meta.len(), "mtime_ms": mtime, "read_only": meta.permissions().readonly()}));
+            }
+        }
+    }
+    Ok(json!({"ok": true, "root": shown(&root), "files": files, "complete": complete}))
+}
+
+/// A path the way a person reads it: Windows' `\\?\` long-path prefix (what `canonicalize` gives) left off.
+fn shown(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    s.strip_prefix(r"\\?\UNC\").map(|r| format!(r"\\{r}")).or_else(|| s.strip_prefix(r"\\?\").map(str::to_string)).unwrap_or_else(|| s.into_owned())
+}
+
+/// A folder on this computer, `~` meaning the person's home.
+fn folder_here(raw: &str) -> Result<std::path::PathBuf, String> {
+    let raw = raw.trim();
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
+    let path = match (raw.strip_prefix('~'), &home) {
+        (Some(rest), Some(h)) => h.join(rest.trim_start_matches(['/', '\\'])),
+        _ => Path::new(raw).to_path_buf(),
+    };
+    path.canonicalize().ok().filter(|p| !raw.is_empty() && p.is_dir()).ok_or_else(|| format!("there is no folder {raw} on this computer"))
+}
+
+/// The folders inside one folder (home to begin with), for choosing what to share.
+pub fn run_fs_dirs(args: &Value) -> Result<Value, String> {
+    let here = folder_here(args["path"].as_str().filter(|p| !p.trim().is_empty()).unwrap_or("~"))?;
+    let mut dirs: Vec<String> = std::fs::read_dir(&here).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.') && !e.metadata().is_ok_and(|m| hidden_by_system(&m)) && !is_sensitive_fs_path(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    dirs.sort_by_key(|d| d.to_lowercase());
+    Ok(json!({"ok": true, "path": shown(&here), "parent": here.parent().map(shown), "dirs": dirs, "wide": too_wide(&here)}))
+}
+
+/// Folders too wide to share: a whole drive, your user folder or anything above it, other accounts' folders, system folders.
+/// Anything inside your own user folder is fine, wherever that sits.
+fn too_wide(path: &Path) -> Option<&'static str> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).and_then(|h| Path::new(&h).canonicalize().ok());
+    too_wide_for(path, home.as_deref())
+}
+
+fn too_wide_for(path: &Path, home: Option<&Path>) -> Option<&'static str> {
+    if let Some(h) = home {
+        if h.starts_with(path) {
+            return Some("your whole user folder, or above it");
+        }
+        if path.starts_with(h) {
+            return None;
+        }
+        // Beside the user folder, under /home or C:\Users (not directly under a drive root).
+        if h.parent().is_some_and(|p| p.components().any(|c| matches!(c, std::path::Component::Normal(_)))) && h.parent() == path.parent() {
+            return Some("another account's folder");
+        }
+    }
+    let names: Vec<String> = path.components().filter_map(|c| match c { std::path::Component::Normal(n) => Some(n.to_string_lossy().to_lowercase()), _ => None }).collect();
+    match names.first().map(String::as_str) {
+        None => Some("a whole drive"),
+        Some("users") if matches!(names.get(1).map(String::as_str), Some("public" | "default" | "default user" | "all users")) => Some("a folder every account uses"),
+        Some("windows" | "program files" | "program files (x86)" | "programdata" | "$recycle.bin" | "system volume information" | "bin" | "boot" | "dev" | "etc" | "lib" | "lib64" | "proc" | "root" | "run" | "sbin" | "sys" | "usr" | "var") => Some("a system folder"),
+        _ => None,
+    }
+}
+
+/// Windows hides folders such as AppData with an attribute, not a dot.
+#[cfg(windows)]
+fn hidden_by_system(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & 0x6 != 0
+}
+#[cfg(not(windows))]
+fn hidden_by_system(_: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Takes a file out of a shared folder without losing it: it moves to the folder's `.ergon-removed`.
+pub fn run_fs_remove(args: &Value) -> Result<Value, String> {
+    let (root, rel) = (args["root"].as_str().unwrap_or(""), args["path"].as_str().unwrap_or(""));
+    let full = confined(root, rel)?;
+    let bytes = std::fs::read(&full).map_err(|_| format!("{rel} is not there"))?;
+    if let Some(expected) = args["expected_sha256"].as_str().filter(|s| !s.is_empty()) {
+        let actual = sha256_hex(&bytes);
+        if actual != expected {
+            return Err(format!("conflict: expected sha256 {expected}, got {actual}"));
+        }
+    }
+    let dest = Path::new(root).canonicalize().map_err(|e| e.to_string())?.join(".ergon-removed").join(format!("{}.{}", rel.replace('/', "__"), now_millis()));
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("could not make the removed-files folder: {e}"))?;
+    }
+    std::fs::rename(&full, &dest).map_err(|e| format!("could not take {rel} out: {e}"))?;
+    Ok(json!({"ok": true, "path": rel, "moved_to": dest.to_string_lossy()}))
+}
+
 pub fn run_fs_read(args: &Value) -> Result<Value, String> {
+    let args = &within_root(args)?;
     let raw = args["path"]
         .as_str()
         .map(str::trim)
@@ -514,6 +657,7 @@ pub fn run_fs_find(args: &Value) -> Result<Value, String> {
 }
 
 pub fn run_fs_write(args: &Value) -> Result<Value, String> {
+    let args = &within_root(args)?;
     let raw = args["path"]
         .as_str()
         .map(str::trim)
@@ -612,6 +756,31 @@ mod tests {
             is_sensitive_window("Workspace Documents", "Files"),
             None
         );
+    }
+
+    #[test]
+    fn windows_paths_read_plainly_and_the_deny_list_sees_backslashes() {
+        assert_eq!(shown(Path::new(r"\\?\C:\Users\Dana\Quotes")), r"C:\Users\Dana\Quotes");
+        assert_eq!(shown(Path::new(r"\\?\UNC\office\share\Quotes")), r"\\office\share\Quotes");
+        assert_eq!(shown(Path::new("/home/dana/Quotes")), "/home/dana/Quotes");
+        assert!(is_sensitive_fs_path(Path::new(r"C:\Users\Dana\.ssh\config")) && !is_sensitive_fs_path(Path::new(r"C:\Users\Dana\Quotes\a.txt")));
+    }
+
+    #[test]
+    fn a_whole_drive_the_users_folder_and_system_folders_cannot_be_shared() {
+        let home = Path::new("/home/dana");
+        let wide = |p: &str| too_wide_for(Path::new(p), Some(home));
+        for p in ["/", "/home", "/home/dana", "/home/bob", "/usr", "/etc/ssh", "/var/log", "/Users/Public/Documents"] {
+            assert!(wide(p).is_some(), "{p} should be too wide");
+        }
+        for p in ["/home/dana/Quotes", "/home/dana/Work/Quotes", "/data/quotes", "/srv"] {
+            assert!(wide(p).is_none(), "{p} should be fine: {:?}", wide(p));
+        }
+        // Where the user folder itself sits under a system-looking name, what is inside it is still theirs.
+        assert!(too_wide_for(Path::new("/root/Quotes"), Some(Path::new("/root"))).is_none());
+        assert!(too_wide_for(Path::new("/root"), Some(Path::new("/root"))).is_some());
+        let err = run_fs_list(&json!({"path": "/"})).unwrap_err();
+        assert!(err.contains("cannot be shared"), "{err}");
     }
 
     #[test]

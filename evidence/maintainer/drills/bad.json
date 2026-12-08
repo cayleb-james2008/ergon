@@ -1,0 +1,5 @@
+{
+  "title": "Drill: a fix that passes every test but breaks real work",
+  "body": "Pipeline drill: caps every run at three steps. Every test passes (they use the constant), real tasks need more steps, so only the real-model check can see it: it must fail twice, and the merge must be taken back with no release.",
+  "inject": "evidence/maintainer/bad-fix.patch"
+}

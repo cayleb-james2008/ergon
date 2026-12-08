@@ -13,6 +13,22 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+thread_local! {
+    static UNASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` as work Ergon started by itself: a tool it makes then always waits for a yes, with a try-out to look at.
+pub fn unasked<T>(f: impl FnOnce() -> T) -> T {
+    UNASKED.with(|c| c.set(true));
+    let out = f();
+    UNASKED.with(|c| c.set(false));
+    out
+}
+
+pub fn is_unasked() -> bool {
+    UNASKED.with(|c| c.get())
+}
+
 static SANDBOX_SEQ: AtomicU64 = AtomicU64::new(0);
 static PKG_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -626,10 +642,11 @@ pub fn park_tool_offer(
 
     let checks = if report.passed == 1 { "It passed its check.".to_string() } else { format!("It passed all {} of its checks.", report.passed) };
     let tried_note = tried.map(|(note, _)| format!(" {note}.")).unwrap_or_default();
+    let why = if is_unasked() { "You do this often, so I made it ready. " } else { "" };
     let detail = if clean_desc.is_empty() {
-        format!("{checks}{tried_note} Say yes to keep it and share it in the company library.")
+        format!("{why}{checks}{tried_note} Say yes to keep it and share it in the company library.")
     } else {
-        format!("{}. {checks}{tried_note} Say yes to keep it and share it in the company library.", clean_desc.trim_end_matches('.'))
+        format!("{why}{}. {checks}{tried_note} Say yes to keep it and share it in the company library.", clean_desc.trim_end_matches('.'))
     };
     let summary = format!("Would this help? New tool: {clean_name}");
     let extra = json!({

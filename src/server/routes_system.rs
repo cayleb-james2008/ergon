@@ -599,7 +599,8 @@ pub(super) fn try_route_system(
                 return Some(respond_json(stream, 403, &json!({"error": msg})));
             }
             if req.path == "/api/update/apply" || req.path == "/api/update/install" {
-                match state.updater.apply_authorized() {
+                let anyway = serde_json::from_slice::<Value>(&req.body).is_ok_and(|b| b["anyway"] == json!(true));
+                match if anyway { state.updater.apply_authorized_anyway() } else { state.updater.apply_authorized() } {
                     Ok(v) => {
                         let mut snap = state
                             .updater
@@ -2263,15 +2264,24 @@ pub(super) fn try_route_system(
                 return Some(respond_err(stream, 400, "JSON object body is required"));
             }
             match support_tickets::ingest_ticket(&root_cfg.data_dir, &parsed) {
-                Ok((t, deduplicated)) => respond_json(
-                    stream,
-                    if deduplicated { 200 } else { 201 },
-                    &json!({
-                        "ok": true,
-                        "deduplicated": deduplicated,
-                        "ticket": t.to_json(),
-                    }),
-                ),
+                Ok((t, deduplicated)) => {
+                    // A customer's box sends its accepted Ergon-level fixes here; this hub is the one that holds the token.
+                    if !deduplicated && t.idempotency_key.starts_with("improve-") {
+                        let (key, title, text) = (t.idempotency_key.clone(), t.title.clone(), t.description.clone());
+                        std::thread::spawn(move || {
+                            let _ = crate::improve::file_fix(&key, &title, &text, &[]);
+                        });
+                    }
+                    respond_json(
+                        stream,
+                        if deduplicated { 200 } else { 201 },
+                        &json!({
+                            "ok": true,
+                            "deduplicated": deduplicated,
+                            "ticket": t.to_json(),
+                        }),
+                    )
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }

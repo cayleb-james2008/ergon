@@ -90,6 +90,8 @@ fn script(ask: &str, task: &str, after: &str) -> Value {
         ("company-memory", false) => done(if after.contains("not changed from a shared space") { "denied".into() } else { format!("UNEXPECTED {after}") }),
         ("reshare", true) => call("space", json!({"action": "share", "title": "Mine now", "who": "Alice", "role": "drive"})),
         ("reshare", false) => done(if after.contains("from your own chat") { "denied".into() } else { format!("UNEXPECTED {after}") }),
+        ("write-offline", true) => call("write_file", json!({"path": "late.md", "content": "x"})),
+        ("write-offline", false) => done(if after.contains("not connected right now") { "offline".into() } else { format!("UNEXPECTED {after}") }),
         ("undo", true) => call("space", json!({"action": "revert", "who": "Bob"})),
         ("undo", false) => done("Put back plan.md.".into()),
         _ => done(format!("no script for {ask}")),
@@ -327,6 +329,28 @@ fn a_guests_own_agent_works_in_the_hosts_folder_and_each_change_is_named_and_can
 }
 
 #[test]
+fn putting_back_the_last_change_never_undoes_the_hosts_own_save_outside_ergon() {
+    let (env, addr) = start("latest");
+    let c = people(addr);
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Latest", "folder": "Spaces/latest", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/latest");
+    assert_eq!(say(addr, &c.guest, &id, "ASK:write-plan").status, 202);
+    wait("the plan to be recorded", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "plan.md").cloned());
+    // Later the host saves a file herself, straight in the folder: a different thing from a change an agent made.
+    std::fs::write(folder.join("notes.txt"), "the host's own save").unwrap();
+    wait("her save to be seen", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "notes.txt").cloned());
+    // "Put back the last change", with no name, is about what an agent did.
+    let back = act(addr, &c.host, json!({"action": "revert", "space": id}));
+    assert_eq!(back.status, 200, "{}", back.body);
+    assert!(!folder.join("plan.md").exists(), "the agent's change is the one put back");
+    assert_eq!(std::fs::read_to_string(folder.join("notes.txt")).unwrap(), "the host's own save", "her own save is left alone");
+    // With nothing left an agent did, it says so and still leaves her save alone.
+    let again = act(addr, &c.host, json!({"action": "revert", "space": id}));
+    assert_eq!(again.status, 400, "{}", again.body);
+    assert!(folder.join("notes.txt").exists());
+}
+
+#[test]
 fn a_comment_agent_only_proposes_and_nothing_changes_until_the_host_accepts() {
     let (env, addr) = start("suggest");
     let c = people(addr);
@@ -453,13 +477,147 @@ fn a_write_over_someone_elses_newer_version_is_held_beside_theirs_and_the_people
     // The held version shows beside the other one, and either can be picked.
     let s = state(addr, &c.host, &id);
     let conflict = s["conflicts"].as_array().unwrap()[0].clone();
-    assert_eq!((conflict["mine_text"].as_str(), conflict["theirs_text"].as_str()), (Some("qty 11 (bob)"), Some("qty 12 (host)")));
+    // "What is there now" is what is there now: Bob's agent redid its change on top after the hold.
+    assert_eq!((conflict["mine_text"].as_str(), conflict["theirs_text"].as_str(), conflict["changed_since"].as_bool()), (Some("qty 11 (bob)"), Some("qty 13 (bob, on top)"), Some(true)));
+    // The file was saved again after it was held (Bob's agent redid its change on top): the held version would wipe that, so it is refused.
+    let late = act(addr, &c.host, json!({"action": "resolve", "space": id, "conflict": conflict["id"], "use": "mine"}));
+    assert!(late.status == 400 && late.body.contains("changed again after this was held"), "{}: {}", late.status, late.body);
+    assert_eq!(std::fs::read_to_string(folder.join("order.txt")).unwrap(), "qty 13 (bob, on top)", "the newer save is untouched");
+    assert_eq!(act(addr, &c.host, json!({"action": "resolve", "space": id, "conflict": conflict["id"], "use": "theirs"})).status, 200, "keeping what is there is always possible");
+    assert!(state(addr, &c.host, &id)["conflicts"].as_array().unwrap().is_empty());
+
+    // When nothing was saved since, the held version can be put in place, and that pick is a change that can be put back.
+    std::fs::write(folder.join("note.txt"), "v1").unwrap();
+    let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+    execute_tool_full(&shared_cfg, &ctx, "read_file", &json!({"path": "note.txt"})).unwrap();
+    std::fs::write(folder.join("note.txt"), "v2 (host)").unwrap();
+    execute_tool_full(&shared_cfg, &ctx, "write_file", &json!({"path": "note.txt", "content": "v2 (bob)"})).unwrap_err();
+    drop(guard);
+    let conflict = state(addr, &c.host, &id)["conflicts"].as_array().unwrap()[0].clone();
     let pick = act(addr, &c.host, json!({"action": "resolve", "space": id, "conflict": conflict["id"], "use": "mine"}));
     assert_eq!(pick.status, 200, "{}", pick.body);
-    assert_eq!(std::fs::read_to_string(folder.join("order.txt")).unwrap(), "qty 11 (bob)");
+    assert_eq!(std::fs::read_to_string(folder.join("note.txt")).unwrap(), "v2 (bob)");
     assert!(state(addr, &c.host, &id)["conflicts"].as_array().unwrap().is_empty());
-    // And putting that back is possible too, because the pick is a recorded change.
     assert_eq!(act(addr, &c.host, json!({"action": "revert", "space": id, "who": "Bob"})).status, 200);
+}
+
+#[test]
+fn everyone_in_a_space_can_see_which_agent_is_on_which_file_and_what_it_was_asked() {
+    let (env, addr) = start("doing");
+    let c = people(addr);
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Live", "folder": "Spaces/live", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/live");
+    std::fs::write(folder.join("plan.md"), "plan").unwrap();
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let (root, mut cfg) = (env.cfg.data_dir.clone(), person_cfg(&env, &c.ids[2]));
+    cfg.workspace_dir = folder.clone();
+    let ctx = ToolCtx { library: lib, root_data_dir: root.clone(), person_id: c.ids[2].clone() };
+    let bob_doing = |viewer: &str| state(addr, viewer, &id)["members"].as_array().unwrap().iter().find(|m| m["person"] == c.ids[2].as_str()).unwrap()["doing"].clone();
+    assert!(bob_doing(&c.host).is_null(), "nobody is working yet");
+
+    let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+    ergon_rs::space_files::note_task("add the delivery line");
+    execute_tool_full(&cfg, &ctx, "read_file", &json!({"path": "plan.md"})).unwrap();
+    for viewer in [&c.host, &c.guest] {
+        let d = bob_doing(viewer);
+        assert_eq!((d["task"].as_str(), d["tool"].as_str(), d["path"].as_str()), (Some("add the delivery line"), Some("read_file"), Some("plan.md")), "{d}");
+    }
+    // The file as it was is served for what is being changed now, before the change is even recorded.
+    let before = |path: &str| http(addr, "GET", &format!("/api/spaces/{id}/file?path={path}&before=1"), None, Some(&c.host)).json()["was"].as_str().map(str::to_string);
+    assert_eq!(before("plan.md").as_deref(), Some(""), "the file was first added as it is, so nothing came before it");
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "plan.md", "content": "plan v2"})).unwrap();
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "notes.md", "content": "a new file"})).unwrap();
+    let d = bob_doing(&c.host);
+    assert_eq!((d["tool"].as_str(), d["path"].as_str(), d["done"].as_bool()), (Some("write_file"), Some("notes.md"), Some(false)), "{d}");
+    assert_eq!((d["earlier"][0]["tool"].as_str(), d["earlier"][0]["path"].as_str()), (Some("write_file"), Some("plan.md")), "a quick step is not lost behind the next: {d}");
+    assert_eq!(d["earlier"][1]["path"], "plan.md", "{d}");
+    assert_eq!(before("plan.md").as_deref(), Some("plan"), "mid-run the screen can still tell what the agent added");
+    assert_eq!(before("notes.md").as_deref(), Some(""), "a file that did not exist before had nothing");
+    ergon_rs::space_files::note_done();
+    assert_eq!(bob_doing(&c.host)["done"], true, "between two steps the agent is thinking, and the screen says so");
+    drop(guard);
+    assert!(bob_doing(&c.host).is_null(), "when the agent is done nobody is shown as working");
+    assert_eq!(before("plan.md").as_deref(), Some("plan"), "after the run the newest change still says what it was before");
+}
+
+#[test]
+fn someone_opening_the_space_mid_write_never_makes_an_agents_change_nobodys() {
+    let (env, addr) = start("midwrite");
+    let c = people(addr);
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/mid");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("old.md"), "old").unwrap();
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Mid", "folder": "Spaces/mid", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    assert!(http(addr, "GET", &format!("/api/spaces/{id}/file?path=old.md&before=1"), None, Some(&c.host)).json()["was"].is_null(), "a file nobody changed since sharing has nothing to mark");
+    let root = env.cfg.data_dir.clone();
+    let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+    // A save, a move and a delete, each looked at by someone opening the space at the worst moment: after the change is on
+    // disk and before the agent's own hook has said so.
+    let (new, from, to) = (folder.join("dock4.md"), folder.join("old.md"), folder.join("moved.md"));
+    ergon_rs::space_files::guard_write(&new, b"dock 4").unwrap();
+    std::fs::write(&new, "dock 4").unwrap();
+    state(addr, &c.host, &id);
+    ergon_rs::space_files::wrote(&new, b"dock 4");
+    ergon_rs::space_files::claim(&from);
+    ergon_rs::space_files::claim(&to);
+    std::fs::rename(&from, &to).unwrap();
+    state(addr, &c.host, &id);
+    drop(guard);
+    let s = state(addr, &c.host, &id);
+    let changes = s["changes"].as_array().unwrap();
+    for path in ["dock4.md", "moved.md"] {
+        let ch = changes.iter().find(|ch| ch["path"] == path).unwrap_or_else(|| panic!("{path} not recorded: {changes:?}"));
+        assert_eq!(ch["by"], c.ids[2].as_str(), "{path}: the agent's change is named as the agent's, not recorded as nobody's: {ch}");
+    }
+}
+
+/// Opens the stream every window holds open and passes on each "space changed" it hears (with the space it is about).
+fn listen(addr: SocketAddr, cookie: &str) -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cookie = cookie.to_string();
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    stream.write_all(format!("GET /api/runs/stream HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\nAccept: text/event-stream\r\n\r\n", addr.port()).as_bytes()).unwrap();
+    std::thread::spawn(move || {
+        let mut event = String::new();
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            if let Some(e) = line.strip_prefix("event: ") {
+                event = e.to_string();
+            } else if let Some(d) = line.strip_prefix("data: ").filter(|_| event == "space_changed") {
+                let _ = tx.send(serde_json::from_str::<Value>(d).map(|v| v["space"].as_str().unwrap_or("").to_string()).unwrap_or_default());
+            }
+        }
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    rx
+}
+
+fn heard(rx: &std::sync::mpsc::Receiver<String>, space: &str) -> bool {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(5) {
+        if rx.recv_timeout(Duration::from_millis(200)).is_ok_and(|s| s == space) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn people_in_a_space_hear_of_a_change_at_once_even_the_person_just_taken_out() {
+    let (env, addr) = start("push");
+    let c = people(addr);
+    let (bob, carol) = (listen(addr, &c.guest), listen(addr, &c.host));
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Push", "folder": "Spaces/push", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    assert!(heard(&bob, &id), "Bob is told a folder was shared with him, without asking");
+    while bob.try_recv().is_ok() {}
+    // Bob's agent works: the host's open window is told as it goes, not on a timer.
+    assert_eq!(say(addr, &c.guest, &id, "ASK:write-plan").status, 202);
+    assert!(heard(&carol, &id), "the host hears Bob's agent start and write");
+    wait("the plan", || person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/push/plan.md").is_file().then_some(()));
+    // Taking Bob out tells Bob too, so his screen drops the space by itself.
+    while bob.try_recv().is_ok() {}
+    act(addr, &c.host, json!({"action": "invite", "space": id, "who": "Bob", "role": "none"}));
+    assert!(heard(&bob, &id), "the person just removed hears of it");
 }
 
 #[test]
@@ -484,4 +642,208 @@ fn the_agents_tool_and_the_screen_do_the_same_things() {
     assert!(by_chat["changes"].is_array());
     // Ambiguous or unknown names are asked about, not guessed.
     assert!(tool(&c.ids[1], json!({"action": "invite", "space": id, "who": "Zed", "role": "view"})).unwrap_err().contains("nobody here is called"));
+}
+
+// ---------------------------------------------------------------------------
+// A space kept on the sharer's own computer
+// ---------------------------------------------------------------------------
+
+/// A computer paired to the person and connected to the box over the real tunnel (the same machine stands in for it).
+struct Pc {
+    node: String,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    identity: ergon_rs::remote_tunnel::NodeIdentity,
+    dir: PathBuf,
+}
+
+impl Pc {
+    fn connect(&mut self) {
+        self.stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (dir, identity, stop) = (self.dir.clone(), self.identity.clone(), self.stop.clone());
+        std::thread::spawn(move || {
+            let _ = ergon_rs::remote_tunnel::connect_and_serve_node_once(&dir, &identity, false, stop, ergon_rs::desktop_driver::ActiveChildTracker::new());
+        });
+        let node = self.node.clone();
+        wait("the computer to connect", || ergon_rs::remote_tunnel::is_node_connected(&node).then_some(()));
+    }
+
+    fn switch_off(&self) {
+        self.stop.store(true, Ordering::Release);
+        let node = self.node.clone();
+        wait("the computer to go away", || (!ergon_rs::remote_tunnel::is_node_connected(&node)).then_some(()));
+    }
+}
+
+fn pair_pc(env: &Env, owner: &str) -> Pc {
+    use ergon_rs::{desktop_control, records, remote_tunnel};
+    let data = &env.cfg.data_dir;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let hub_url = format!("ws://{}", listener.local_addr().unwrap());
+    std::mem::forget(remote_tunnel::start_standalone_tunnel_listener(listener, data.clone(), None, Arc::new(std::sync::atomic::AtomicBool::new(false))));
+    let token = desktop_control::mint_pair_token(data, owner, owner, "Desk PC", None).unwrap();
+    let (pkcs8, public, cert) = remote_tunnel::generate_ed25519_and_cert("Desk PC").unwrap();
+    let node = desktop_control::pair_node_with_keys(data, token["token"].as_str().unwrap(), "Desk PC", std::env::consts::OS, std::env::consts::ARCH, Some("auto"), Some(&public), None).unwrap();
+    let identity = remote_tunnel::NodeIdentity { node_id: node.id.clone(), owner_person_id: owner.to_string(), name: "Desk PC".into(), hub_url, hub_pubkey_hex: None, ed25519_pkcs8_hex: pkcs8, ed25519_pubkey_hex: public, device_cert_pem: cert, created_ms: records::now_millis() };
+    let dir = env.root.join("pc-node");
+    identity.save(&dir).unwrap();
+    let mut pc = Pc { node: node.id, stop: Arc::new(std::sync::atomic::AtomicBool::new(false)), identity, dir };
+    pc.connect();
+    pc
+}
+
+/// A folder on the "computer" with a few files, and the space shared from it with Bob.
+fn share_from_pc(env: &Env, addr: SocketAddr, c: &Crew) -> (Pc, PathBuf, String) {
+    let pc = pair_pc(env, &c.ids[1]);
+    let folder = env.root.join("pc-quotes");
+    std::fs::create_dir_all(folder.join("Jobs")).unwrap();
+    std::fs::write(folder.join("price.txt"), "price 100").unwrap();
+    std::fs::write(folder.join("Jobs/a.txt"), "job a").unwrap();
+    std::fs::write(folder.join(".hidden"), "not shared").unwrap();
+    std::fs::File::create(folder.join("video.bin")).unwrap().set_len(11 * 1024 * 1024).unwrap(); // too big to copy
+    let shared = act(addr, &c.host, json!({"action": "share", "title": "Quotes", "folder": folder.to_string_lossy(), "who": "Bob", "role": "drive"}));
+    assert_eq!(shared.status, 200, "{}", shared.body);
+    (pc, folder, shared.json()["space"].as_str().unwrap().to_string())
+}
+
+#[test]
+fn a_folder_on_the_hosts_own_computer_is_shared_and_what_guests_do_reaches_it() {
+    let (env, addr) = start("pc");
+    let c = people(addr);
+    let (_pc, folder, id) = share_from_pc(&env, addr, &c);
+    let s = state(addr, &c.guest, &id);
+    assert_eq!((s["space"]["computer"]["name"].as_str(), s["space"]["computer"]["online"].as_bool()), (Some("Desk PC"), Some(true)), "{s}");
+    assert!(s["space"]["computer"]["path"].is_null(), "only the host sees where it is on their computer");
+    assert_eq!((s["space"]["computer"]["folder"].as_str(), s["space"]["computer"]["left_out"][0].as_str()), (Some("pc-quotes"), Some("video.bin")), "the folder is named, and a file too big to copy is said so: {s}");
+    let seen: Vec<&str> = s["files"].as_array().unwrap().iter().filter_map(|f| f["path"].as_str()).collect();
+    assert_eq!(seen, ["Jobs/a.txt", "price.txt"], "visible files only, hidden ones stay on the computer");
+    assert!(!person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces").exists(), "nothing was made in the host's workspace on the box");
+
+    // Bob's agent writes a file: it lands in the real folder on the computer, named as Bob's change.
+    assert_eq!(say(addr, &c.guest, &id, "ASK:write-plan").status, 202);
+    wait("the plan on the computer", || (std::fs::read_to_string(folder.join("plan.md")).ok()? == "load plan v1").then_some(()));
+    let ch = wait("the change", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "plan.md").cloned());
+    assert_eq!((ch["op"].as_str(), ch["by"].as_str()), (Some("create"), Some(c.ids[2].as_str())));
+    let plan_change = ch["id"].as_str().unwrap().to_string();
+
+    // An edit made on the computer itself reaches the space on its own, as the host's change.
+    std::fs::write(folder.join("price.txt"), "price 120").unwrap();
+    let ch = wait("the computer's edit", || state(addr, &c.guest, &id)["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "price.txt").cloned());
+    assert_eq!((ch["op"].as_str(), ch["by"].as_str()), (Some("edit"), Some(c.ids[1].as_str())), "{ch}");
+    let mirror = ergon_rs::spaces::folder_of(&env.cfg.data_dir, &ergon_rs::spaces::load(&env.cfg.data_dir, &id).unwrap());
+    assert_eq!(std::fs::read_to_string(mirror.join("price.txt")).unwrap(), "price 120");
+
+    // Putting Bob's change back puts it back on the computer: the file is moved aside there, never lost.
+    // Asked for by the id the tool's help names ("id"), it undoes that one change and nothing else.
+    assert_eq!(act(addr, &c.host, json!({"action": "revert", "space": id, "id": plan_change})).status, 200);
+    wait("the file to leave the computer's folder", || (!folder.join("plan.md").exists()).then_some(()));
+    assert_eq!(std::fs::read_dir(folder.join(".ergon-removed")).unwrap().count(), 1);
+    assert_eq!(std::fs::read_to_string(folder.join("price.txt")).unwrap(), "price 120", "their own edit stays");
+}
+
+#[test]
+fn a_whole_drive_a_user_folder_or_a_huge_folder_is_refused_before_anything_is_copied() {
+    let (env, addr) = start("pc-wide");
+    let c = people(addr);
+    let _pc = pair_pc(&env, &c.ids[1]);
+    let spaces_before = std::fs::read_dir(env.cfg.data_dir.join("spaces")).map_or(0, |d| d.count());
+    for (path, why) in [("/", "cannot be shared"), ("~", "cannot be shared"), ("/etc", "system folder")] {
+        let r = act(addr, &c.host, json!({"action": "share", "folder": path}));
+        assert_eq!(r.status, 400, "{path}: {}", r.body);
+        assert!(r.body.contains(why), "{path}: {}", r.body);
+    }
+    let big = env.root.join("pc-big");
+    std::fs::create_dir_all(&big).unwrap();
+    std::fs::File::create(big.join("video.bin")).unwrap().set_len(201 * 1024 * 1024).unwrap();
+    let r = act(addr, &c.host, json!({"action": "share", "folder": big.to_string_lossy()}));
+    assert!(r.status == 400 && r.body.contains("too big to share"), "{}: {}", r.status, r.body);
+    // Nothing was made on the box, not even a half-copied folder.
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(std::fs::read_dir(env.cfg.data_dir.join("spaces")).map_or(0, |d| d.count()), spaces_before);
+}
+
+#[test]
+fn a_file_the_computer_keeps_read_only_cannot_be_changed_removed_moved_or_put_back_from_a_space() {
+    let (env, addr) = start("pc-readonly");
+    let c = people(addr);
+    let pc = pair_pc(&env, &c.ids[1]);
+    let folder = env.root.join("pc-signed");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("signed quote.txt"), "total 10000.00").unwrap();
+    std::fs::write(folder.join("notes.txt"), "notes").unwrap();
+    let mut perms = std::fs::metadata(folder.join("signed quote.txt")).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(folder.join("signed quote.txt"), perms).unwrap();
+    let shared = act(addr, &c.host, json!({"action": "share", "title": "Signed", "folder": folder.to_string_lossy(), "who": "Bob", "role": "drive"}));
+    assert_eq!(shared.status, 200, "{}", shared.body);
+    let id = shared.json()["space"].as_str().unwrap().to_string();
+    let (root, sdir) = (env.cfg.data_dir.clone(), env.cfg.data_dir.join("spaces").join(&id));
+    assert_eq!(ergon_rs::space_files::read_only_files(&sdir), ["signed quote.txt"], "the computer's read-only files are noted");
+
+    // The agent cannot change it, delete it, or move it away to make a new one in its place.
+    let mirror = ergon_rs::spaces::folder_of(&root, &ergon_rs::spaces::load(&root, &id).unwrap());
+    let lib = Arc::new(Mutex::new(library::Library::load(&root)));
+    let ctx = ToolCtx { library: lib, root_data_dir: root.clone(), person_id: c.ids[2].clone() };
+    let mut cfg = person_cfg(&env, &c.ids[2]);
+    cfg.workspace_dir = mirror.clone();
+    let guard = RunGuard::enter(&sdir, &id, &mirror, &c.ids[2], &c.ids[1], false);
+    for (tool, args) in [("write_file", json!({"path": "signed quote.txt", "content": "total 11000.00"})), ("delete_file", json!({"path": "signed quote.txt"})), ("move_file", json!({"from": "signed quote.txt", "to": "signed quote (previous).txt"})), ("move_file", json!({"from": "notes.txt", "to": "signed quote.txt"}))] {
+        let err = execute_tool_full(&cfg, &ctx, tool, &args).unwrap_err();
+        assert!(err.contains("read-only"), "{tool}: {err}");
+    }
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "notes.txt", "content": "more notes"})).unwrap();
+    drop(guard);
+    assert_eq!(std::fs::read_to_string(folder.join("signed quote.txt")).unwrap(), "total 10000.00");
+    assert_eq!(std::fs::read_to_string(mirror.join("notes.txt")).unwrap(), "more notes", "ordinary files still save");
+    drop(pc);
+}
+
+#[test]
+fn a_file_changed_on_both_sides_is_held_beside_the_computers_version_and_never_overwritten() {
+    let (env, addr) = start("pc-conflict");
+    let c = people(addr);
+    let (_pc, folder, id) = share_from_pc(&env, addr, &c);
+    std::thread::sleep(Duration::from_secs(3)); // the first look at the computer has happened
+    let space = ergon_rs::spaces::load(&env.cfg.data_dir, &id).unwrap();
+    let mirror = ergon_rs::spaces::folder_of(&env.cfg.data_dir, &space);
+    std::fs::write(folder.join("price.txt"), "price 130 (computer)").unwrap();
+    std::fs::write(mirror.join("price.txt"), "price 90 (bob's agent)").unwrap();
+    let said = ergon_rs::space_device::push(&env.cfg.data_dir, &space, &c.ids[2]).unwrap_err();
+    assert!(said.starts_with("held:"), "{said}");
+    assert_eq!(std::fs::read_to_string(folder.join("price.txt")).unwrap(), "price 130 (computer)", "the computer's version is untouched");
+    assert_eq!(std::fs::read_to_string(mirror.join("price.txt")).unwrap(), "price 130 (computer)", "the copy takes the computer's version");
+    let held = state(addr, &c.host, &id)["conflicts"].as_array().unwrap().clone();
+    assert_eq!((held.len(), held[0]["path"].as_str(), held[0]["by"].as_str()), (1, Some("price.txt"), Some(c.ids[2].as_str())), "{held:?}");
+    // The host picks the held version: it goes to the computer, over theirs, and theirs is kept as an older copy.
+    let picked = act(addr, &c.host, json!({"action": "resolve", "space": id, "conflict": held[0]["id"], "use": "mine"}));
+    assert_eq!(picked.status, 200, "{}", picked.body);
+    wait("the held version on the computer", || (std::fs::read_to_string(folder.join("price.txt")).ok()? == "price 90 (bob's agent)").then_some(()));
+}
+
+#[test]
+fn when_the_computer_is_off_the_space_can_be_read_but_nothing_is_saved_and_everyone_hears_both_ways() {
+    let (env, addr) = start("pc-off");
+    let c = people(addr);
+    let bob = listen(addr, &c.guest);
+    let (mut pc, folder, id) = share_from_pc(&env, addr, &c);
+    std::thread::sleep(Duration::from_secs(3)); // the box has looked at the computer once, so it can tell when that changes
+    while bob.try_recv().is_ok() {}
+    pc.switch_off();
+    assert!(heard(&bob, &id), "Bob is told the computer went away");
+    let s = state(addr, &c.guest, &id);
+    assert_eq!(s["space"]["computer"]["online"], false);
+    assert_eq!(s["files"].as_array().unwrap().len(), 2, "the last copy can still be read");
+    // Bob's agent is told it cannot save; nothing appears on either side; putting changes back is refused too.
+    assert_eq!(say(addr, &c.guest, &id, "ASK:write-offline").status, 202);
+    let answer = wait("the answer", || state(addr, &c.host, &id)["messages"].as_array().unwrap().iter().find(|m| m["role"] == "assistant").map(|m| m["content"].as_str().unwrap_or("").to_string()));
+    assert_eq!(answer, "offline");
+    let mirror = ergon_rs::spaces::folder_of(&env.cfg.data_dir, &ergon_rs::spaces::load(&env.cfg.data_dir, &id).unwrap());
+    assert!(!folder.join("late.md").exists() && !mirror.join("late.md").exists(), "a change that could not be saved is not kept in the copy either");
+    let back = act(addr, &c.host, json!({"action": "revert", "space": id, "who": "Bob"}));
+    assert_eq!(back.status, 400, "{}", back.body);
+    // When it is back, everyone hears and the agent can save again.
+    while bob.try_recv().is_ok() {}
+    pc.connect();
+    assert!(heard(&bob, &id), "Bob is told it is back");
+    assert_eq!(say(addr, &c.guest, &id, "ASK:write-plan").status, 202);
+    wait("the plan on the computer", || folder.join("plan.md").is_file().then_some(()));
 }
