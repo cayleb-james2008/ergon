@@ -126,12 +126,11 @@ impl Desk {
         let cfg = Config { data_dir: root.join("data"), workspace_dir: root.join("workspace"), memory_path: root.join("data/memory.md"), model_base_url: format!("http://{model}/v1"), model_id: "mock".into(), api_key: Some("k".into()) };
         cfg.ensure_dirs().unwrap();
         let policy = tripwire::ScopedLocalPolicy::new(&cfg.data_dir, Some(true), Some(true));
-        let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let portal_proc = std::process::Command::new("python3").args([concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/mock_portal.py"), &free.to_string()]).spawn().unwrap();
-        let portal: SocketAddr = format!("127.0.0.1:{free}").parse().unwrap();
-        while TcpStream::connect(portal).is_err() {
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        // The page picks its own port and says which, so parallel tests never race for the same free one.
+        let mut portal_proc = std::process::Command::new("python3").args([concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/mock_portal.py"), "0"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut port = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(portal_proc.stdout.as_mut().unwrap()), &mut port).unwrap();
+        let portal: SocketAddr = format!("127.0.0.1:{}", port.trim()).parse().unwrap();
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let app = l.local_addr().unwrap();
         std::thread::spawn(move || {

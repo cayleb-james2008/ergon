@@ -126,4 +126,6 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 18490
-    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    print(srv.server_address[1], flush=True)  # the port really bound, so a caller can ask for 0 and never race for a free one
+    srv.serve_forever()
