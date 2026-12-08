@@ -139,7 +139,7 @@ fn a_stuck_helper_is_shown_and_can_be_started_again_or_stopped() {
 
     let card = start("frozen");
     answer(&card, "deny");
-    assert_eq!(swarm(&card)["members"]["frozen"]["state"], "killed");
+    assert_eq!(swarm(&card)["members"]["frozen"]["state"], "stopped", "stopped, not removed: it can be messaged back");
 
     // Slow but alive: the card goes away by itself once it moves.
     let card = start("slow");

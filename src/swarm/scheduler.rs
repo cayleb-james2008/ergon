@@ -252,12 +252,12 @@ pub fn settle_stuck(person_cfg: &Config, root_data_dir: &Path, person_id: &str, 
         if again {
             h.start_again(&field("member"))
         } else {
-            h.kill_worker("coordinator", &field("member")).map(drop).map_err(|(_, why)| why)
+            h.leave_turn(&field("member"), "stopped").map(drop)
         }
     });
     match done {
         Ok(()) if again => "Started again.".to_string(),
-        Ok(()) => "Stopped.".to_string(),
+        Ok(()) => "Stopped. What it had done so far is kept.".to_string(),
         Err(why) => format!("Nothing was changed: {why}"),
     }
 }
@@ -1296,7 +1296,10 @@ impl SwarmHandle {
     }
 
     fn say_stuck(self: &Arc<Self>, name: &str) {
-        let minutes = stuck_after_ms().div_ceil(60_000);
+        let quiet = match stuck_after_ms().div_ceil(60_000) {
+            1 => "a minute".to_string(),
+            m => format!("{m} minutes"),
+        };
         let (brief, thread) = {
             let st = self.lock_state();
             (brief_of(&st.board, name), st.members.get("coordinator").map(|m| m.thread_id.clone()).unwrap_or_default())
@@ -1304,31 +1307,43 @@ impl SwarmHandle {
         let id = crate::records::add_decision_with(
             &self.base_cfg.data_dir,
             "helper_stuck",
-            &format!("The helper \"{name}\" has made no progress for {minutes} minute(s). It was asked to: {}", truncate(&brief, 300)),
+            &format!("The helper \"{name}\" has made no progress for {quiet}. Whichever you choose, what it has done so far is kept. It was asked to: {}", truncate(&brief, 300)),
             None,
             &thread,
             json!({"title": "A helper has stopped moving", "yes": "Start it again", "no": "Stop it", "swarm_id": self.swarm_id, "swarm_dir": self.swarm_dir.to_string_lossy(), "member": name}),
         );
         self.lock_state().stuck_cards.insert(name.to_string(), id);
-        let _ = self.post_message("monitor", Some("main"), "control", &format!("@coordinator [stall] {name} has made no progress for {minutes} minute(s); your person was asked whether to start it again."));
+        let _ = self.post_message("monitor", Some("main"), "control", &format!("@coordinator [stall] {name} has made no progress for {quiet}; your person was asked whether to start it again."));
     }
 
-    /// Leaves the silent turn behind and gives the helper its task again.
-    fn start_again(self: &Arc<Self>, name: &str) -> Result<(), String> {
-        let brief = {
+    /// Leaves a silent turn behind, so a late reply does nothing, and returns the helper's task. Its files
+    /// are untouched: unlike a kill, a stopped helper can be messaged back to work.
+    fn leave_turn(self: &Arc<Self>, name: &str, state: &str) -> Result<String, String> {
+        let (member, brief) = {
             let mut st = self.lock_state();
             let head = st.meta.head_seq;
             let m = st.members.get_mut(name).filter(|m| m.state != "killed").ok_or("that helper has already been stopped")?;
-            m.state = "waiting".to_string();
+            m.state = state.to_string();
             m.wait_since = head;
             m.last_error = None;
+            // Passing chatter must not bring back a helper its person stopped.
+            if state == "stopped" {
+                m.wake_mode = "mentions".to_string();
+            }
+            let member = m.clone();
             *st.turns.entry(name.to_string()).or_default() += 1;
             st.active_threads.remove(name);
             st.progress.remove(name);
             st.stuck_cards.remove(name);
             board::save_members_unlocked(&self.swarm_dir, &st.members)?;
-            brief_of(&st.board, name)
+            (member, brief_of(&st.board, name))
         };
+        self.emit_member_state(name, &member);
+        Ok(brief)
+    }
+
+    fn start_again(self: &Arc<Self>, name: &str) -> Result<(), String> {
+        let brief = self.leave_turn(name, "waiting")?;
         self.post_message("coordinator", Some("main"), "post", &format!("@{name} Your last step appears stuck. Check what happened and continue. Your task: {brief}")).map(drop)
     }
 
