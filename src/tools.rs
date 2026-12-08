@@ -2942,7 +2942,7 @@ pub fn execute_tool_full(
             let auth = crate::auth::AuthStore::load(&ctx.root_data_dir);
             let people = std::sync::RwLock::new(PeopleState::load(&root_cfg));
             let library = ctx.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let it = crate::it_desk::Ctx { root: &root_cfg, auth: &auth, people: &people, library: &library };
+            let it = crate::it_desk::Ctx { root: &root_cfg, auth: &auth, people: &people, library: &library, updater: None, tell: None };
             let thread_id = args["_thread"].as_str().unwrap_or("");
             if args["kind"] == "sign_in_guide" {
                 return crate::it_desk::sign_in_guide(&it, &ctx.person_id, args);
