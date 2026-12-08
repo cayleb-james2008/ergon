@@ -69,7 +69,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("binary"); ap.add_argument("--key-file", required=True)
     ap.add_argument("--out", default=os.path.join(HERE, "..", "evidence", "leads"))
-    ap.add_argument("--base", default=BASE); ap.add_argument("--model", default="hy4-flash")
+    ap.add_argument("--base", default=BASE); ap.add_argument("--model", default="deepseek-v4.1-flash")
     a = ap.parse_args()
     key = open(a.key_file).read().strip()
     os.makedirs(a.out, exist_ok=True)

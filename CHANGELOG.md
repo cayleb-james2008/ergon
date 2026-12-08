@@ -8,8 +8,15 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Added
 - **Company files sort themselves**: every file and every table brought in from an old system is filed under one of twelve plain categories (Quotes & estimates, Invoices & payments, Orders & purchasing, Customers & contacts, and so on) without anyone doing anything, and the Files screen shows them grouped that way. Ergon reads each item's name and opening words (a table's name and column names, never its rows; a file limited to some roles by name only) and a standing check files anything that arrived while no one was looking. Nothing is moved, renamed or shown to anyone new: the category is only a label, so links and pins keep working. Pick another category from the icon on a row, or ask your agent ("put the Lakeside quote under Contracts"); a pick by hand is never overruled, and "Let Ergon decide" hands it back. Without a model the name decides, and the model files them again once it is back. Proof: `tests/filing.rs`, `frontend/e2e/files.mjs`, `tests/filing_real_model.rs` (real model).
+- Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
+- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
+
+### Changed
+- **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
+- **It remembers a dead end:** when one tool keeps failing on a job and the answer says something was left undone, your assistant keeps a short note of it (just for you) and reads it next time. A search or a file that simply was not there does not count. The most repeated notes come first, only two are shown, and a job that hits the same one in three runs is told to leave it at once.
 
 ### Fixed
+- **A busy AI means a short wait, not a failure**: a request the service turns away gives its place back and stands in line again, the line narrows right away to what the service is taking, and you see that yours is waiting. Before, a crowd on one key could be told "the AI is busy" after a dozen tries.
 - **A winner's playbook entry stays about the winner**: only the first sentence of the goal is kept, after a model packed the other ideas' numbers into it.
 
 ## 0.51.8 - 2026-12-07
