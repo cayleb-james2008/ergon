@@ -6,6 +6,7 @@
 //! - Ephemeral `127.0.0.1` loopback Python sidecar authenticated with `X-Voice-Token`.
 
 use crate::records::now_millis;
+use crate::voice_phonon_pack::{PHONON_FILES, PHONON_VOICES};
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -195,6 +196,7 @@ pub struct VoiceManager {
     start_lock: Arc<Mutex<()>>,
     settings: Arc<Mutex<Value>>,
     hardware: HardwareProfile,
+    phonon_tried: AtomicBool,
 }
 
 impl Drop for VoiceManager {
@@ -262,6 +264,7 @@ impl VoiceManager {
             start_lock: Arc::new(Mutex::new(())),
             settings: Arc::new(Mutex::new(settings)),
             hardware,
+            phonon_tried: AtomicBool::new(false),
         })
     }
 
@@ -331,6 +334,7 @@ impl VoiceManager {
             },
             "catalog": catalog_json(&self.hardware),
             "settings": settings,
+            "phonon_ready": phonon_supported() && phonon_present(&self.voice_dir),
             "manifest": manifest,
         })
     }
@@ -380,7 +384,7 @@ impl VoiceManager {
             p.total_bytes = if profile == PROFILE_STUDIO {
                 1_950_000_000
             } else {
-                620_000_000
+                1_200_000_000
             };
             p.error = None;
         }
@@ -521,35 +525,20 @@ impl VoiceManager {
         self.check_cancelled()?;
 
         // Python packages come only from the embedded lock files: exact versions, every wheel hash-checked.
-        let venv_py = venv_python_path(&venv_dir);
         self.set_progress(
             "installing",
             "Installing voice components",
             "This takes a few minutes",
             20,
         );
-        let py_str = venv_py.to_str().ok_or("invalid venv python path")?;
-        let mut locks = vec![("voice-requirements.lock", VOICE_REQUIREMENTS_LOCK)];
-        if profile == PROFILE_STUDIO && self.hardware.cuda_available {
-            locks.push(("voice-studio-requirements.lock", VOICE_STUDIO_REQUIREMENTS_LOCK));
-        }
-        for (name, contents) in locks {
-            let lock_path = self.voice_dir.join(name);
-            atomic_write_bytes(&lock_path, contents.as_bytes()).map_err(|e| e.to_string())?;
-            let lock_str = lock_path.to_str().ok_or("invalid lock file path")?;
-            run_hidden_cmd(
-                &uv_bin,
-                &["pip", "install", "--python", py_str, "--require-hashes", "-r", lock_str],
-                &self.voice_dir,
-            )?;
-            self.check_cancelled()?;
-        }
+        self.install_requirements(&uv_bin, profile)?;
 
         // Download every pinned model file (SHA-256 checked) so the sidecar never fetches anything itself.
         let models_dir = self.voice_dir.join("models");
-        let total: u64 = MODEL_FILES.iter().map(|f| f.size).sum();
+        let files: Vec<&PinnedFile> = MODEL_FILES.iter().chain(PHONON_FILES.iter().filter(|_| phonon_supported())).collect();
+        let total: u64 = files.iter().map(|f| f.size).sum();
         let mut done = 0u64;
-        for file in MODEL_FILES {
+        for file in files {
             self.check_cancelled()?;
             let pct_start = 30 + (done * 60 / total) as u8;
             done += file.size;
@@ -593,6 +582,45 @@ impl VoiceManager {
         p.percent = 100;
         p.error = None;
         Ok(())
+    }
+
+    /// Installs the embedded lock files into the voice venv (a no-op for what is already there).
+    fn install_requirements(&self, uv_bin: &Path, profile: &str) -> Result<(), String> {
+        let venv_py = venv_python_path(&self.voice_dir.join(".venv"));
+        let py_str = venv_py.to_str().ok_or("invalid venv python path")?;
+        let mut locks = vec![("voice-requirements.lock", VOICE_REQUIREMENTS_LOCK)];
+        if profile == PROFILE_STUDIO && self.hardware.cuda_available {
+            locks.push(("voice-studio-requirements.lock", VOICE_STUDIO_REQUIREMENTS_LOCK));
+        }
+        for (name, contents) in locks {
+            let lock_path = self.voice_dir.join(name);
+            atomic_write_bytes(&lock_path, contents.as_bytes()).map_err(|e| e.to_string())?;
+            let lock_str = lock_path.to_str().ok_or("invalid lock file path")?;
+            run_hidden_cmd(uv_bin, &["pip", "install", "--python", py_str, "--require-hashes", "-r", lock_str], &self.voice_dir)?;
+            self.check_cancelled()?;
+        }
+        Ok(())
+    }
+
+    /// A voice pack installed before Phonon existed gets it added quietly in the background, once per run. Kokoro keeps
+    /// working throughout, and a failure just leaves the Phonon voices out until the next start.
+    pub fn top_up_phonon(self: &Arc<Self>) {
+        if !is_bundle_complete(&self.voice_dir, &load_manifest(&self.voice_dir)) || !phonon_supported() || phonon_present(&self.voice_dir) || self.phonon_tried.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let mgr = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("ergon-voice-phonon".into())
+            .spawn(move || {
+                let profile = load_manifest(&mgr.voice_dir)["profile"].as_str().map(normalize_profile).unwrap_or_default();
+                let result = mgr.ensure_uv_binary().and_then(|uv| mgr.install_requirements(&uv, &profile)).and_then(|_| {
+                    PHONON_FILES.iter().try_for_each(|f| download_pinned(f, &mgr.voice_dir.join("models").join(f.path), |_| Ok(())))
+                });
+                if let Err(e) = result {
+                    eprintln!("voice: could not add the Phonon voices: {e}");
+                }
+            })
+            .ok();
     }
 
     fn ensure_uv_binary(&self) -> Result<PathBuf, String> {
@@ -659,6 +687,7 @@ impl VoiceManager {
             .env("ERGON_VOICE_TOKEN", &token)
             .env("ERGON_VOICE_MODELS_DIR", self.voice_dir.join("models"))
             .env("ERGON_VOICE_PROFILE", profile)
+            .env("ERGON_VOICE_PHONON", if phonon_supported() { "1" } else { "0" })
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -976,25 +1005,45 @@ pub fn detect_hardware() -> HardwareProfile {
     }
 }
 
+/// Phonon's Rust wheel needs AVX2, FMA and F16C; on a CPU without them it would crash the voice process, so it is not offered.
+fn phonon_supported() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") && std::arch::is_x86_feature_detected!("f16c")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        true
+    }
+}
+
+/// Kokoro's English voices, all inside the voice file Ergon already downloads: first letter accent, second gender.
+const KOKORO_VOICES: &str = "af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis";
+
+fn voice_list(with_phonon: bool) -> Vec<Value> {
+    let kokoro = KOKORO_VOICES.split(' ').map(|id| {
+        let (accent, gender) = (if id.starts_with('b') { "UK" } else { "US" }, if id[1..].starts_with('f') { "female" } else { "male" });
+        let name = id[3..].chars().next().map(|c| c.to_uppercase().collect::<String>() + &id[4..]).unwrap_or_default();
+        json!({ "id": id, "label": format!("{name} ({accent}, {gender})"), "engine": "kokoro", "group": "Kokoro" })
+    });
+    let phonon = PHONON_VOICES.iter().filter(move |_| with_phonon).map(|(n, accent, gender)| {
+        let (label, group) = if *accent == "characters" { (n.to_string(), "Characters") } else { (format!("{n} ({accent}, {gender})"), "Phonon") };
+        json!({ "id": format!("phonon:{n}"), "label": label, "engine": "phonon", "group": group })
+    });
+    kokoro.chain(phonon).collect()
+}
+
 pub fn catalog_json(hw: &HardwareProfile) -> Value {
-    json!({
+    let catalog = json!({
         "profiles": [
             {
                 "id": PROFILE_STANDARD,
                 "name": "Standard voice",
                 "subtitle": "Natural voice, works on any computer",
-                "size_mb": 620,
+                "size_mb": 1200,
                 "recommended": hw.recommended_profile == PROFILE_STANDARD,
                 "requires_gpu": false,
-                "voices": [
-                    { "id": "af_heart", "label": "Heart (Natural US)", "engine": "kokoro" },
-                    { "id": "af_bella", "label": "Bella (Warm US)", "engine": "kokoro" },
-                    { "id": "af_nova", "label": "Nova (Clear US)", "engine": "kokoro" },
-                    { "id": "am_michael", "label": "Michael (Calm US)", "engine": "kokoro" },
-                    { "id": "am_fenrir", "label": "Fenrir (Deep US)", "engine": "kokoro" },
-                    { "id": "bf_emma", "label": "Emma (UK)", "engine": "kokoro" },
-                    { "id": "bm_george", "label": "George (UK)", "engine": "kokoro" }
-                ]
+                "voices": voice_list(phonon_supported()),
             },
             {
                 "id": PROFILE_STUDIO,
@@ -1021,7 +1070,8 @@ pub fn catalog_json(hw: &HardwareProfile) -> Value {
             "tts_default": "Kokoro-82M v1.0",
             "tts_studio": "Qwen3-TTS 12Hz 0.6B CustomVoice"
         }
-    })
+    });
+    catalog
 }
 
 fn load_manifest(voice_dir: &Path) -> Value {
@@ -1043,6 +1093,10 @@ fn load_settings(voice_dir: &Path, _hw: &HardwareProfile) -> Value {
                 "barge_in": true
             })
         })
+}
+
+fn phonon_present(voice_dir: &Path) -> bool {
+    PHONON_FILES.iter().all(|f| voice_dir.join("models").join(f.path).exists())
 }
 
 fn is_bundle_complete(voice_dir: &Path, manifest: &Value) -> bool {
@@ -1503,7 +1557,7 @@ mod tests {
 
     #[test]
     fn voice_every_download_is_pinned_with_a_sha256() {
-        let all = UV_FILES.iter().map(|(_, _, f)| f).chain(MODEL_FILES.iter());
+        let all = UV_FILES.iter().map(|(_, _, f)| f).chain(MODEL_FILES.iter()).chain(PHONON_FILES.iter());
         for f in all {
             assert!(validate_model_download_url(f.url).is_ok(), "{}", f.url);
             assert!(f.url.starts_with("https://"), "{}", f.url);
@@ -1525,6 +1579,22 @@ mod tests {
                 assert!(line.contains("==") && line.ends_with('\\'), "unpinned or unhashed: {line}");
             }
         }
+    }
+
+    #[test]
+    fn voice_every_listed_voice_has_its_file() {
+        let voice_files = PHONON_FILES.iter().filter(|f| f.path.starts_with("phonon/voices/voices/")).count();
+        assert_eq!(voice_files, PHONON_VOICES.len());
+        assert!(PHONON_FILES.iter().any(|f| f.path == "phonon/model/model.q8.gguf"));
+        assert!(PHONON_FILES.iter().any(|f| f.path == "phonon/voices/voices.jsonl"));
+        let all = voice_list(true);
+        assert_eq!(all.len(), KOKORO_VOICES.split(' ').count() + PHONON_VOICES.len());
+        assert_eq!(all[0]["label"], "Alloy (US, female)");
+        assert!(all.iter().any(|v| v["id"] == "bm_george" && v["label"] == "George (UK, male)"));
+        assert!(all.iter().any(|v| v["id"] == "phonon:Captain Silas Blackwater" && v["group"] == "Characters"));
+        assert_eq!(voice_list(false).len(), KOKORO_VOICES.split(' ').count());
+        assert!(all.iter().all(|v| v["id"].as_str().unwrap().len() <= 48), "update_settings refuses longer voice ids");
+        assert!(VOICE_REQUIREMENTS_LOCK.contains("\nptts==0.8.2 \\\n"));
     }
 
     #[test]

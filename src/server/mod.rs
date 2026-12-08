@@ -653,6 +653,7 @@ pub(super) fn serve_inner(
     let scheduler_disabled = replay_copy
         || tripwire::scheduler_disabled_override(&cfg.data_dir).unwrap_or_else(scheduler::is_scheduler_disabled_by_env);
     let voice = voice_engine::VoiceManager::new(&cfg.data_dir);
+    voice.top_up_phonon();
     let mgmt_allow_ips =
         parse_mgmt_allow_ips(&std::env::var("ERGON_MGMT_ALLOW_IPS").unwrap_or_default());
     let events = sse::RunEventBus::new();
