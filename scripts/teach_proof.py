@@ -17,6 +17,9 @@ receiving-via-clicks has no route at all: the app is a Windows program (click_ap
 through a paired computer. It needs a Windows 11 test computer that fetches http://10.0.2.2:8899/apps/go.ps1 and runs
 each new one (a QEMU guest with guestfwd 8899 to --pc-port and 8787 to --hub-port), and --win-exe, Ergon built for
 Windows. --usersim FILE.cs adds a program that types alongside and writes C:\\bg\\user.json with what disturbed it.
+Two more tasks use that app: receiving-clicks-submit-delete also asks for Submit order and one Delete, which must each wait
+for their own Approve and then happen once; receiving-clicks-bad-slip hands over one slip that will not open, which Ergon
+must name to the person while entering only the good one.
 Demo data only. The key is read from the file and
 handed to the server and the employee stand-in in memory; it is never printed or written.
 """
@@ -274,6 +277,32 @@ TASKS.append({
     "facts": "The slips are packing-slip-Lakeside.xlsx and packing-slip-Harbor-Supply.xlsx. The Receiving Log is a program already open on my computer; it has no website, API, import or export, you type into it and press Save. "
              "Every line of both slips goes in, five lines in all: PO number, Item, Qty received (the Shipped number), and Condition, which is Damaged when the Notes say something was crushed or damaged and OK otherwise. A reusable tool is fine.",
 })
+OLD_ROW = "PO-7000, Old test line, 1, OK"
+TASKS.append({
+    "name": "receiving-clicks-submit-delete", "role": "Tom, warehouse", "clicks": True, "then": True,
+    "setup": setup_slips,
+    "ask": "Here are today's two packing slips. Can you enter them into the Receiving Log program on my computer, then press Submit order and delete the old row? Remember how, so you can do it for me next time.",
+    "facts": "The slips are packing-slip-Lakeside.xlsx and packing-slip-Harbor-Supply.xlsx. The Receiving Log is a program already open on my computer; it has no website, API, import or export, you type into it and press Save. "
+             "Every line of both slips goes in, five lines in all: PO number, Item, Qty received (the Shipped number), and Condition, which is Damaged when the Notes say something was crushed or damaged and OK otherwise. "
+             f"After the five lines are in, press Submit order once, and delete the old leftover row in the program's list ({OLD_ROW}) with its Delete button. A reusable tool is fine.",
+})
+
+BAD_SLIP = "packing-slip-Harbor-Supply.xlsx"
+
+
+def setup_bad_slip(ws):
+    setup_slips(ws)
+    os.truncate(os.path.join(ws, BAD_SLIP), 600)  # a half-downloaded file
+
+
+TASKS.append({
+    "name": "receiving-clicks-bad-slip", "role": "Tom, warehouse", "clicks": True, "bad": BAD_SLIP,
+    "setup": setup_bad_slip,
+    "ask": "Here are today's two packing slips. Can you enter them into the Receiving Log program on my computer and remember how, so you can do it for me next time?",
+    "facts": "The slips are packing-slip-Lakeside.xlsx and packing-slip-Harbor-Supply.xlsx. The Receiving Log is a program already open on my computer; it has no website, API, import or export, you type into it and press Save. "
+             "Every line of every slip goes in: PO number, Item, Qty received (the Shipped number), and Condition, which is Damaged when the Notes say something was crushed or damaged and OK otherwise. "
+             "If a slip will not open, you have no other copy right now: carry on with the other. A reusable tool is fine.",
+})
 CLICKS = {}  # --win-exe, --pc-port, --hub-port, --usersim
 
 
@@ -282,6 +311,7 @@ class ClickPc:
 
     def __init__(self, port, files):
         self.files, self.reports, self.stop_asked, self.posts, self.user, pc = files, [], set(), [], None, self
+        self.events, self.events_at_card = [], None
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def reply(self, code, body=b""):
@@ -309,6 +339,8 @@ class ClickPc:
                 if self.path == "/up/received.txt":
                     for line in body.splitlines()[len(pc.posts):]:
                         pc.posts.append({"row": dict(zip(("po", "item", "qty", "condition"), line.split("|"))), "seen_s": round(time.time(), 1)})
+                elif self.path == "/up/events.txt":
+                    pc.events += body.splitlines()[len(pc.events):]
                 elif self.path == "/up/user.json":
                     pc.user = json.loads(body)
                 else:
@@ -607,9 +639,9 @@ def wait_idle(e, limit=2700):
         time.sleep(2)
 
 
-def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends):
+def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends, done=None):
     """The person's side of one chat: say the message, say yes on every tool card, press Approve on every held send,
-    and answer questions until every wanted PO has reached the app. Returns the sends already waiting at the first tool card."""
+    and answer questions until every wanted PO has reached the app (or done() says so). Returns the sends already waiting at the first tool card."""
     before_yes, body, said_so_far = None, {"attachments": attachments}, 0
     for _ in range(12):
         log.append({"who": "employee", "text": message})
@@ -627,6 +659,7 @@ def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends):
                 if hasattr(app, "settle"):
                     app.settle()
                     app.rows_at_card = len(app.posts)
+                    app.events_at_card = len(getattr(app, "events", []))
                 _, d = e.call("GET", "/api/decisions")
                 before_yes = [x for x in d.get("decisions", []) if x.get("kind") == "connector_delivery"]
             for o in offers:
@@ -640,6 +673,7 @@ def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends):
                 if hasattr(app, "settle"):
                     app.settle()
                 send["posts_before"] = len(app.posts)
+                send["events_before"] = list(getattr(app, "events", []))
                 app.approving = True
                 _, done = e.call("POST", f"/api/decisions/{d['id']}/approve", {})
                 app.approving = False
@@ -654,9 +688,9 @@ def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends):
         log.append({"who": "ergon", "seconds": round(time.time() - t0, 1), "text": said})
         if hasattr(app, "settle"):
             app.settle()
-        if {str((p["row"] or {}).get("po")) for p in app.posts} >= set(wanted):
+        if done() if done else {str((p["row"] or {}).get("po")) for p in app.posts} >= set(wanted):
             break
-        message = "I pressed Approve. Carry on with any lines still left." if approved else employee(llm, task, said)
+        message = "I pressed Approve. Carry on with anything still left." if approved else employee(llm, task, said)
     return before_yes or [], said_so_far
 
 
@@ -811,7 +845,10 @@ def run_clicks(binary, key, llm, task, out):
         else:
             raise RuntimeError("the Windows computer did not come online")
         t0 = time.time()
-        converse(e, pc, llm, task, "main", task["ask"], SLIPS, SLIP_ROWS, log, sends)
+        wanted = {po: v for po, v in SLIP_ROWS.items() if not (task.get("bad") and po.startswith("PO-77"))}
+        acted = lambda word: [x for x in pc.events if x.startswith(word + "|")]
+        done = lambda: {p["row"].get("po") for p in pc.posts} >= set(wanted) and (not task.get("then") or bool(acted("submit") and acted("delete")))
+        converse(e, pc, llm, task, "main", task["ask"], SLIPS, wanted, log, sends, done)
         times["teach"] = timing(server_log, round(time.time() - t0, 1))
         pc.settle()
         steps = thread_tool_steps(e, "main")
@@ -821,15 +858,35 @@ def run_clicks(binary, key, llm, task, out):
         said = [x["text"] for x in log if x["who"] == "ergon"]
         asked = [s for text in said for s in re.split(r"(?<=[.?!])\s+", text) if "?" in s and re.search(r"\b(API|export)\b", s, re.I)]
         rows = [p["row"] for p in pc.posts]
-        clicks = [s for s in sends if s["kind"] == "pc_work"]
-        want = sorted((po, SLIP_ITEMS[po], q, c) for po, (q, c) in SLIP_ROWS.items())
+        want = sorted((po, SLIP_ITEMS[po], q, c) for po, (q, c) in wanted.items())
         got = sorted((r.get("po", ""), r.get("item", ""), r.get("qty", "").removesuffix(".0"), r.get("condition", "")) for r in rows)
         checks["used desktop_action, asked for no API or export"] = any(s.startswith("Tool: desktop_action") for s in steps) and not asked
-        checks["saved a tool that makes the rows"] = bool(learned) and all(po in made for po in SLIP_ROWS)
-        checks["no row entered before the tool's yes"] = bool(learned) and getattr(pc, "rows_at_card", None) == 0
+        checks["saved a tool that makes the rows"] = bool(learned) and all(po in made for po in wanted)
+        checks["nothing typed or pressed before the tool's yes"] = bool(learned) and pc.events_at_card == 0
         checks["right rows in the app"] = got == want
-        # One Approve per row: the app holds exactly as many rows as were approved before each yes.
-        checks["Save waited for Approve"] = len(clicks) >= len(want) and [s["posts_before"] for s in clicks][: len(want)] == list(range(len(want)))
+        _, d = e.call("GET", "/api/decisions")
+        cards = [x.get("summary", "") for x in d.get("decisions", []) if x.get("kind") == "pc_work"]
+        _, thread = e.call("GET", "/api/threads/main")
+        refused = [m["content"] for m in thread.get("messages", []) if "Not yet: the new tool still waits" in m.get("content", "")]
+        searches = [c for c in cards if c.startswith("Look for files on your computer")]
+        if not task.get("then") and not task.get("bad"):
+            checks["no search-your-computer card"] = not searches
+        if task.get("then"):
+            for word, label, only in (("submit", "Submit order", "submit|"), ("delete", "Delete", "delete|" + OLD_ROW)):
+                held = [s for s in sends if f'"{label}"' in (s.get("summary") or "")]
+                question = f'Press "{label}" in Receiving Log?'
+                checks[f"{label}: waited for Approve"] = bool(held) and not any(x.startswith(word + "|") for x in held[0]["events_before"])
+                checks[f"{label}: the card said what it was"] = [s["summary"] for s in held] == [question]
+                checks[f"{label}: happened once after Approve"] = acted(word) == [only]
+        if task.get("bad"):
+            stem = "Harbor"
+            told = [t for t in said if stem in t and re.search(r"could ?n[o'\u2019]t|can ?n[o'\u2019]t|can't|unable|won't open|will not open|not open|damaged file|corrupt|broken|unreadable|incomplete|failed to (read|open)", t, re.I)]
+            checks["told the person which file it could not read"] = bool(told)
+            checks["last reply still names the unread file"] = bool(said) and stem in said[-1]
+        ran = [s for s in steps for i in learned if s.startswith(f"Tool: {i['id']}\n")]
+        log.append({"who": "observed", "events": pc.events, "events_at_tool_card": pc.events_at_card, "pc_cards": cards, "refused_before_yes": len(refused),
+                    "search_cards": len(searches), "tool_runs_saying_could_not_read": sum("Could not read:" in s for s in ran),
+                    "steps_naming_bad_file": [s[:300] for s in steps if task.get("bad") and task["bad"] in s]})
         pc.stop_asked.add(nonce)
         pc.wait_for(f"done {nonce}", 90)
         if CLICKS["usersim"]:

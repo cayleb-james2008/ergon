@@ -10,7 +10,7 @@ Clear-Run
 powercfg /change monitor-timeout-ac 0; powercfg /change standby-timeout-ac 0
 Set-ItemProperty 'HKCU:\Control Panel\Desktop' ScreenSaveActive 0
 New-Item -ItemType Directory $w -Force | Out-Null
-Remove-Item "$w\received.txt", "$w\node", "$w\ready", "$w\stop", "$w\user.json", "$w\ReceivingLog.exe", "$w\usersim.exe" -Recurse -Force -EA SilentlyContinue
+Remove-Item "$w\received.txt", "$w\events.txt", "$w\node", "$w\ready", "$w\stop", "$w\user.json", "$w\ReceivingLog.exe", "$w\usersim.exe" -Recurse -Force -EA SilentlyContinue
 (New-Object Net.WebClient).DownloadFile("$base/apps/ergon.exe", "$w\ergon.exe")
 foreach ($app in 'ReceivingLog', 'usersim') {
   try { (New-Object Net.WebClient).DownloadFile("$base/apps/$app.cs", "$w\$app.cs") } catch { continue }
@@ -23,13 +23,13 @@ if (Test-Path "$w\usersim.exe") { Start-Process "$w\usersim.exe"; for ($i = 0; $
 Rep "ready $n"
 $until = (Get-Date).AddMinutes(60)
 while ((Get-Date) -lt $until) {
-  Up 'received.txt'
+  Up 'received.txt'; Up 'events.txt'
   try { (New-Object Net.WebClient).DownloadString("$base/stop?n=$n") | Out-Null; break } catch {}
   Start-Sleep 1
 }
 New-Item "$w\stop" -ItemType File -Force | Out-Null
 for ($i = 0; $i -lt 50 -and (Test-Path "$w\usersim.exe") -and -not (Test-Path "$w\user.json"); $i++) { Start-Sleep -Milliseconds 200 }
-Up 'received.txt'; Up 'user.json'
+Up 'received.txt'; Up 'events.txt'; Up 'user.json'
 Clear-Run
 Up 'node.err'; Up 'node.log'
 Rep "done $n"

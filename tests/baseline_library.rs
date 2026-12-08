@@ -277,5 +277,20 @@ fn a_tool_that_could_not_read_a_file_says_so_in_its_result() {
     assert!(out.starts_with("1 true") && out.contains("Could not read: missing.csv"), "{out}");
     let fine = skills::run_library_skill(&cfg, r#"pub fn main() { host_workspace_read("a.csv") }"#, &[]).unwrap();
     assert_eq!(fine, "x");
+    // The table reader, which taught tools use for spreadsheets, on a half-downloaded one.
+    std::fs::write(cfg.workspace_dir.join("bad.xlsx"), b"PK\x03\x04 half a file").unwrap();
+    let out = skills::run_library_skill(&cfg, r#"pub fn main() { let t = host_query_table("{\"path\":\"bad.xlsx\"}"); `${t.len() > 0}` }"#, &[]).unwrap();
+    assert!(out.contains("Could not read: bad.xlsx"), "{out}");
+    // A wrong column is the script's mistake, not an unread file.
+    std::fs::write(cfg.workspace_dir.join("t.csv"), "x\n1\n").unwrap();
+    let out = skills::run_library_skill(&cfg, r#"pub fn main() { let t = host_query_table("{\"path\":\"t.csv\",\"group_by\":[\"nope\"]}"); `got ${t}` }"#, &[]).unwrap();
+    assert!(out.starts_with("got error:") && !out.contains("Could not read"), "{out}");
+    // A tool run as a step of a bigger one: the bigger one says it too, even when it drops the step's text.
+    let mut lib = Library::load(&cfg.data_dir);
+    let step = lib.publish_skill("Step", "x", vec![], r#"pub fn main() { host_workspace_read("gone.csv") }"#.to_string(), "alice").unwrap();
+    lib.save(&cfg.data_dir);
+    let whole = format!(r#"pub fn main() {{ let _ = host_run_tool("{}", []); `done` }}"#, step.id);
+    let out = skills::run_library_skill(&cfg, &whole, &[]).unwrap();
+    assert!(out.starts_with("done") && out.contains("Could not read: gone.csv"), "{out}");
     let _ = std::fs::remove_dir_all(root);
 }
