@@ -662,6 +662,12 @@ fn run(method: &str, args: &Value) -> Result<Value, String> {
             };
             let first_by_sight = || (by_sight && spot.is_none()).then(|| format!("Let your assistant click by sight in {}, starting with \"{name}\"?", w.title));
             if let Some(question) = needs_yes(method, gate, name, &w.title, args).or_else(first_by_sight) {
+                // A heading, or the page itself, called "Order form" buys nothing: say so instead of
+                // asking. Nothing is pressed, since a default action on text can reach a button behind it.
+                let wording = found.as_ref().filter(|e| matches!(e.role, "text" | "document"));
+                if method == "click" && wording.is_some_and(|e| pattern::<IUIAutomationInvokePattern>(&e.node, UIA_InvokePatternId).is_none()) {
+                    return Err(format!("\"{name}\" is wording on the page, not a button or link. Press the control itself."));
+                }
                 if args["confirmed"].as_str() != Some(question.as_str()) {
                     return Ok(waiting(&question));
                 }

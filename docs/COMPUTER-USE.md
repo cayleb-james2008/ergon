@@ -45,6 +45,9 @@ submit, install and the like (English, Spanish, French, German, Italian, Portugu
 no label; Enter outside a document; Ctrl+Enter, Ctrl+D. Shells, system tools, password prompts,
 password boxes and Ergon's own windows stay closed.
 
+A heading or the page itself with such a word (a web page called "Order form") is not pressed and not
+asked about: the model is told to press the button.
+
 Clicking by sight is weaker: there is no real label, so the model's own words are checked, after one
 yes per window.
 
