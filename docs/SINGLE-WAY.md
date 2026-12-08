@@ -3,7 +3,7 @@
 Rule (owner, Dec 7): the best single way to do each thing. Fewer tools in the agent's prompt, fewer settings for a person to weigh.
 A "hidden alias" still works by name (saved scripts, old tests, stored data) but is no longer shown to the agent.
 
-Agent tool prompt: 18,531 bytes, against a ceiling of 19,500 that a test (`tool_registry`) holds.
+Agent tool prompt: 18,667 bytes, against a ceiling of 19,500 that a test (`tool_registry`) holds.
 
 ## One way
 
