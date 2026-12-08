@@ -25,6 +25,13 @@ fn has(name: &str, flag: char) -> bool {
 /// One door per job: a note for colleagues arrives as `update_memory` and is carried out by the tool that
 /// guards shared data. Called before any rule is checked, so a helper cannot slip past those rules.
 pub fn route(name: String, args: &mut serde_json::Value) -> String {
+    // The idea test called by its action's name.
+    let name = if name == "run_experiments" {
+        args["action"] = "run_experiments".into();
+        "growth_loop".to_string()
+    } else {
+        name
+    };
     // The idea test's settings one level down, or the ideas given with no action named, still mean the test.
     if name == "growth_loop" && args["action"].is_null() {
         if let Some(inner) = args["args"].as_object().cloned() {
@@ -206,5 +213,7 @@ mod tests {
         assert_eq!(action(serde_json::json!({"experiment_id": "exp-1", "where": []})), "record_experiment_result");
         assert_eq!(action(serde_json::json!({"action": "create_experiment", "ideas": ["a"]})), "create_experiment");
         assert_eq!(action(serde_json::json!({})), "", "a bare call still lists");
+        let mut args = serde_json::json!({"ideas": ["a"]});
+        assert_eq!((route("run_experiments".to_string(), &mut args).as_str(), args["action"].as_str()), ("growth_loop", Some("run_experiments")));
     }
 }
