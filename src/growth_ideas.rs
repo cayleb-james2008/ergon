@@ -220,8 +220,7 @@ fn card(idea: &Value) -> (String, Vec<Value>) {
     let (b, v) = (base["value"].as_f64().unwrap_or(0.0), best["value"].as_f64().unwrap_or(0.0));
     let pct = if b != 0.0 { format!(" ({:.0}% {})", ((v - b) / b * 100.0).abs(), if v > b { "higher" } else { "lower" }) } else { String::new() };
     let summary = format!(
-        "{goal}\nRight now {how} is {b} ({rows} normal rows). {why}\nIn your records the best way, \"{say}\", gets {v}{pct}.\nErgon compares each way properly and brings back one answer. It spends {budget} at most.",
-        goal = idea["goal"].as_str().unwrap_or(""),
+        "Right now {how} is {b} ({rows} normal rows). {why}\nIn your records the best way, \"{say}\", gets {v}{pct}.\nErgon compares each way properly and brings back one answer. It spends {budget} at most.",
         how = measure::in_words(&idea["spec"]),
         rows = base["rows"],
         why = idea["why"].as_str().unwrap_or(""),
@@ -304,8 +303,9 @@ pub fn look(cfg: &Config, root: &Path, owner: &Owner, now: u64, asked: bool) -> 
         idea["status"] = json!("offered");
         idea["offered_ms"] = json!(now);
         let (summary, steps) = card(&idea);
-        let decision = crate::records::add_decision_with(owner.dir, KIND, &summary, None, "", json!({"title": "Try this?", "yes": "Yes, test it", "no": "Not now", "steps": steps, "idea_id": id}));
-        crate::proactive_offers::emit_notification(owner.dir, owner.events, owner.id, KIND, "Try this?", idea["goal"].as_str().unwrap_or(""), "decision", &decision);
+        let title = format!("Try this? {}", idea["goal"].as_str().unwrap_or(""));
+        let decision = crate::records::add_decision_with(owner.dir, KIND, &summary, None, "", json!({"title": title, "yes": "Yes, test it", "no": "Not now", "steps": steps, "idea_id": id}));
+        crate::proactive_offers::emit_notification(owner.dir, owner.events, owner.id, KIND, &title, &summary, "decision", &decision);
         cards.push((idea, json!({"decision_id": decision, "summary": summary})));
     }
     update(root, |s| {

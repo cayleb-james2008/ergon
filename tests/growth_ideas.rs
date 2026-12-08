@@ -167,12 +167,12 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
     let waiting = cards(&json_of(app, "/api/decisions", &cookie), "pending");
     assert_eq!(waiting.len(), 3, "three ideas, never more: {waiting:#?}");
     assert_eq!(*looks.lock().unwrap(), 1);
-    let goals: Vec<&str> = waiting.iter().map(|d| d["summary"].as_str().unwrap().lines().next().unwrap()).collect();
-    assert_eq!(goals, ["Get quotes paid sooner", "Win bigger quotes", "Raise what each quote is worth"], "the idea with an invented figure is left out, the fifth waits for next week");
+    let goals: Vec<&str> = waiting.iter().map(|d| d["title"].as_str().unwrap()).collect();
+    assert_eq!(goals, ["Try this? Get quotes paid sooner", "Try this? Win bigger quotes", "Try this? Raise what each quote is worth"], "the idea with an invented figure is left out, the fifth waits for next week");
 
     // Every figure on a card is worked out from the rows.
     let first = &waiting[0];
-    assert_eq!((first["title"].as_str(), first["yes"].as_str(), first["no"].as_str()), (Some("Try this?"), Some("Yes, test it"), Some("Not now")));
+    assert_eq!((first["yes"].as_str(), first["no"].as_str()), (Some("Yes, test it"), Some("Not now")));
     let text = first["summary"].as_str().unwrap();
     assert!(text.contains(&format!("Right now the average days to pay in quotes is {normal_days} (40 normal rows)")), "{text}");
     assert!(text.contains("It spends $0.50 at most") && text.contains("In your records the best way, \"Call after sending\", gets 21.5"), "{text}");
@@ -182,7 +182,7 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
     let asked = seen.lock().unwrap()[0].clone();
     assert!(asked.contains("days_to_pay") && asked.contains("follow_up") && asked.contains("\\\"rows\\\":120"), "{asked}");
     assert!(!asked.contains("555-0199") && asked.contains("personal, values not shown"), "a personal column's values went to the model");
-    assert!(json_of(app, "/api/notifications", &cookie)["notifications"].as_array().unwrap().iter().filter(|n| n["title"] == "Try this?").count() == 3, "the phone is told once per card");
+    assert!(json_of(app, "/api/notifications", &cookie)["notifications"].as_array().unwrap().iter().filter(|n| n["title"].as_str().is_some_and(|t| t.starts_with("Try this?"))).count() == 3, "the phone is told once per card");
 
     // Never a pile: asking again this week brings nothing and costs no model call.
     let (status, body, _) = http(app, "POST", "/api/growth/ideas/run", Some("{}"), &cookie);

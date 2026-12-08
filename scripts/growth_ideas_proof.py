@@ -169,7 +169,7 @@ JUDGE = ("You check a business idea against a company's own records. Say whether
 
 
 def idea_text(card):
-    return card["summary"] + "\n" + "\n".join("- " + s["text"] for s in card.get("steps", []))
+    return card["title"] + "\n" + card["summary"] + "\n" + "\n".join("- " + s["text"] for s in card.get("steps", []))
 
 
 # --- a stand-in model, only for checking this script's own plumbing (--stub) ---------------
@@ -238,7 +238,7 @@ def run_company(name, make, binary, key, keep, scout_only=False):
         saved = {i["id"]: i for i in (json.load(open(os.path.join(box.data, "company", "growth_ideas.json"))) if os.path.exists(os.path.join(box.data, "company", "growth_ideas.json")) else {"ideas": []})["ideas"]}
         ideas = [saved.get(c.get("idea_id")) for c in cards]
         ck["one to three ideas came, never more"] = 1 <= len(cards) <= 3
-        ck["each card has plain buttons and no jargon"] = bool(cards) and all(c.get("title") == "Try this?" and not re.search(r"json|rune|host_|args|sandbox", idea_text(c), re.I) for c in cards)
+        ck["each card has plain buttons and no jargon"] = bool(cards) and all(str(c.get("title")).startswith("Try this?") and not re.search(r"json|rune|host_|args|sandbox", idea_text(c), re.I) for c in cards)
         bad = [b for i in ideas if i for b in card_numbers_ok(i, rows)]
         ck["every figure on every card matches an independent sum over the records"] = bool(ideas) and not bad
         if bad:
@@ -258,7 +258,7 @@ def run_company(name, make, binary, key, keep, scout_only=False):
         for f in sorted(os.listdir(logs)) if os.path.isdir(logs) else []:
             left_out += [re.sub(r"^.*left out an idea: ", "", l).strip() for l in open(os.path.join(logs, f), errors="replace") if "left out an idea" in l]
         notes.append("Ideas the model proposed that Ergon left out, and why: " + ("; ".join(left_out) if left_out else "none"))
-        out["cards"] = [{"summary": c["summary"], "steps": c.get("steps", [])} for c in cards]
+        out["cards"] = [{"title": c["title"], "summary": c["summary"], "steps": c.get("steps", [])} for c in cards]
         out["texts"] = [idea_text(c) for c in cards]
         out["records"] = records_for_judge(rows)
 
@@ -367,7 +367,7 @@ def main():
     body += ["### Across companies", ""] + [f"- {'PASS' if v else 'FAIL'}: {k}" for k, v in final.items()]
     body += ["", f"Blind judge: {grounded} of {len(real)} real ideas called grounded; {refused} of {len(decoy)} ideas written for another company called not grounded.", ""]
     for r in results:
-        body += [f"## {r['name']}", "", *[f"```\n{c['summary']}\n" + "\n".join("- " + s["text"] for s in c["steps"]) + "\n```" for c in r["cards"]], "", *r["notes"], ""]
+        body += [f"## {r['name']}", "", *[f"```\n{c['title']}\n{c['summary']}\n" + "\n".join("- " + s["text"] for s in c["steps"]) + "\n```" for c in r["cards"]], "", *r["notes"], ""]
     body += ["## The judge, idea by idea", ""] + [f"- records of {c}, idea written for {w}: grounded={j.get('grounded')}: {j.get('reason')}" for c, w, _, j in verdicts]
     os.makedirs(a.out, exist_ok=True)
     text = "\n".join(body) + "\n"
