@@ -1186,7 +1186,7 @@ pub(super) fn start_context_synthesis_thread(state: &Arc<AppState>) {
     });
 }
 
-/// Once an hour, chat older than the company's rule is deleted. Does nothing until an administrator sets one.
+/// Once an hour, chat, mail copies and files older than the company's rules are deleted. Does nothing until an administrator sets one.
 pub(super) fn start_retention_thread(state: &Arc<AppState>) {
     let weak = Arc::downgrade(state);
     let tick_ms = std::env::var("ERGON_RETENTION_TICK_MS").ok().and_then(|s| s.trim().parse::<u64>().ok()).map_or(3_600_000, |ms| ms.clamp(250, 3_600_000));
@@ -1196,14 +1196,20 @@ pub(super) fn start_retention_thread(state: &Arc<AppState>) {
         if shutdown_requested() {
             break;
         }
-        let Some(days) = crate::retention::chat_days(&st.cfg) else { continue };
-        let people = st.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
-        // Held for the sweep, so no one's chat loads from a file that is being rewritten.
-        let runtimes = st.runtimes.write().unwrap_or_else(|p| p.into_inner());
-        let open = runtimes.iter().map(|(id, rt)| (id.clone(), rt.store.clone())).collect();
-        let gone = crate::retention::sweep(&st.cfg, &people, &open, days, false);
-        if gone > 0 {
-            eprintln!("ergon: chat retention ({days} days) deleted {gone} old message(s)");
+        for kind in crate::retention::Kind::ALL {
+            let Some(days) = crate::retention::days(&st.cfg, kind) else { continue };
+            let people = st.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
+            let gone = if kind == crate::retention::Kind::Chat {
+                // Held for the sweep, so no one's chat loads from a file that is being rewritten.
+                let runtimes = st.runtimes.write().unwrap_or_else(|p| p.into_inner());
+                let open = runtimes.iter().map(|(id, rt)| (id.clone(), rt.store.clone())).collect();
+                crate::retention::sweep(&st.cfg, &people, &open, kind, days, false)
+            } else {
+                crate::retention::sweep(&st.cfg, &people, &Default::default(), kind, days, false)
+            };
+            if gone > 0 {
+                eprintln!("ergon: {} retention ({days} days) deleted {gone} old item(s)", kind.word());
+            }
         }
     });
 }

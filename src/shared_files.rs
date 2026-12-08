@@ -18,6 +18,12 @@ use std::sync::Mutex;
 static LOCK: Mutex<()> = Mutex::new(());
 pub const MAX_BYTES: usize = 25 * 1024 * 1024;
 
+/// Runs `f` while no one else changes the company files list.
+pub(crate) fn locked<T>(f: impl FnOnce() -> T) -> T {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
 fn base(root: &Path) -> PathBuf {
     root.join("company")
 }
@@ -63,6 +69,38 @@ fn can_see(e: &Value, role: Role, person: &str) -> bool {
 
 fn can_own(e: &Value, role: Role, person: &str) -> bool {
     role.is_admin() || e["author"] == person
+}
+
+/// Deletes company files nobody changed since `cutoff_ms`, and every kept older copy from before it (or with `dry`,
+/// only counts the files). Returns how many files.
+pub fn expire(root: &Path, cutoff_ms: u64, dry: bool) -> usize {
+    fn prune(dir: &Path, cutoff_ms: u64) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                prune(&e.path(), cutoff_ms);
+                let _ = std::fs::remove_dir(e.path()); // only succeeds when nothing is left in it
+            } else if e.file_name().to_str().and_then(|n| n.parse::<u64>().ok()).is_some_and(|t| t < cutoff_ms) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut idx = load(root);
+    let old: Vec<String> = idx.iter().filter(|(_, e)| e["updated_ms"].as_u64().is_some_and(|t| t > 0 && t < cutoff_ms)).map(|(p, _)| p.clone()).collect();
+    if dry {
+        return old.len();
+    }
+    for p in &old {
+        idx.remove(p);
+    }
+    if !old.is_empty() && save(root, &idx).is_err() {
+        return 0;
+    }
+    for p in &old {
+        let _ = std::fs::remove_file(base(root).join("files").join(p));
+    }
+    prune(&base(root).join("files-versions"), cutoff_ms);
+    old.len()
 }
 
 /// Visible roles from an optional list; unknown role names are refused so a typo never hides a file from everyone.
@@ -209,6 +247,24 @@ pub fn delete(root: &Path, role: Role, person: &str, path: &str) -> Result<Value
     idx.remove(&path);
     save(root, &idx)?;
     Ok(removed_row(&rec))
+}
+
+/// The text of a file an agent is about to share, for `may_share` to judge. A long sheet of rows
+/// is the business's records, not a write-up of a test, so only the file's name counts for it.
+fn words_in(full: &Path, rel: &str, bytes: &[u8]) -> String {
+    let sheet = |t: String| if t.lines().count() > 100 { String::new() } else { t };
+    let lower = rel.to_ascii_lowercase();
+    match crate::docs::doc_kind(rel) {
+        Some(kind) => {
+            let Ok(doc) = crate::docs::extract(full, kind, None) else { return String::new() };
+            if doc.sheets.is_empty() {
+                return doc.text;
+            }
+            doc.sheets.iter().filter_map(|s| crate::docs::extract(full, kind, Some(s)).ok()).map(|x| sheet(x.text)).collect::<Vec<_>>().join("\n")
+        }
+        None if lower.ends_with(".csv") || lower.ends_with(".tsv") => sheet(String::from_utf8_lossy(bytes).into_owned()),
+        None => String::from_utf8_lossy(bytes).into_owned(),
+    }
 }
 
 /// Files this person removed or may put back (their own, or any for an admin), newest first.
@@ -379,6 +435,7 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
         }
         "write" => {
             let content = args["content"].as_str().ok_or("write needs args.content (use action \"save\" to file a workspace file)")?;
+            crate::growth_engine::may_share(root, &cfg.data_dir, person, &format!("{path}\n{content}"))?;
             let saved = write(root, role, person, path, content.as_bytes(), args.get("roles")).and_then(|r| under_asked_category(root, role, person, args, r));
             crate::filing::kick(cfg, root);
             saved
@@ -387,6 +444,8 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             let file = crate::tables::validate_workspace_rel_path(args["file"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
             let bytes = std::fs::read(cfg.workspace_dir.join(&file)).map_err(|_| format!("no workspace file \"{file}\""))?;
             let dest = if path.is_empty() { file.as_str() } else { path };
+            let words = words_in(&cfg.workspace_dir.join(&file), &file, &bytes);
+            crate::growth_engine::may_share(root, &cfg.data_dir, person, &format!("{dest}\n{words}"))?;
             let saved = write(root, role, person, dest, &bytes, args.get("roles")).and_then(|r| under_asked_category(root, role, person, args, r));
             crate::filing::kick(cfg, root);
             saved
@@ -414,5 +473,17 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             filed.map(|r| json!({ "filed": r }).to_string())
         }
         other => Err(format!("unknown action \"{other}\": use list, read, write, save, get, delete, restore or categorize")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn long_rows_are_records_and_a_short_table_is_a_write_up() {
+        let at = std::path::Path::new("unused");
+        let words = |rows: usize| super::words_in(at, "results.CSV", "bundle,lost\n".repeat(rows).as_bytes());
+        assert!(words(3).contains("bundle"));
+        assert_eq!(words(101), "");
+        assert!(super::words_in(at, "report.md", "bundle lost\n".repeat(101).as_bytes()).contains("bundle"), "a long report is still a write-up");
     }
 }
