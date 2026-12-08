@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Activity, ChevronDown, ArchiveRestore, DatabaseBackup, EyeOff, HardDrive, KeyRound, Lock, MemoryStick, RefreshCw, ShieldCheck, type LucideIcon } from "lucide-react";
-import { confirmRecoverySaved, getBoxWatch, type BoxWatch, type WatchStatus } from "@/lib/api";
+import { confirmProviderNoTraining, confirmRecoverySaved, getBoxWatch, type BoxWatch, type WatchStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const DOT: Record<WatchStatus, string> = { ok: "bg-dot-green", warn: "bg-dot-amber", bad: "bg-dot-red", na: "bg-track" };
 const WORD: Record<WatchStatus, string> = { ok: "All good", warn: "Needs a look", bad: "Needs attention", na: "Not covered" };
 const COVER = { covered: ["Covered", "bg-dot-green"], partly: ["Partly", "bg-dot-amber"], not_covered: ["Not covered", "bg-track"] } as const;
-const ICON: Record<string, LucideIcon> = { backup: DatabaseBackup, restore: ArchiveRestore, disk: HardDrive, memory: MemoryStick, update: RefreshCw, signins: KeyRound, cert: Lock, recovery: ShieldCheck };
+const ICON: Record<string, LucideIcon> = { backup: DatabaseBackup, restore: ArchiveRestore, disk: HardDrive, memory: MemoryStick, update: RefreshCw, signins: KeyRound, cert: Lock, recovery: ShieldCheck, provider: EyeOff };
 const HEADLINE: Record<WatchStatus, string> = {
   ok: "The box is healthy",
   warn: "The box needs a look",
@@ -36,9 +36,9 @@ export function BoxWatchPanel() {
     return () => window.clearInterval(t);
   }, [load]);
 
-  const saveRecovery = async () => {
+  const confirm = async (ask: typeof confirmRecoverySaved) => {
     setBusy(true);
-    const res = await confirmRecoverySaved();
+    const res = await ask();
     setBusy(false);
     if (res.ok) setWatch(res.data);
     else toast.error(res.error || "Could not save that.");
@@ -87,8 +87,13 @@ export function BoxWatchPanel() {
             <div className="text-[15px] leading-[22px] font-medium text-ink tabular-nums">{c.big}</div>
             <p className="text-sm text-ink-2">{c.detail}</p>
             {c.id === "recovery" && c.status === "warn" && c.big !== "Cannot read" && (
-              <Button size="sm" variant="outline" className="mt-2 self-start" loading={busy} onClick={() => void saveRecovery()}>
+              <Button size="sm" variant="outline" className="mt-2 self-start" loading={busy} onClick={() => void confirm(confirmRecoverySaved)}>
                 I've saved the recovery code
+              </Button>
+            )}
+            {c.id === "provider" && c.status === "warn" && (
+              <Button size="sm" variant="outline" className="mt-2 self-start" loading={busy} onClick={() => void confirm(confirmProviderNoTraining)}>
+                Data training is off at the provider
               </Button>
             )}
           </li>

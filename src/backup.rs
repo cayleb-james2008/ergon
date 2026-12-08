@@ -2001,25 +2001,39 @@ fn read_sidecar_sha256(zip_path: &Path) -> Option<String> {
     }
 }
 
+fn read_manifest_json(zip_path: &Path) -> Option<Value> {
+    let file = std::fs::File::open(zip_path).ok()?;
+    let reader = BackupZipReader::open(std::io::BufReader::new(file)).ok()?;
+    let entry = reader.entries.iter().find(|e| e.name == BACKUP_MANIFEST_NAME)?;
+    serde_json::from_slice(&reader.read_entry(entry).ok()?).ok()
+}
+
 fn peek_manifest_meta(zip_path: &Path) -> (Option<String>, Option<usize>) {
-    let Ok(file) = std::fs::File::open(zip_path) else {
+    let Some(v) = read_manifest_json(zip_path) else {
         return (None, None);
     };
-    let Ok(reader) = BackupZipReader::open(std::io::BufReader::new(file)) else {
-        return (None, None);
+    (v["created_at_utc"].as_str().map(str::to_string), v["file_count"].as_u64().map(|n| n as usize))
+}
+
+/// Backups in `dir` (regular and pre-restore) that hold a file under `prefix`, a folder inside the data folder
+/// such as "people/lee/".
+pub fn backups_holding(dir: &Path, prefix: &str) -> Vec<BackupListEntry> {
+    let holds = |b: &BackupListEntry| {
+        read_manifest_json(&b.path).is_some_and(|m| m["files"].as_array().into_iter().flatten().any(|f| f["path"].as_str().is_some_and(|p| p.starts_with(prefix))))
     };
-    let Some(entry) = reader.entries.iter().find(|e| e.name == BACKUP_MANIFEST_NAME) else {
-        return (None, None);
-    };
-    let Ok(raw) = reader.read_entry(entry) else {
-        return (None, None);
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
-        return (None, None);
-    };
-    let created = v["created_at_utc"].as_str().map(str::to_string);
-    let count = v["file_count"].as_u64().map(|n| n as usize);
-    (created, count)
+    list_backups(dir).into_iter().filter(holds).collect()
+}
+
+/// Deletes those backups with their `.sha256` sidecars; the names of the ones that went.
+pub fn delete_backups_holding(dir: &Path, prefix: &str) -> Vec<String> {
+    let mut gone = Vec::new();
+    for b in backups_holding(dir, prefix) {
+        if std::fs::remove_file(&b.path).is_ok() {
+            let _ = std::fs::remove_file(format!("{}.sha256", b.path.display()));
+            gone.push(b.name);
+        }
+    }
+    gone
 }
 
 /// List verified Ergon backup archives inside `backup_dir` (newest first).
@@ -2593,6 +2607,9 @@ pub fn run_backup_with_config(
     explicit_out: Option<&Path>,
 ) -> Result<BackupRunReport, String> {
     cfg.validate()?;
+    // One run at a time, whoever asks: an erase takes a fresh backup and must see every earlier one finished.
+    static RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _run = RUN.lock().unwrap_or_else(|e| e.into_inner());
 
     let local_dir = cfg.effective_local_dir(data_dir);
     let mut excludes = vec![local_dir.clone()];

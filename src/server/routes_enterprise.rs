@@ -62,8 +62,10 @@ pub(super) fn try_route_enterprise(
                 .unwrap_or_else(|p| p.into_inner())
                 .people
                 .clone();
-            let summary =
+            let mut summary =
                 crate::token_economy::management_economics_json(&root_cfg.data_dir, &people);
+            let url = state.model_cfg.lock().unwrap_or_else(|p| p.into_inner()).model_base_url.clone();
+            summary["provider_confirmed"] = json!(crate::watch::provider_confirmed(&root_cfg.data_dir, &url, crate::watch::now()));
             respond_json(stream, 200, &summary)
         }
         ("POST", "/api/management/routing-policy") => {

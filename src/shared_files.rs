@@ -16,6 +16,12 @@ use std::sync::Mutex;
 static LOCK: Mutex<()> = Mutex::new(());
 pub const MAX_BYTES: usize = 25 * 1024 * 1024;
 
+/// Runs `f` while no one else changes the company files list.
+pub(crate) fn locked<T>(f: impl FnOnce() -> T) -> T {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
 fn base(root: &Path) -> PathBuf {
     root.join("company")
 }
@@ -61,6 +67,38 @@ fn can_see(e: &Value, role: Role, person: &str) -> bool {
 
 fn can_own(e: &Value, role: Role, person: &str) -> bool {
     role.is_admin() || e["author"] == person
+}
+
+/// Deletes company files nobody changed since `cutoff_ms`, and every kept older copy from before it (or with `dry`,
+/// only counts the files). Returns how many files.
+pub fn expire(root: &Path, cutoff_ms: u64, dry: bool) -> usize {
+    fn prune(dir: &Path, cutoff_ms: u64) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                prune(&e.path(), cutoff_ms);
+                let _ = std::fs::remove_dir(e.path()); // only succeeds when nothing is left in it
+            } else if e.file_name().to_str().and_then(|n| n.parse::<u64>().ok()).is_some_and(|t| t < cutoff_ms) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut idx = load(root);
+    let old: Vec<String> = idx.iter().filter(|(_, e)| e["updated_ms"].as_u64().is_some_and(|t| t > 0 && t < cutoff_ms)).map(|(p, _)| p.clone()).collect();
+    if dry {
+        return old.len();
+    }
+    for p in &old {
+        idx.remove(p);
+    }
+    if !old.is_empty() && save(root, &idx).is_err() {
+        return 0;
+    }
+    for p in &old {
+        let _ = std::fs::remove_file(base(root).join("files").join(p));
+    }
+    prune(&base(root).join("files-versions"), cutoff_ms);
+    old.len()
 }
 
 /// Visible roles from an optional list; unknown role names are refused so a typo never hides a file from everyone.

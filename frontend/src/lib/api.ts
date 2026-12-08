@@ -5126,6 +5126,8 @@ export type EconomicsSummary = {
   rework_ratio: number;
   cache_hit_rate: number;
   sovereignty_mode: "standard" | "zero_retention" | "local_only" | string;
+  /** An admin confirmed the AI provider's own no-training setting (Ergon cannot see it). */
+  provider_confirmed?: boolean;
   daily_budget_usd?: number;
   budget_alert?: boolean;
   by_tier?: Array<{ tier: string; runs: number; cost_usd: number; share_pct?: number }>;
@@ -5316,6 +5318,11 @@ export async function getBoxWatch(): Promise<Res<BoxWatch>> {
 /** An admin says the recovery code is written down; answers with the refreshed box health. */
 export async function confirmRecoverySaved(): Promise<Res<BoxWatch>> {
   return call("/api/management/watch/recovery-saved", { method: "POST", body: {} });
+}
+
+/** An admin says the AI provider's no-training setting is on; answers with the refreshed box health. */
+export async function confirmProviderNoTraining(): Promise<Res<BoxWatch>> {
+  return call("/api/management/watch/provider-confirmed", { method: "POST", body: {} });
 }
 
 export type DeskInbox = { enabled: boolean; checked_ms: number | null };
