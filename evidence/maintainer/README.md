@@ -47,6 +47,8 @@ The agent's fixes tend to be larger than the people's (the `multi` fix is about 
   issue; a real break fails again. The mechanism was tried on that very run.
 - The shared AI key was too busy for one fix and the first version gave up after about three minutes. It now waits
   for up to 15 minutes and logs why.
+- The first release number with two digits (0.51.9 to 0.51.10) broke the one-click update test, which patched a build with a version of a fixed length. The test now builds a version of the right length, so the maintainer's own releases do not trip it.
+- Making a bad fix the real-model check can see took three tries. A wrong sign-in word was stopped earlier, by the unit tests (no merge). A shorter wait on streamed AI replies passed 6 of 6, because the six check tasks do not stream. A one-second wait on normal AI calls also passed 6 of 6, because the app retries, but the run was about seven times slower (173 s a task against about 25 s) with one unreadable reply. The check only counts passes, so it did not act on that. **Open:** judge speed and unreadable replies against the code before the fix (the "answers twice as fast" push is the natural owner).
 - Merge, test and release steps all run on GitHub's own checks, which were queued 15 to 30 minutes at times.
 
 ## Not proven, honestly
