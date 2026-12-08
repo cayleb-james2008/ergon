@@ -2150,6 +2150,7 @@ pub fn email_status(person_data_dir: &Path, address: &str) -> Value {
         "host": imap.as_ref().map(|i| i.host.clone()),
         "allowed_domains": imap.map_or_else(|| address_domain(address), |i| i.allowed_domains),
         "guess_host": mail_host(address.trim()),
+        "microsoft": crate::plugin_cloud::connected_account_label(person_data_dir, "microsoft").is_some(),
     })
 }
 

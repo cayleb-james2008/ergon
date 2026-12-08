@@ -676,6 +676,10 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     assert_eq!(st_cb, 200, "{raw_cb}");
     assert_eq!(cb_json["account_email"], json!("alice@contoso.test"));
 
+    // Microsoft work accounts have no app passwords, so Settings stops offering that mailbox form.
+    let (_, mail, raw_mail) = http_req(addr, "GET", "/api/connectors/email", "");
+    assert_eq!(mail["microsoft"], json!(true), "{raw_mail}");
+
     // The agent is told whose mailbox it can look in.
     let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
     assert!(prompt.contains("(alice@contoso.test)") && prompt.contains("outlook-mail search_mail"), "{prompt}");
