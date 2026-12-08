@@ -163,6 +163,12 @@ fn serve_model() -> (u16, Model) {
                     } else {
                         json!({"tool": "growth_loop", "args": {"action": "list_bottlenecks"}})
                     }
+                } else if body.contains("What is being tried here") {
+                    if body.contains("list_bottlenecks\\\"") {
+                        json!({"done": true, "summary": "Listed."})
+                    } else {
+                        json!({"tool": "growth_loop", "args": {"action": "list_bottlenecks"}})
+                    }
                 } else if body.contains("What growth playbooks") {
                     if body.contains("recommendations") {
                         json!({"done": true, "summary": "Found it."})

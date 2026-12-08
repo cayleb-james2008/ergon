@@ -29,6 +29,25 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             }
         }
     }
+    // A summary the agent wrote while a yes was pending must not keep saying "waiting" after the answer.
+    let thread_id = thread["id"].as_str().unwrap_or("").to_string();
+    let mine = || decisions.iter().filter(|d| d["thread_id"].as_str() == Some(thread_id.as_str()));
+    if mine().any(|d| d["status"] == "pending") {
+        return;
+    }
+    let Some(approved) = mine().filter(|d| d["status"] == "approved" || d["status"] == "denied").last().map(|d| d["status"] == "approved") else { return };
+    for message in thread["messages"].as_array_mut().into_iter().flatten() {
+        for card in message["ui_cards"].as_array_mut().into_iter().flatten() {
+            let waiting = card["kind"] == "SummaryCard"
+                && card["status"].as_str().is_some_and(|s| {
+                    let s = s.to_ascii_lowercase();
+                    ["waiting", "awaiting", "pending", "approval", "needs your"].iter().any(|w| s.contains(w))
+                });
+            if waiting {
+                card["status"] = json!(if approved { "Approved" } else { "Not sent" });
+            }
+        }
+    }
 }
 
 fn settle_decision_for_card_action(
@@ -2288,5 +2307,28 @@ fn grade_goal(state: &AppState, person_dir: &std::path::Path, person_id: &str, g
             feedback: (!good).then(|| "the person said the finished goal needed a fix".to_string()),
         };
         crate::self_improve::record_outcome(&state.cfg.data_dir, Some(&mut lib), rec);
+    }
+}
+
+#[cfg(test)]
+mod settled_card_tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_summary_says_not_sent_after_a_no_and_is_left_while_a_yes_is_pending() {
+        let dir = std::env::temp_dir().join(format!("ergon-settled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let thread = || json!({"id": "main", "messages": [{"ui_cards": [{"kind": "SummaryCard", "status": "Waiting for your approval"}, {"kind": "SummaryCard", "status": "On track"}]}]});
+        let write = |status: &str| std::fs::write(records::decisions_path(&dir), json!({"decisions": [{"id": "d1", "status": status, "thread_id": "main"}]}).to_string()).unwrap();
+        write("pending");
+        let mut t = thread();
+        show_settled_cards(&mut t, &dir);
+        assert_eq!(t["messages"][0]["ui_cards"][0]["status"], "Waiting for your approval");
+        write("denied");
+        let mut t = thread();
+        show_settled_cards(&mut t, &dir);
+        assert_eq!(t["messages"][0]["ui_cards"][0]["status"], "Not sent");
+        assert_eq!(t["messages"][0]["ui_cards"][1]["status"], "On track");
     }
 }
