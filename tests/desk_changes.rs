@@ -294,3 +294,25 @@ fn the_estimator_can_reword_the_reply_on_the_card_before_the_yes() {
     assert!(sent.contains("Done: 20 more chairs. Dana") && !sent.contains("Thanks for the change request"), "{sent}");
     assert_eq!(d.case("EST-0001")["reply"]["body"], "Hi Karen,\n\nDone: 20 more chairs. Dana");
 }
+
+#[test]
+fn a_job_named_in_the_message_wins_over_the_sender_and_the_card_says_so() {
+    let d = Desk::new("named");
+    // Tom's own job is the bleachers, but he names the library job: the card is for that job and flags the mismatch.
+    let v = d.request("treyes@westbrook-athletics.example", "Change request", "This is for job C-2026-0412: please add 6 desks.");
+    assert_eq!((v["contract_id"].clone(), v["status"].clone()), (json!("C-2026-0412"), json!("change_held")), "{v}");
+    let card = d.pending("change_packet");
+    let first = card[0]["steps"][0]["text"].as_str().unwrap();
+    assert!(first.starts_with("Check first: this came from treyes@westbrook-athletics.example, not kdoyle@maplegrove-schools.example"), "{first}");
+    d.answer(&card[0], true);
+    let sent = d.mail.lock().unwrap().join("\n");
+    assert!(sent.contains("To: kdoyle@maplegrove-schools.example") && !sent.contains("To: treyes@"), "{sent}");
+}
+
+#[test]
+fn an_older_mail_quoted_below_the_request_is_not_read_as_the_request() {
+    let d = Desk::new("quoted");
+    let v = d.request(KAREN, "Re: Change request: chairs", "Latest: please make the chairs 140.\n\nOn Mon, Dec 1, Karen Doyle wrote:\n> We have 120 chairs and might go down to 100 chairs\n> Joe, let me know");
+    // 20 more chairs (to 140), not the 100 in the quoted note: $68.00 x 20 less 3% = $1,319.20, plus the $75.00 fee.
+    assert_eq!((v["status"].clone(), v["estimate"]["lines"][0]["to"].clone(), v["estimate"]["total_change_cents"].clone()), (json!("change_held"), json!(140), json!(131_920 + 7_500)), "{v}");
+}

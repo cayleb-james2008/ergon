@@ -350,14 +350,28 @@ fn new_case(root: &Config, mode: &str, mail: &Mail, contract_id: &str) -> Value 
     })
 }
 
-/// The job an email is about: the one whose contact wrote it or, when `by_message`, one the message names. A website
-/// form writes from its own address, so its text carries the job number or the customer's email instead.
+/// The job an email is about. When `by_message` (the company files changes with a manufacturer, so a website form may
+/// write from its own address) a job number in the text wins, then the sender's own job, then the customer's email in
+/// the text; the card says so whenever the sender is not the job's contact.
 fn find_contract(root: &Config, mail: &Mail, by_message: bool) -> Option<Value> {
     let all = read(&contracts_path(root), json!({}));
     let jobs: Vec<&Value> = all.as_object()?.values().collect();
     let (from, text) = (mail.from.to_lowercase(), format!("{} {}", mail.subject, mail.body).to_lowercase());
-    let named = |c: &&&Value| by_message && [s(c, "id"), s(c, "contact_email")].iter().any(|k| !k.is_empty() && text.contains(&k.to_lowercase()));
-    jobs.iter().find(|c| s(c, "contact_email").to_lowercase() == from).or_else(|| jobs.iter().find(named)).map(|c| (*c).clone())
+    let says = |c: &&&Value, key: &str| by_message && !s(c, key).is_empty() && text.contains(&s(c, key).to_lowercase());
+    jobs.iter().find(|c| says(c, "id")).or_else(|| jobs.iter().find(|c| s(c, "contact_email").to_lowercase() == from)).or_else(|| jobs.iter().find(|c| says(c, "contact_email"))).map(|c| (*c).clone())
+}
+
+/// What the customer just wrote: the mail up to where the earlier mail it quotes begins, so old numbers are never read as the request.
+fn fresh_text(body: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for line in body.lines() {
+        let t = line.trim();
+        if t.starts_with('>') || t.starts_with("-----Original Message") || t.starts_with("________") || (t.starts_with("On ") && t.ends_with("wrote:")) || (t.starts_with("From:") && !out.is_empty()) {
+            break;
+        }
+        out.push(line);
+    }
+    out.join("\n")
 }
 
 /// Does the mail call itself a change request (so it reaches estimating even when no item word is in it)?
@@ -411,6 +425,7 @@ pub fn handle_request(root: &Config, est_cfg: &Config, mode: &str, mail: &Mail) 
     let contract = find_contract(root, mail, filing);
     let case = new_case(root, mode, mail, contract.as_ref().map(|c| s(c, "id")).unwrap_or(""));
     let id = s(&case, "id").to_string();
+    let mail = &Mail { body: fresh_text(&mail.body), ..mail.clone() };
     let (mut changes, mut unresolved) = parse_changes(&book, &format!("{} . {}", mail.subject, mail.body));
     let mut ask = String::new();
     if let (Some(c), true) = (&contract, changes.is_empty() || !unresolved.is_empty()) {

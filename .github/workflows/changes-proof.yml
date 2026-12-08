@@ -46,12 +46,13 @@ jobs:
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
           python3 scripts/changes_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --out out | tee proof.txt
+          python3 scripts/changes_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --set hard --min-pass 7 --out out | tee proof-hard.txt
       - name: Show the result
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/model-key"
-          { echo '```'; cat proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          cat out/changes-proof.json || true
+          { echo '```'; cat proof.txt proof-hard.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat out/changes-proof-*.json || true
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
