@@ -873,7 +873,7 @@ fn sending_connectors(est_cfg: &Config, smtp: &Value, prev: &Value) -> Result<[S
 pub fn seed_manufacturer(root: &Config, est_cfg: &Config, portal_url: &str) -> Result<Value, String> {
     let body = json!({"name": "Manufacturer order changes (held for approval)", "kind": "http_webhook", "method": "POST", "url": format!("{}/api/changes", portal_url.trim_end_matches('/')), "require_approval": true});
     let (c, _) = connectors::upsert_outbound_connector(&est_cfg.data_dir, &body, &crate::load_workspace_policy(&est_cfg.data_dir)).map_err(|(_, e)| e)?;
-    with_lock(|| {
+    with_lock(root, || {
         let mut cfg = config(root)?;
         cfg["manufacturer_connector"] = c["id"].clone();
         write(&config_path(root), &cfg).map(|_| cfg)
