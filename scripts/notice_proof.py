@@ -78,7 +78,7 @@ THINGS = ["call Northwind about the lobby chairs", "send the revised floor plan"
 def notes(day, rng):
     rows = [["owner", "action", "due"]]
     for t in rng.sample(THINGS, 5):
-        rows.append([rng.choice(OWNERS), f"{t} ({day[5:]})", f"{rng.choice(['Dec', 'Jan'])} {rng.randint(2, 28)}"])
+        rows.append([rng.choice(OWNERS), t, f"{rng.choice(['Dec', 'Jan'])} {rng.randint(2, 28)}"])
     return rows
 
 
@@ -93,8 +93,10 @@ def notes_text(rows):
 
 
 def notes_ok(text, rows):
-    lines = [l for l in text.splitlines() if l.strip()]
-    return all(any(a in l and o in l and d in l for l in lines) for o, a, d in rows[1:]) and "parking" not in text.lower()
+    """The output is a table with exactly the notes' action items (any capitals), and none of the chatter."""
+    got = [[c.strip().lower() for c in r] for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)][1:]
+    want = [[c.lower() for c in r] for r in rows[1:]]
+    return sorted(got) == sorted(want) and "parking" not in text.lower()
 
 
 PRICES = {"Folding chair": 41.5, "Stack table": 118.0, "Lectern": 260.0, "Book cart": 189.9}

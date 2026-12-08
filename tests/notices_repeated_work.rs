@@ -60,8 +60,8 @@ fn json_of(port: u16, path: &str, cookie: &str) -> Value {
     serde_json::from_str(&http(port, "GET", path, None, cookie).1).unwrap_or(Value::Null)
 }
 
-const TOOL: &str = r#"pub fn main(path) {
-    let by = host_query_table(`{"path": "${path}", "group_by": ["category"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "category", "dir": "asc"}}`);
+const TOOL: &str = r#"pub fn main(register) {
+    let by = host_query_table(`{"path": "${register}", "group_by": ["category"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "category", "dir": "asc"}}`);
     if by.starts_with("error") { return by; }
     host_workspace_write("sales-by-category.csv", by);
     `Wrote sales-by-category.csv\n${by}`
@@ -85,8 +85,11 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
         offer,
         json!({"tool": "learn_task", "args": {"task": "register export to category totals"}}),
         json!({"tool": "read_file", "args": {"path": "register-2026-12-03.csv"}}),
-        json!({"tool": "build_tool", "args": {"name": "Sales by category", "description": "Takes a register export and writes the total per category", "params": ["path"], "source": TOOL, "tests": test, "try_on": ["register-2026-12-03.csv"]}}),
+        json!({"tool": "build_tool", "args": {"name": "Sales by category", "description": "Takes a register export and writes the total per category", "params": ["register"], "source": TOOL, "tests": test, "try_on": ["register-2026-12-03.csv"]}}),
         json!({"done": true, "summary": "Built it; it waits for a yes."}),
+        // Next time, after the yes: the person asks again and the agent runs the tool, then names the file it started from.
+        json!({"tool": "sales-by-category", "args": {"register": "register-2026-12-04.csv"}}),
+        json!({"done": true, "summary": "Saved sales-by-category.csv from register-2026-12-04.csv."}),
     ];
     let (model_port, seen) = model(replies);
     let cfg = Config { data_dir: data.clone(), workspace_dir: data.join("workspace"), memory_path: data.join("memory.md"), model_base_url: format!("http://127.0.0.1:{model_port}/v1"), model_id: "deepseek-v4.1-flash".into(), api_key: Some("test-key".into()) };
@@ -155,5 +158,13 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     assert!(json_of(app, "/api/library", &cookie)["items"].as_array().unwrap().iter().any(|i| i["name"] == "Sales by category"));
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert_eq!(seen.lock().unwrap().len(), calls, "the yes does not start a run");
+
+    // Next time the person asks, the tool does it in one step. The answer may name the file the tool read
+    // (it read nothing itself, the tool did) without a false "this run did not write" note.
+    std::fs::write(workspace.join("register-2026-12-04.csv"), "time,item,category,amount\n07:00,sourdough,bread,4.50\n07:10,croissant,pastry,3.40\n").unwrap();
+    let (status, body, _) = http(app, "POST", "/api/chat", Some(&json!({"message": "Category totals for register-2026-12-04.csv please, the usual.", "thread_id": "main"}).to_string()), &cookie);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Wrote sales-by-category.csv") && body.contains("pastry,3.4"), "the library tool ran: {body}");
+    assert!(!body.contains("did not write"), "naming the file the tool read is not a claim it wrote it: {body}");
     let _ = std::fs::remove_dir_all(&root);
 }

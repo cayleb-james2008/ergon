@@ -2898,6 +2898,12 @@ fn credit_writes(
         // credit every file named in the tool result that actually exists in
         // the workspace (deduplicated).
         other if skills::is_builtin_skill(other) || dynamic_skills.contains(other) => {
+            // A tool reads the files it is handed under its own parameter names (register, notes_file, ...).
+            for v in args.as_object().into_iter().flat_map(|o| o.values()).filter_map(Value::as_str) {
+                if sandbox_path(&cfg.workspace_dir, v).is_ok_and(|p| p.is_file()) && !ledger.read.iter().any(|r| r == v) {
+                    ledger.read.push(v.to_string());
+                }
+            }
             for f in extract_written(result_text, &cfg.workspace_dir) {
                 if !ledger.written.contains(&f) {
                     ledger.written.push(f);
