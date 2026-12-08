@@ -59,10 +59,7 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             }
             // Wording written before the answer ("Nothing has changed yet") is no longer true.
             let stale = card["kind"] == "SummaryCard"
-                && card["summary"].as_str().is_some_and(|s| {
-                    let s = s.to_ascii_lowercase();
-                    ["nothing has changed yet", "nothing happens until", "nothing is deleted until", "nothing deleted until", "until you approve", "waiting on your yes", "waiting for your yes", "awaiting your approval", "waiting for your approval"].iter().any(|w| s.contains(w))
-                });
+                && card["summary"].as_str().is_some_and(records::says_still_waiting);
             if stale {
                 card["summary"] = json!(if approved { "You said yes." } else { "You said no, so nothing was changed." });
             }

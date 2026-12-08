@@ -942,6 +942,12 @@ pub fn set_offer_status(person_data_dir: &Path, id: &str, status: &str) -> Resul
 // Brief, today, graph — assemblies over the real stores.
 // ---------------------------------------------------------------------------
 
+/// Words an answer uses while a yes is still open. Once the yes or no is in, a line with them is out of date.
+pub fn says_still_waiting(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    ["nothing has changed yet", "nothing happens until", "nothing is deleted until", "nothing deleted until", "nothing has been deleted yet", "until you approve", "once you approve", "waiting on your yes", "waiting for your yes", "waiting on your approval", "awaiting your approval", "waiting for your approval", "waiting on you", "filed the", "your yes or no", "pending your", "not yet been"].iter().any(|w| t.contains(w))
+}
+
 /// The morning brief: what the agent finished recently, what is
 /// waiting on the person, and what it learned. Assembled from the
 /// stores; empty sections say so plainly rather than being padded.
@@ -981,11 +987,17 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
         .take(8)
         .map(|e| {
             let task_str = e["task"].as_str().unwrap_or("");
+            // A line written while a yes was open must not outlive the answer: say what the answer led to.
+            let settled = decisions.iter().find(|d| d["thread_id"] == e["thread_id"] && d["status"] == "approved" && !d["outcome"].as_str().unwrap_or("").is_empty());
+            let said = match settled {
+                Some(d) if crate::records::says_still_waiting(e["summary"].as_str().unwrap_or("")) => d["outcome"].clone(),
+                _ => e["summary"].clone(),
+            };
             let fam = crate::quality_bar::task_family_key(task_str);
             let mut item = json!({
                 "date": date_string_local(e["ts"].as_u64().unwrap_or(0)),
                 "task": e["task"],
-                "summary": e["summary"],
+                "summary": said,
                 "files": e["files"],
                 "thread_id": e["thread_id"],
                 "ts": e["ts"],
