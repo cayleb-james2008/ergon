@@ -454,6 +454,26 @@ pub fn before_latest(sdir: &Path, folder: &Path, rel: &str) -> Result<Option<Str
     })
 }
 
+/// What one recorded change did to its file: the words before and after. A file the change made has no words before (empty),
+/// one it removed none after. Null when the state was not kept or is not text.
+pub fn change_texts(sdir: &Path, rel: &str, id: &str) -> Option<(Value, Value)> {
+    let all = changes(sdir);
+    let c = all.iter().find(|c| c["id"] == id && c["path"] == rel)?;
+    let before = if c["op"] == "create" { json!("") } else { text_of(sdir, c["before"].as_str()) };
+    let after = if c["op"] == "delete" { json!("") } else { text_of(sdir, c["after"].as_str()) };
+    Some((before, after))
+}
+
+/// The file's words when the space began keeping it (empty when a change made it); None when nothing ever changed it or
+/// those words were not kept.
+pub fn text_at_start(sdir: &Path, rel: &str) -> Option<String> {
+    let first = changes(sdir).into_iter().find(|c| c["path"] == rel)?;
+    if first["op"] == "create" {
+        return Some(String::new());
+    }
+    text_of(sdir, first["before"].as_str()).as_str().map(str::to_string)
+}
+
 /// Called after a write went through.
 pub fn wrote(full: &Path, bytes: &[u8]) {
     CURRENT.with(|c| {

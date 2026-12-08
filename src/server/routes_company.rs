@@ -751,20 +751,41 @@ pub(super) fn try_route_company_work(
                 &person.id,
                 caller_role,
             );
+            // A note with a question open about it says so; what the nightly check took out can be put back.
+            let flags = crate::memory_keeper::flags(&root_cfg.data_dir);
             let entries: Vec<Value> =
                 company_db::list_company_memory_for(&root_cfg.data_dir, caller_role, &allowed)
                     .into_iter()
-                    .map(|e| e.to_json())
+                    .map(|e| {
+                        let mut j = e.to_json();
+                        if let Some(f) = flags.get(&e.id) {
+                            j["flag"] = json!(f);
+                        }
+                        j
+                    })
                     .collect();
             respond_json(
                 stream,
                 200,
                 &json!({
                     "entries": entries,
+                    "tidied": crate::memory_keeper::tidied(&root_cfg.data_dir, caller_role, &allowed),
                     "role": caller_role.as_str(),
                     "can_write": caller_role.can_manage_clients(),
                 }),
             )
+        }
+        ("POST", path) if path.starts_with("/api/company/memory/") && path.ends_with("/restore") => {
+            let id = percent_decode(path.trim_start_matches("/api/company/memory/").trim_end_matches("/restore")).trim().to_string();
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            match crate::memory_keeper::restore(&root_cfg.data_dir, caller_role, &id) {
+                Ok(entry) => respond_json(stream, 200, &json!({ "entry": entry.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
         }
         ("POST", "/api/company/memory") => {
             let parsed: Value = match serde_json::from_slice(&req.body) {
@@ -779,13 +800,14 @@ pub(super) fn try_route_company_work(
             let category = parsed["category"].as_str().unwrap_or("fact");
             let scope = parsed["scope"].as_str().unwrap_or("company");
             let content = parsed["content"].as_str().unwrap_or("");
-            match company_db::add_company_memory(
+            match company_db::add_company_memory_from(
                 &root_cfg.data_dir,
                 caller_role,
                 &person.id,
                 category,
                 scope,
                 content,
+                "typed",
             ) {
                 Ok(entry) => respond_json(stream, 201, &json!({ "entry": entry.to_json() })),
                 Err((status, msg)) => respond_err(stream, status, &msg),

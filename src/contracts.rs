@@ -97,6 +97,8 @@ pub enum UiCard {
         status: String, // pending | approved | denied | revised
         /// What the yes button says when "Yes, go ahead" would hide the act ("Erase for good").
         yes: String,
+        /// Cards with the same group (rows for one web app) are shown and answered together; empty means alone.
+        group: String,
     },
     SetupWizardCard {
         id: String,
@@ -256,6 +258,7 @@ impl UiCard {
                     _ => "pending".to_string(),
                 },
                 yes: validate_safe_text(v["yes"].as_str().unwrap_or(""), 40, "yes").unwrap_or_default(),
+                group: validate_safe_text(v["group"].as_str().unwrap_or(""), 160, "group").unwrap_or_default(),
             }),
             "SetupWizardCard" => {
                 let mut fields = Vec::new();
@@ -505,10 +508,12 @@ impl UiCard {
                 diff_preview,
                 status,
                 yes,
+                group,
             } => json!({
                 "id": id,
                 "kind": "PermissionGateCard",
                 "yes": yes,
+                "group": group,
                 "decision_id": decision_id,
                 "title": title,
                 "summary": summary,
