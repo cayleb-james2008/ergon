@@ -40,6 +40,10 @@ pub struct Ctx<'a> {
     pub auth: &'a AuthStore,
     pub people: &'a RwLock<PeopleState>,
     pub library: &'a Library,
+    /// The box's own updater, where there is one (approving an update needs it; asking does not).
+    pub updater: Option<std::sync::Arc<crate::update::Updater>>,
+    /// Says something in the chat where this was asked, for work that finishes later. None when it was not asked in a chat.
+    pub tell: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 struct Step {
@@ -290,7 +294,8 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             }
             Ok(json!({"kind": "retention", "days": days.min(MAX_RETENTION_DAYS), "requested_by": requester}))
         }
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase or retention, not '{other}'")),
+        "update" => Ok(json!({"kind": "update", "requested_by": requester})),
+        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention or update, not '{other}'")),
     }
 }
 
@@ -305,6 +310,7 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         "export" => plan_export(ctx, p),
         "erase" => plan_erase(ctx, p),
         "retention" => plan_retention(ctx, p),
+        "update" => plan_update(ctx),
         _ => Err("unknown change".to_string()),
     }
 }
@@ -517,6 +523,62 @@ fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     Ok(Plan { title: "Delete old chat?".to_string(), summary: format!("Keep chat for {days} days, then delete it"), yes: "Delete old chat".to_string(), hold: true, steps })
 }
 
+/// "Update Ergon": the newest version is tried on a copy of the company's recent work, then installed or held back.
+/// When a version was already held back, this installs it on purpose instead, after a yes that repeats why.
+fn plan_update(ctx: &Ctx) -> Result<Plan, String> {
+    if let Some((version, line)) = crate::update::held_on_disk(&ctx.root.data_dir) {
+        return Ok(Plan {
+            title: format!("Install version {version} anyway?"),
+            summary: format!("Install version {version}, which was held back"),
+            yes: "Install it anyway".to_string(),
+            hold: false,
+            steps: vec![
+                Step { id: "install", text: format!("Install version {version} even though it was held back. {line} The version now running is kept, and Ergon goes back to it by itself if the new one does not start"), later: false },
+                Step { id: "restart", text: format!("Version {version} starts the next time Ergon restarts"), later: true },
+            ],
+        });
+    }
+    Ok(Plan {
+        title: "Update Ergon?".to_string(),
+        summary: "Update Ergon to the newest version".to_string(),
+        yes: "Update Ergon".to_string(),
+        hold: false,
+        steps: vec![
+            Step { id: "try", text: "Try the newest version on a copy of your last tasks first. Nothing is sent from the copy and it is deleted afterwards. This takes a few minutes".to_string(), later: false },
+            Step { id: "install", text: "If none of them got worse, install it. If some did, it is held back and Box Health says which kinds of task".to_string(), later: false },
+            Step { id: "restart", text: "The new version starts the next time Ergon restarts".to_string(), later: true },
+        ],
+    })
+}
+
+fn apply_update(ctx: &Ctx, plan: &Plan, entry: Value) -> Result<String, String> {
+    let step = |id: &'static str, r: Result<String, String>| finish(ctx, entry.clone(), plan, vec![(id, r)], json!({}));
+    let Some(updater) = ctx.updater.clone() else { return step("install", Err("this box cannot install updates from here".to_string())) };
+    if crate::update::held_on_disk(&ctx.root.data_dir).is_some() {
+        return step("install", updater.apply_authorized_anyway().map(|v| format!("Installed version {v}")));
+    }
+    let snap = updater.check_now();
+    if snap["available"] != true {
+        return step("try", Ok(snap["error"].as_str().map_or("Ergon is already on the newest version. Nothing was changed".to_string(), |e| format!("Could not look for a newer version: {e}"))));
+    }
+    // The try takes minutes: it runs on its own, and Box Health shows it and then what became of it.
+    let version = snap["latest"].as_str().unwrap_or("the newest version").to_string();
+    let tell = ctx.tell.clone();
+    std::thread::spawn(move || {
+        let held = |u: &crate::update::Updater| u.snapshot()["held"]["line"].is_string();
+        let said = match updater.apply_authorized() {
+            Ok(v) => format!("I tried version {v} on a copy of your recent work and none of it got worse, so it is installed. It starts the next time Ergon restarts."),
+            Err(e) if held(&updater) => format!("{e} Say \"install the held update anyway\" if you want it regardless."),
+            Err(e) => format!("Ergon was not updated: {e}"),
+        };
+        crate::logging::info("ergon::update", &said);
+        if let Some(tell) = tell {
+            tell(said);
+        }
+    });
+    step("try", Ok(format!("Trying version {version} on a copy of your recent tasks. It takes a few minutes; I will say here how it went, installed or held back with the reason")))
+}
+
 /// Parks one change for approval in the asking administrator's own list.
 pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input: &Value, thread_id: &str) -> Result<Value, String> {
     if !ctx.auth.has_users() {
@@ -578,6 +640,7 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "export" => apply_export(ctx, approver_person_id, payload, &plan, base),
         "erase" => apply_erase(ctx, payload, &plan, base),
         "retention" => apply_retention(ctx, payload, &plan, base),
+        "update" => apply_update(ctx, &plan, base),
         _ => Err("unknown change".to_string()),
     };
     outcome.unwrap_or_else(|e| format!("Nothing was changed: {e}."))

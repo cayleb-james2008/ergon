@@ -6,7 +6,7 @@ import fs from "node:fs";
 const GATE_CHECKS = 70;
 // replay.mjs and probe-graph.mjs targeted screens that no longer exist (Today paper, Work graph) and were removed.
 // gate.mjs declares every check once (see its header), so the count below is exact.
-const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 16, leak: 1, fieldday: 10, officeday: 9, wizard: 2, thinking: 8, flat: 4, catalog: 2, cutoff: 5 };
+const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 16, leak: 1, draft: 2, itask: 1, fieldday: 10, officeday: 9, wizard: 2, thinking: 8, flat: 4, catalog: 2, cutoff: 5 };
 const args = new Set(process.argv.slice(2));
 await stop();
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop().finally(() => process.exit(130)));
@@ -34,6 +34,12 @@ try {
   // leak.mjs: the owner chats in a chat of their own and signs out; the next person on the PC must find none of it.
   console.log("\n== leak (own server, scripted model)");
   await import("./leak.mjs");
+  // draft.mjs: a made-up first reply is turned down; it must not stay on screen while the AI is busy.
+  console.log("\n== draft (own server, streaming scripted model)");
+  await import("./draft.mjs");
+  // itask.mjs: an IT-desk ask in chat reads clean (its own question and checklist, never the tool note).
+  console.log("\n== itask (own server, scripted model)");
+  await import("./itask.mjs");
   // fieldday.mjs: a second day with a phone-only owner, mostly installers, and the office desk set up from scratch.
   console.log("\n== fieldday (own server, scripted model)");
   await import("./fieldday.mjs");
