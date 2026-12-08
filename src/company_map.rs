@@ -134,7 +134,13 @@ fn mail_digest(root: &Path, sources: &[&str], domain: Option<&str>, days: &mut H
 
     let date = |d: u64| if d == 0 { "?".to_string() } else { let (y, m, d) = crate::scheduler::civil_from_days(d as i64); format!("{y}-{m:02}-{d:02}") };
     let shown = |m: &Msg| if m.name.is_empty() { m.addr.clone() } else { format!("{} <{}>", m.name, m.addr) };
-    let signature = |m: &Msg| if m.lines.len() >= 3 { m.lines[m.lines.len().saturating_sub(2)..].iter().filter(|l| l.len() <= 70).cloned().collect::<Vec<_>>().join(" / ") } else { String::new() };
+    // A signature is the last two short lines, or one short last line that starts with the sender's own name and goes on ("Rosa Tran, Associate").
+    let signature = |m: &Msg| {
+        let last = m.lines.last().map(String::as_str).unwrap_or("");
+        if m.lines.len() >= 3 { m.lines[m.lines.len() - 2..].iter().filter(|l| l.len() <= 70).cloned().collect::<Vec<_>>().join(" / ") }
+        else if !m.name.is_empty() && last.len() <= 70 && last.len() > m.name.len() + 2 && last.to_lowercase().starts_with(&m.name.to_lowercase()) { last.to_string() }
+        else { String::new() }
+    };
     let mut out = vec![];
 
     // Everyone who writes or is written to: staff (the company's own address) first.
@@ -167,7 +173,9 @@ fn mail_digest(root: &Path, sources: &[&str], domain: Option<&str>, days: &mut H
     }
 
     // A spread of messages: the newest of each frequent writer first, then the rest evenly over time.
-    let mut pick: Vec<usize> = vec![];
+    // Announcements ("please welcome ... as our new ...") say who does what, so they always go in.
+    let announces = |m: &Msg| { let t = format!("{} {}", m.subject, m.lines.iter().take(2).cloned().collect::<Vec<_>>().join(" ")).to_lowercase(); ["welcome", "joins us", "has joined", "introduc", "new hire", "promoted"].iter().any(|w| t.contains(w)) };
+    let mut pick: Vec<usize> = (0..msgs.len()).filter(|i| announces(&msgs[*i])).take(8).collect();
     let mut writers: Vec<_> = people.iter().map(|(a, _)| *a).collect();
     writers.truncate(30);
     for a in writers { if let Some(i) = msgs.iter().rposition(|m| m.addr == a) { pick.push(i); } }
@@ -175,6 +183,7 @@ fn mail_digest(root: &Path, sources: &[&str], domain: Option<&str>, days: &mut H
     let step = (msgs.len() / SAMPLE_MAIL.max(1)).max(1);
     for i in (0..msgs.len()).step_by(step) { if pick.len() < SAMPLE_MAIL && !pick.contains(&i) { pick.push(i); } }
     pick.sort_unstable();
+    pick.dedup();
     out.push("MESSAGES".to_string());
     for i in pick {
         let m = &msgs[i];
@@ -524,6 +533,23 @@ mod tests {
         let lines = |p: &Value| p["files"]["company/company_memory.json"]["entries"].as_array().unwrap().iter().filter(|e| e["content"].as_str().unwrap().starts_with("[map] ")).count();
         assert_eq!((lines(&first), lines(&again)), (5, 5), "a second map replaces the first one's lines instead of piling up");
         assert_eq!(preset::preview(&root, &again).unwrap().iter().filter(|(_, s)| *s == "changed").count(), 1, "only the memory lines moved");
+    }
+
+    #[test]
+    fn a_one_line_signature_and_a_welcome_note_reach_the_model_even_in_a_big_mailbox() {
+        let root = std::env::temp_dir().join(format!("ergon-map-sig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("workspace")).unwrap();
+        let cfg = Config { data_dir: root.clone(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let at = |i: usize| format!("2026-{:02}-{:02}T09:00:00Z", 1 + i / 28, 1 + i % 28);
+        let mut rows: Vec<Value> = (0..150).map(|i| json!([format!("id{i}"), "Ana Brandt <ana@acme.example>", "pat@acme.example", "", at(i), format!("Note {i}"), "Short one.\nAna", "no", ""])).collect();
+        rows.push(json!(["r1", "Rosa Tran <rosa@acme.example>", "pat@acme.example", "", at(60), "Draft", "Draft is ready.\nRosa Tran, Associate", "no", ""]));
+        rows.push(json!(["w1", "Pat Owner <pat@acme.example>", "ana@acme.example", "", at(71), "Hello all", "Please welcome Hana Novak as our new Receptionist.", "no", ""]));
+        rows.push(json!(["r2", "Rosa Tran <rosa@acme.example>", "pat@acme.example", "", at(140), "Again", "More.\nRosa", "no", ""]));
+        crate::import::import_records(&cfg, &root, Role::Admin, "default", &json!({"source": "mail", "columns": ["id", "from", "to", "cc", "date", "subject", "body", "attachments", "from_name"], "rows": rows})).unwrap();
+        let text = gather(&cfg, &root, None).text;
+        assert!(text.contains("signs: Rosa Tran, Associate"), "{text}");
+        assert!(text.contains("Please welcome Hana Novak as our new Receptionist"), "{text}");
     }
 
     #[test]
