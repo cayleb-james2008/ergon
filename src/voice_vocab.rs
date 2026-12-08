@@ -12,6 +12,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const LINES: &str = "ABCDEFGHIJKLMNOPQRS";
+/// Words every company says out loud that the recognizer has never seen ("Ergon" comes back as "Aragon" or "Argon").
+const PRODUCT_TERMS: &[&str] = &["Ergon"];
 const MAX_TERMS: usize = 2000;
 const ROWS_PER_SOURCE: usize = 500;
 /// Columns of imported records that hold names people say out loud.
@@ -40,7 +42,8 @@ pub fn terms(cfg: &Config, people: &PeopleState) -> Vec<String> {
             return t.clone();
         }
     }
-    let mut raw: Vec<String> = people.people.iter().map(|p| p.name.clone()).collect();
+    let mut raw: Vec<String> = PRODUCT_TERMS.iter().map(|t| t.to_string()).collect();
+    raw.extend(people.people.iter().map(|p| p.name.clone()));
     raw.extend(crate::records::load_clients_store(&cfg.data_dir).clients.into_iter().map(|c| c.name));
     raw.extend(crate::desk::board::names(cfg));
     raw.extend(imported_names(cfg));
@@ -226,6 +229,8 @@ fn split(text: &str) -> Vec<Tok> {
         .map(|w| {
             let start = w.find(char::is_alphanumeric).unwrap_or(w.len());
             let end = w.rfind(char::is_alphanumeric).map_or(start, |i| i + w[i..].chars().next().map_or(1, char::len_utf8));
+            // "Ergon's" is the name plus a possessive: keep the 's out of the name so a snapped name keeps it.
+            let end = end - ["'s", "\u{2019}s"].iter().find(|p| w[start..end].ends_with(**p)).map_or(0, |p| p.len());
             Tok { pre: w[..start].to_string(), core: w[start..end].to_string(), post: w[end..].to_string() }
         })
         .collect()
@@ -374,6 +379,15 @@ mod tests {
         assert!(run(&dir, "ruth", true, &json!({"action": "remove", "word": "zielinski millwork"})).is_ok());
         assert!(learned(&dir).is_empty());
         assert!(run(&dir, "theo", false, &json!({"action": "add", "word": "x"})).is_err());
+    }
+
+    #[test]
+    fn the_product_name_is_found_when_it_is_mis_heard() {
+        let t = vec!["Ergon".to_string()];
+        assert_eq!(correct("Ask Aragon to run it.", &t), "Ask Ergon to run it.");
+        assert_eq!(correct("Is Argon's shared folder ready?", &t), "Is Ergon's shared folder ready?");
+        assert_eq!(correct("Open the Ergon\u{2019}s inbox, Ergan.", &t), "Open the Ergon\u{2019}s inbox, Ergon.");
+        assert_eq!(correct("It was urgent, and the order is fine.", &t), "It was urgent, and the order is fine.");
     }
 
     #[test]

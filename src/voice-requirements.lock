@@ -347,6 +347,17 @@ pycparser==3.12 ; implementation_name != 'PyPy' \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
     # via cffi
+ptts==0.8.2 \
+    --hash=sha256:0493082be412bbaa0f5465deb23962232d93d5f5c4c5837881c0dc45e59ae608 \
+    --hash=sha256:24d1427c65b66fe9c6a20f97302bc050c934913da56ffaf08c24d241b45744e8 \
+    --hash=sha256:32748f5415ae494b0a4e717713187f895c8e012db1454cc14287f600411489fa \
+    --hash=sha256:3ea7eac8857d697ef3bef95c84c10e3b5aebcc707db22c2439b670671bea9a5a \
+    --hash=sha256:53d2fcb1c86d8eec03471cedd22278b46a8866b45aa0433b50029773ffb216d0 \
+    --hash=sha256:67ac87fcd8c139e4889aae28907d4e85e25a5435f3f653713daf848ec084a0ce \
+    --hash=sha256:b6f721b95c1f9ab9e4607a24211ac43186496997cae40996d3b49b436c9a217c \
+    --hash=sha256:c9edc6a934bdb5356b4d5110ee42c8c82af92a5a3f6b2fdec3e050a756e1df42 \
+    --hash=sha256:e8e05f87c0ddad9477caea59d323c5897811d7fcb091d8720e562a4bb71f62d3
+    # via -r requirements.in
 pyyaml==6.0.4 \
     --hash=sha256:070c22b6f490d6cc30912be9fb9ab1af9c752769b39b53616f6510c3f038ee6a \
     --hash=sha256:0a3a351f04dc124f9357512bdb80ac37cd1750cf1371da33e7cbb96d80ac865f \
@@ -453,4 +464,5 @@ typing-extensions==4.16.0 \
     #   httpx2
     #   huggingface-hub
     #   phonemizer
+    #   ptts
     #   soundfile

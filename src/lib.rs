@@ -91,6 +91,7 @@ pub mod plugin_registry;
 pub mod plugins;
 pub mod preset;
 pub mod tool_registry;
+pub mod tool_vet;
 pub mod private_evals;
 pub mod phone;
 pub mod proactive_offers;
@@ -152,6 +153,7 @@ pub mod update;
 pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
+pub mod voice_phonon_pack;
 pub mod voice_vocab;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
@@ -3313,6 +3315,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
+        "find_tool" => "Looking for a free tool that does this".to_string(),
         "import_records" => "Importing older company data".to_string(),
         "tally_imported" => "Adding up imported data".to_string(),
         "date_math" => "Checking the dates".to_string(),
