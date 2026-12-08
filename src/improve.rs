@@ -4,8 +4,9 @@
 //! item) or to change Ergon itself (a change request). A proposal is replayed against
 //! recorded cases before anyone sees it, adopted only by an administrator, rolled out to a
 //! few people first, checked against live results, undoable in one step, and every step is
-//! written to a hash-chained log. Nothing here ever edits code or switches anything on by
-//! itself. State lives in `<data_dir>/company/improve/` (0600).
+//! written to a hash-chained log. Nothing here edits code or switches anything on by itself:
+//! a small fix to Ergon is handed to the maintainer (`file_fix`), which works in CI, not on
+//! the box. State lives in `<data_dir>/company/improve/` (0600).
 
 use crate::harness_memory::contains_secret_pattern;
 use crate::playbooks::contains_host_path;
@@ -17,13 +18,15 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+pub mod mistakes;
+
 static LOCK: Mutex<()> = Mutex::new(());
 
 const DAY_MS: u64 = 86_400_000;
 const MAX_TEXT: usize = 4000;
 const MAX_OPEN: usize = 25;
 const MAX_ADOPTIONS_PER_WEEK: usize = 2;
-const COOLDOWN_AFTER_UNDO_MS: u64 = 3 * DAY_MS;
+const COOLDOWN_MS: u64 = 3 * DAY_MS;
 const MIN_GAIN: f64 = 0.05;
 const CANARY_PCT: u64 = 20;
 const MIN_LIVE_SAMPLES: usize = 5;
@@ -43,7 +46,7 @@ const SMALL_LINES: usize = 40;
 /// Replay cases a company-level change needs behind it before a rule may approve it.
 const MIN_AUTO_CASES: u64 = 8;
 /// "garbled": the model wrote something Ergon could not read and had to be asked again.
-const SIGNALS: [&str; 12] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved", "abandoned", "garbled"];
+const SIGNALS: [&str; 13] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved", "abandoned", "garbled", "update_held"];
 
 fn dir(root: &Config) -> PathBuf {
     crate::company_db::company_dir(&root.data_dir).join("improve")
@@ -171,10 +174,14 @@ pub fn track_draft(root: &Config, decision_id: &str, target: &str, arm: &str, pe
 
 /// The person changed a held draft before sending it: a quiet "no, not quite" that says how much.
 pub fn note_edit(root: &Config, decision_id: &str, before: &str, after: &str) {
+    if before == after {
+        return;
+    }
     let t = read(root, "drafts.json", json!({}))[decision_id].clone();
-    if t.is_object() && before != after {
+    if t.is_object() {
         let _ = record_signal(root, "edit", s(&t, "target"), s(&t, "person"), Some(s(&t, "arm")), Some(edit_ratio(before, after)), None, "");
     }
+    mistakes::note(root, "edit", if t.is_object() { s(&t, "target") } else { "draft" }, "", &[], mistakes::edit_checks(before, after));
 }
 
 /// Call when a decision is settled. Scores a tracked draft; anything else is ignored.
@@ -267,6 +274,9 @@ pub fn check(check: &Value, out: &str) -> bool {
         "max_words" => word_count(out) <= check["n"].as_u64().unwrap_or(0) as usize,
         "min_words" => word_count(out) >= check["n"].as_u64().unwrap_or(0) as usize,
         "no_placeholder" => !has_placeholder(out),
+        "output_any" => v.split('|').any(|w| low.contains(&w.to_lowercase())),
+        "readable" => mistakes::readable(out),
+        "no_give_up" => mistakes::answered(out),
         _ => false,
     }
 }
@@ -384,7 +394,7 @@ pub fn propose(root: &Config, source: &str, kind: &str, target: &str, title: &st
         if dup {
             return Err("that exact proposal already exists".into());
         }
-        if audit_entries(root).iter().any(|e| s(e, "event") == "undone" && s(&e["detail"], "target") == target && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < COOLDOWN_AFTER_UNDO_MS) {
+        if audit_entries(root).iter().any(|e| s(e, "event") == "undone" && s(&e["detail"], "target") == target && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < COOLDOWN_MS) {
             return Err("that target was undone recently; wait before proposing again".into());
         }
         let id = format!("imp-{now}-{}", all.len() + 1);
@@ -427,7 +437,7 @@ pub fn test(root: &Config, id: &str, run: Runner) -> Result<Value, String> {
         return Ok(out);
     }
     let target = s(&p, "target");
-    let cs = cases(root, target);
+    let cs = mistakes::with_standing_checks(root, target, cases(root, target));
     if !cs.iter().any(|c| s(c, "split") == "holdout") {
         return Err("there are no held-back cases for this target yet, so it cannot be tested".into());
     }
@@ -725,11 +735,50 @@ pub fn post_cards(root: &Config, id: &str, admin_dirs: &[PathBuf]) -> usize {
     n
 }
 
-/// A yes to a change request about Ergon itself becomes a support ticket for the team. Safe to call twice.
+/// The rule's turn on a freshly tested proposal. A change request it accepts becomes the team's ticket at once.
+pub fn settle_by_rule(root: &Config, person_dir: &std::path::Path, person: &crate::Person, tested: Value) -> Value {
+    if s(&tested, "status") != "ready" {
+        return tested;
+    }
+    let out = auto_decide(root, s(&tested, "id")).unwrap_or(tested);
+    open_ticket(root, person_dir, person, s(&out, "id"));
+    out
+}
+
+/// A yes to a change request about Ergon itself becomes a support ticket for the team, and goes on to the maintainer
+/// (`file_fix`) when this box was given a place to send it. Safe to call twice.
 pub fn open_ticket(root: &Config, person_dir: &std::path::Path, person: &crate::Person, id: &str) {
     let Some(p) = get(root, id).filter(|p| s(p, "scope") == "ergon" && s(p, "status") == "accepted") else { return };
-    let args = json!({"title": s(&p, "title"), "description": format!("{}\n\nSignals: {}", s(&p, "why"), p["evidence"]), "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
+    let description = format!("{}\n\nSuggested change:\n{}\n\nSignals: {}", s(&p, "why"), s(&p, "after"), p["evidence"]);
+    let args = json!({"title": s(&p, "title"), "description": description, "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
     let _ = crate::support_tickets::create_ticket(&root.data_dir, person_dir, &person.id, &person.name, &args);
+    let names: Vec<String> = crate::PeopleState::load(root).people.into_iter().map(|x| x.name).collect();
+    if let Err(e) = file_fix(&format!("improve-{id}"), s(&p, "title"), &description, &names) {
+        audit(root, "fix_not_sent", id, "system", json!({"why": e}));
+    }
+}
+
+/// Hands one accepted small fix to the maintainer (`scripts/maintainer.py`, run by `.github/workflows/maintainer.yml`):
+/// an issue labelled `ergon-fix` in the Ergon repository, which writes the fix with a test, ships it and undoes it if the
+/// real-model check goes red. Only a box or support hub that was given `ERGON_FIX_REPO` (owner/name) and `ERGON_FIX_TOKEN`
+/// sends anything; a customer's box sends its ticket to the hub and the hub files it. Text that could identify a company
+/// is never sent, and one key files once. Ok(true) = filed now.
+pub fn file_fix(key: &str, title: &str, description: &str, own_terms: &[String]) -> Result<bool, String> {
+    let (Ok(repo), Ok(token)) = (std::env::var("ERGON_FIX_REPO"), std::env::var("ERGON_FIX_TOKEN")) else { return Ok(false) };
+    if token.trim().is_empty() || looks_private(&format!("{title}\n{description}"), own_terms) {
+        return Err("not sent: the text could identify a company or no token is set".into());
+    }
+    let api = std::env::var("ERGON_FIX_API").unwrap_or_else(|_| "https://api.github.com".into());
+    let marker = format!("<!-- ergon-fix-key:{key} -->");
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).build();
+    let auth = format!("Bearer {}", token.trim());
+    let issues = format!("{}/repos/{repo}/issues", api.trim_end_matches('/'));
+    let filed: Value = agent.get(&issues).query("labels", "ergon-fix").query("state", "all").query("per_page", "100").set("Authorization", &auth).set("User-Agent", "ergon").call().map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
+    if filed.as_array().is_some_and(|a| a.iter().any(|i| s(i, "body").contains(&marker))) {
+        return Ok(false);
+    }
+    agent.post(&issues).set("Authorization", &auth).set("User-Agent", "ergon").send_json(json!({"title": clip(title, 120), "body": format!("{description}\n\n{marker}"), "labels": ["ergon-fix"]})).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// Settles the card: a yes approves, a no denies. `None` for any other kind of card.
@@ -773,15 +822,24 @@ pub fn signal_in(root_data_dir: &std::path::Path, kind: &str, target: &str, pers
     let _ = record_signal(&cfg_in(root_data_dir), kind, target, person_id, None, None, None, "");
 }
 
+/// A new version the box tried on its own recent work and held back. The line holds counts and reasons only, never a task.
+pub fn update_held(root_data_dir: &std::path::Path, version: &str, line: &str) {
+    let _ = record_signal(&cfg_in(root_data_dir), "update_held", &format!("update:{version}"), "", None, None, None, line);
+}
+
 /// How a finished tool step counts for the loop: a failure, or a step slow enough (15 s) that a person would notice.
 pub fn step_signal(failed: bool, secs: u64) -> Option<&'static str> {
     if failed { Some("error") } else if secs >= 15 { Some("slow") } else { None }
 }
 
 /// Every settled card is a yes or a no about that kind of card.
-pub fn note_card(root: &Config, kind: &str, person_id: &str, approved: bool) {
+pub fn note_card(root: &Config, card: &Value, person_id: &str, approved: bool) {
+    let kind = s(card, "kind");
     if kind != KIND {
         let _ = record_signal(root, if approved { "approve" } else { "deny" }, &format!("card:{kind}"), person_id, None, None, None, "");
+        if !approved {
+            mistakes::note(root, "deny", &format!("card:{kind}"), s(card, "summary"), &[], Vec::new());
+        }
     }
 }
 
@@ -791,6 +849,7 @@ pub fn note_request(root: &Config, person_id: &str, text: &str) {
     if norm.is_empty() {
         return;
     }
+    mistakes::learn(root, text);
     let key = sha256_hex(format!("{person_id}|{norm}").as_bytes());
     let now = now_millis();
     let repeat = locked(|| {
@@ -806,6 +865,7 @@ pub fn note_request(root: &Config, person_id: &str, text: &str) {
     });
     if repeat {
         let _ = record_signal(root, "retry", "chat", person_id, None, None, None, "");
+        mistakes::note(root, "retry", "chat", text, &[], Vec::new());
     }
 }
 
@@ -871,14 +931,28 @@ pub fn set_auto_propose(root: &Config, on: bool, actor: &str) {
 pub fn propose_from_signals(root: &Config, now: u64, defaults: &[(&str, &str)], rewrite: &dyn Fn(&str, &str) -> Option<String>) -> Vec<String> {
     let mut made = Vec::new();
     for (target, bad, total) in hotspots(root, now) {
-        let busy = proposals(root).iter().any(|p| s(p, "target") == target && matches!(s(p, "status"), "proposed" | "ready" | "canary"));
+        // One open at a time, and no new try for a few days after one failed its replay or was undone:
+        // the signals have not changed, and each try costs a rewrite and a replay of every case.
+        let busy = proposals(root).iter().any(|p| s(p, "target") == target && match s(p, "status") {
+            "proposed" | "ready" | "canary" => true,
+            "failed" | "undone" => now.saturating_sub(p["ts"].as_u64().unwrap_or(0)) < COOLDOWN_MS,
+            _ => false,
+        });
         let Some(default) = defaults.iter().find(|d| d.0 == target).map(|d| d.1) else { continue };
         if busy {
             continue;
         }
         let current = active_value(root, &target).unwrap_or_else(|| default.to_string());
         let summary = format!("{bad} of {total} uses in the last two weeks were turned down, fixed by hand, retried or left unanswered");
-        let Some(after) = rewrite(&current, &summary).filter(|a| a.trim() != current.trim()) else { continue };
+        // The rewriter also learns the rules every practice ("train") case shares, or it can only guess what good looks like.
+        // A rule only some cases have (a customer's name) stays behind, and the held-back cases are never shown.
+        let practice: Vec<Value> = cases(root, &target).into_iter().filter(|c| s(c, "split") == "train").collect();
+        let rules: Vec<String> = practice.first().and_then(|c| c["checks"].as_array()).into_iter().flatten()
+            .filter(|rule| practice.iter().all(|c| c["checks"].as_array().is_some_and(|all| all.contains(rule))))
+            .map(Value::to_string)
+            .collect();
+        let brief = if rules.is_empty() { summary.clone() } else { format!("{summary}\n\nEvery answer is checked against these rules, so the instructions should lead to answers that pass them all: {}", rules.join(" ")) };
+        let Some(after) = rewrite(&current, &brief).filter(|a| a.trim() != current.trim()) else { continue };
         if let Ok(p) = propose(root, "signals", "prompt", &target, &format!("Better wording for {}", target.split_once(':').map_or(target.as_str(), |x| x.1).replace('_', " ")), &summary, &after, &[format!("{bad} negative signals"), format!("{total} uses")]) {
             set_baseline(root, s(&p, "id"), &current);
             made.push(s(&p, "id").to_string());
@@ -990,15 +1064,33 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
         let tail = if c["undoable"] == true { "You can undo it." } else { "It was later undone." };
         lines.push(format!("Better: {} (held-back score {:.0}% to {:.0}%). {tail}", s(c, "title"), c["before"].as_f64().unwrap_or(0.0) * 100.0, c["after"].as_f64().unwrap_or(0.0) * 100.0));
     }
+    for e in sig.iter().filter(|e| s(e, "kind") == "update_held" && e["ts"].as_u64().unwrap_or(0) >= week) {
+        lines.push(format!("Held back before installing: {}.", s(e, "note").trim_end_matches('.')));
+    }
     for (k, n) in friction.iter().take(5) {
         lines.push(format!("Still rough: {k} ({n} times)."));
+    }
+    let (kept, fresh, runnable) = mistakes::counts(root, now);
+    if fresh > 0 {
+        lines.push(format!("Kept {fresh} new mistake(s) from this week as permanent tests, {kept} in all."));
     }
     if waiting > 0 {
         lines.push(format!("{waiting} suggestion(s) are waiting for your decision."));
     }
     json!({"generated_ms": now, "proposed": count("proposed"), "adopted": count("adopted"), "denied": count("denied"), "undone": count("undone"), "auto_undone": count("auto_undo"),
         "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "changes": changes,
-        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "text": lines.join("\n")})
+        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "mistakes": {"kept": kept, "new": fresh, "runnable": runnable}, "text": lines.join("\n")})
+}
+
+/// The weekly page, plus a line when Ergon's own real-AI check is red (`ai_check` is the updater's view of it).
+pub fn with_ai_check(mut report: Value, ai_check: &Value) -> Value {
+    if ai_check["passed"] == false {
+        let on = ai_check["at"].as_str().and_then(|a| a.get(..10)).unwrap_or("?");
+        let line = format!("Ergon's own AI check failed on {on}, so its newest changes are not proven yet. Hold off on updating until it passes.");
+        report["text"] = json!(format!("{}\n{line}", s(&report, "text")));
+        report["ai_check_red"] = json!(true);
+    }
+    report
 }
 
 /// Queue plus the latest report, for the Company page.

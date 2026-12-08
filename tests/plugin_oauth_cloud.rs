@@ -233,6 +233,7 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                             200,
                             json!({ "value": [{ "id": "od-2", "name": "Quote 4411.pdf" }] }),
                         ),
+                        ("POST", "/me/sendMail") if body.contains("refused@") => (403, json!({ "error": { "code": "ErrorAccessDenied" } })),
                         ("POST", "/me/sendMail") => (202, json!({})),
                         ("GET", p) if p.starts_with("/me/calendarView?startDateTime=") => (
                             200,
@@ -588,7 +589,7 @@ fn google_workspace_oauth2_pkce_refresh_native_rest_and_approval_gate() {
     let (st_a1, a1, raw_a1) =
         http_req(addr, "POST", &format!("/api/decisions/{}/approve", pending[0]), "{}");
     assert_eq!(st_a1, 200, "{raw_a1}");
-    assert!(a1["decision"]["outcome"].as_str().unwrap().contains("gm-sent-9"), "{a1}");
+    assert_eq!(a1["decision"]["outcome"], "Sent to vendor@example.test.", "{a1}");
 
     let (st_a2, a2, raw_a2) =
         http_req(addr, "POST", &format!("/api/decisions/{}/approve", pending[1]), "{}");
@@ -655,6 +656,9 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     );
     assert_eq!(st_reg, 200, "{raw_reg}");
 
+    // With no email connected the agent is told a draft cannot go out yet.
+    assert!(ergon_rs::system_prompt(&td.cfg, &[]).contains("never \"ready to send\""));
+
     let (st_s, s_json, _) = http_req(
         addr,
         "POST",
@@ -675,6 +679,9 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     // The agent is told whose mailbox it can look in.
     let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
     assert!(prompt.contains("(alice@contoso.test)") && prompt.contains("outlook-mail search_mail"), "{prompt}");
+    assert!(!prompt.contains("never \"ready to send\""), "{prompt}");
+    // Connected but sending switched off: the agent must not ask for a yes that cannot do anything.
+    assert!(prompt.contains("Sending from Ergon is switched off"), "{prompt}");
 
     // Read actions across Outlook Mail, Outlook Calendar, OneDrive, and Teams
     let (st_om, res_om, raw_om) = http_req(
@@ -733,6 +740,8 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     assert!(raw_done.contains("nothing was sent"), "{done}");
     assert!(!mock.hits.lock().unwrap().iter().any(|h| h.path == "/me/sendMail"));
     std::env::set_var("ERGON_MAIL_SEND", "on");
+    let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
+    assert!(prompt.contains("held until they press Approve") && !prompt.contains("switched off"), "{prompt}");
 
     // Park + approve Outlook sendMail and OneDrive workspace file publish
     let _ = http_req(
@@ -773,6 +782,16 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
         .expect("OneDrive upload hit");
     assert!(upload_hit.body.contains("SKU,Price"), "{}", upload_hit.body);
 
+    // A yes that sends nothing says so in plain words; a yes that sends says who it went to.
+    let sent = told_after_yes(addr, "cfo@contoso.test");
+    assert_eq!(sent, "Sent to cfo@contoso.test.");
+    let refused = told_after_yes(addr, "refused@contoso.test");
+    assert!(refused.starts_with("Not sent: Outlook Mail refused it. Connecting Microsoft 365 again"), "{refused}");
+    let (_, chat, _) = http_req(addr, "GET", "/api/threads/main", "");
+    let said: Vec<&str> = chat["messages"].as_array().unwrap().iter().filter_map(|m| m["content"].as_str()).collect();
+    assert!(said.contains(&refused.as_str()), "{said:?}");
+    assert!(!said.iter().any(|s| s.contains("HTTP") || s.contains("Decision settled")), "{said:?}");
+
     // Switch workspace to Air-Gapped -> OAuth & REST calls must be blocked
     let (st_pol, _, raw_pol) = http_req(
         addr,
@@ -798,6 +817,16 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     );
     assert_eq!(st_api_blk, 400, "{api_blk_json}");
     assert!(api_blk_json["error"].as_str().unwrap().contains("Air-Gapped"));
+}
+
+/// Asks to send from the main chat, presses yes, and returns what the person is then told.
+fn told_after_yes(addr: SocketAddr, to: &str) -> String {
+    let send = json!({ "plugin_id": "outlook-mail", "action": "send_mail", "thread_id": "main", "args": { "to": to, "subject": "Report", "body": "Ready." } });
+    let _ = http_req(addr, "POST", "/api/plugins/action", &send.to_string());
+    let (_, decs, _) = http_req(addr, "GET", "/api/decisions", "");
+    let did = decs["decisions"].as_array().unwrap().iter().find(|d| d["status"] == "pending").unwrap()["id"].as_str().unwrap().to_string();
+    let (_, done, raw) = http_req(addr, "POST", &format!("/api/decisions/{did}/approve"), "{}");
+    done["outcome"].as_str().unwrap_or(&raw).to_string()
 }
 
 #[test]

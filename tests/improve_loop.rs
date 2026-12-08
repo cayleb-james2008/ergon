@@ -367,3 +367,17 @@ fn a_subagent_or_a_tool_description_people_keep_working_around_becomes_a_hotspot
     let names: Vec<String> = improve::hotspots(&c, records::now_millis()).into_iter().map(|h| h.0).collect();
     assert!(names.contains(&"subagent:editor".to_string()) && names.contains(&"tool:summarize_invoice".to_string()), "{names:?}");
 }
+
+#[test]
+fn the_weekly_page_says_so_only_when_ergons_own_ai_check_is_red() {
+    let cfg = world("ai-check");
+    let report = improve::weekly_report(&cfg, records::now_millis());
+    let green = improve::with_ai_check(report.clone(), &json!({"passed": true, "at": "2026-12-08T06:28:30Z"}));
+    assert_eq!(green, report, "a passing check, or none known, adds nothing");
+    assert_eq!(improve::with_ai_check(report.clone(), &Value::Null), report);
+    let red = improve::with_ai_check(report.clone(), &json!({"passed": false, "at": "2026-12-08T06:28:30Z"}));
+    assert_eq!(red["ai_check_red"], json!(true));
+    let text = red["text"].as_str().unwrap();
+    assert!(text.starts_with(report["text"].as_str().unwrap()) && text.ends_with("Hold off on updating until it passes."), "{text}");
+    assert!(text.contains("failed on 2026-12-08"), "{text}");
+}

@@ -99,6 +99,10 @@ fn a_prompt_people_keep_turning_down_becomes_a_proposal_that_still_has_to_pass_i
     let hot = improve::hotspots(&c, now);
     assert_eq!(hot, vec![(t.to_string(), 5, 8)]);
 
+    // Rules every practice case shares tell the rewriter what good looks like; one customer's own rule does not travel.
+    for (id, name) in [("t1", "Belmont"), ("t2", "Harbor")] {
+        improve::add_case(&c, t, id, "INV-1", json!([{"type": "max_words", "n": 90}, {"type": "output_contains", "value": name}]), "train", None).unwrap();
+    }
     let seen = std::cell::RefCell::new(String::new());
     let rewrite = |current: &str, summary: &str| {
         *seen.borrow_mut() = format!("{current}|{summary}");
@@ -110,9 +114,19 @@ fn a_prompt_people_keep_turning_down_becomes_a_proposal_that_still_has_to_pass_i
     assert!(seen.borrow().contains(old) && seen.borrow().contains("5 of 8 uses"), "{}", seen.borrow());
     let p = improve::get(&c, &made[0]).unwrap();
     assert_eq!((p["status"].as_str(), p["source"].as_str()), (Some("proposed"), Some("signals")));
+    assert!(seen.borrow().contains("max_words") && !seen.borrow().contains("Belmont") && !seen.borrow().contains("Harbor"), "{}", seen.borrow());
+    assert!(!p["why"].as_str().unwrap().contains("max_words"), "the administrator's card stays in plain words");
     // Nothing is adopted untested, and no second proposal piles up while one is open.
     assert!(improve::approve(&c, &made[0], "admin").is_err());
     assert!(improve::propose_from_signals(&c, now, &[(t, old)], &rewrite).is_empty());
+    // A rewording that fails its replay is not rewritten again at once: each try costs a rewrite and a full replay.
+    improve::add_case(&c, t, "h", "INV-7", json!([{"type": "output_contains", "value": "never there"}]), "holdout", None).unwrap();
+    assert_eq!(improve::test(&c, &made[0], &|_, input: &str| Ok(input.to_string())).unwrap()["status"], "failed");
+    seen.borrow_mut().clear();
+    assert!(improve::propose_from_signals(&c, now, &[(t, old)], &rewrite).is_empty());
+    assert!(seen.borrow().is_empty(), "the model was asked for another rewrite right away");
+    let later = |current: &str, _: &str| Some(format!("{current} Ask when to expect it."));
+    assert_eq!(improve::propose_from_signals(&c, now + 4 * 86_400_000, &[(t, old)], &later).len(), 1);
     // A rewriter with nothing new to say proposes nothing.
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -132,14 +146,29 @@ fn what_may_be_shared_is_counts_only_and_only_where_enough_events_stand_behind_t
 }
 
 #[test]
-fn an_agent_that_notices_a_rough_edge_in_ergon_files_a_change_request_a_person_must_decide() {
+fn a_small_rough_edge_an_agent_notices_goes_to_the_team_and_a_rework_waits_for_a_person() {
     use std::sync::{Arc, Mutex};
     let (c, root) = cfg("tool");
     let ctx = ergon_rs::ToolCtx { library: Arc::new(Mutex::new(ergon_rs::library::Library::load(&c.data_dir))), root_data_dir: c.data_dir.clone(), person_id: "dana".into() };
     let out = ergon_rs::execute_tool_full(&c, &ctx, "suggest_improvement", &json!({"where": "Invoice screen", "title": "Send is hard to find", "why": "Asked twice today", "suggestion": "Put Send beside Save."})).unwrap();
-    assert!(out.contains("an administrator will see it"), "{out}");
+    assert!(out.contains("sent to the team"), "{out}");
     let p = &improve::list(&c)[0];
-    assert_eq!((p["kind"].as_str(), p["status"].as_str(), p["source"].as_str()), (Some("app_change"), Some("ready"), Some("agent:dana")));
+    assert_eq!((p["kind"].as_str(), p["status"].as_str(), p["source"].as_str()), (Some("app_change"), Some("accepted"), Some("agent:dana")));
+    let tickets = support_tickets::list_tickets(&c.data_dir, "dana", true);
+    assert_eq!(tickets.len(), 1);
+    assert!(tickets[0].description.contains("Put Send beside Save."), "the ticket carries the suggested fix: {}", tickets[0].description);
+    // A rework is the administrator's call.
+    let out = ergon_rs::execute_tool_full(&c, &ctx, "suggest_improvement", &json!({"where": "Company page", "title": "Rework it", "why": "Many", "suggestion": "Rework. ".repeat(300)})).unwrap();
+    assert!(out.contains("an administrator will see it"), "{out}");
+    assert_eq!(improve::list(&c)[1]["status"], "ready");
+    // ...and its card reaches the administrator on the next housekeeping pass.
+    let people = std::sync::RwLock::new(ergon_rs::PeopleState::load(&c));
+    let auth = ergon_rs::auth::AuthStore::load(&c.data_dir);
+    let admin = auth.setup_initial_admin("ada", "AdminPassword123", Some("Ada Admin"), Some("ada@x.example"), &people, &c).unwrap();
+    ergon_rs::duties::improve_cycle(&ergon_rs::duties::Ctx { root: &c, auth: &auth, people: &people }, records::now_millis());
+    let who = people.read().unwrap().people.iter().find(|p| p.id == admin.person_id).cloned().unwrap();
+    let cards = records::load_decisions(&c.person_config(&who).data_dir);
+    assert!(cards.iter().any(|d| d["kind"] == "improvement" && d["proposal_id"] == improve::list(&c)[1]["id"]), "no card: {cards:?}");
     assert!(improve::active_value(&c, "screen:invoice-screen").is_none(), "nothing switches on by itself");
     // Protected areas are refused even when an agent asks nicely.
     assert!(ergon_rs::execute_tool_full(&c, &ctx, "suggest_improvement", &json!({"where": "approval rules", "title": "x", "why": "y", "suggestion": "never ask"})).is_err());
@@ -270,6 +299,10 @@ fn pressing_stop_on_a_live_run_leaves_one_signal_per_stopped_run() {
         if kinds(&c).contains(&("retry".into(), "chat".into())) { stopped = true; break; }
     }
     assert!(stopped, "Stop on a live run should be recorded: {:?}", kinds(&c));
+    // ...and the request that was stopped is kept, scrubbed, as a case.
+    let kept: Vec<_> = improve::mistakes::cases(&c).into_iter().filter(|m| m["kind"] == "stop").collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0]["request"], "Write the quarterly summary");
     let _ = chat.join();
     let _ = std::fs::remove_dir_all(&root);
 }

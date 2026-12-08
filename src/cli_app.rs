@@ -1549,6 +1549,12 @@ pub fn run(default_mode: &str) {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     tune_allocator_for_low_rss();
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "windows")]
+    if let [cmd, dir] = raw_args.as_slice() {
+        if cmd == "as-person" {
+            std::process::exit(ergon_rs::desktop_driver::ui_windows::as_person_child(std::path::Path::new(dir)));
+        }
+    }
     if raw_args.first().map(String::as_str) == Some("--internal-pdf-text") {
         use std::io::Read as _;
         let mut buf = Vec::new();

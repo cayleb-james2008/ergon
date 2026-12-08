@@ -582,6 +582,18 @@ fn the_agent_finds_opens_and_puts_back_files_on_the_persons_computer() {
 }
 
 #[test]
+fn a_search_that_needs_a_yes_says_what_is_looked_for() {
+    let o = office("pc-search-ask", "Reports API", vec![on_pc(json!({"action": "find_files", "query": "job list"}))]);
+    ergon_rs::save_workspace_policy(&o.data, "strict_client").unwrap();
+    pair_own_computer(&o, "default");
+    o.say("Find my job list");
+    let (_, body) = http(o.app, "GET", "/api/decisions", None);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let asked = v["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").expect(&body);
+    assert_eq!(asked["summary"], "Look for files on your computer: job list", "{body}");
+}
+
+#[test]
 fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
     let pc = test_root("pc-planted");
     std::fs::create_dir_all(pc.join("inbox")).unwrap();
@@ -880,4 +892,69 @@ fn pressing_send_in_an_app_waits_even_when_the_model_says_it_was_confirmed() {
     assert_eq!(o.waiting("pc_work"), 1);
     let card = reply["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().unwrap().clone()).next().expect("a card");
     assert_eq!(card["summary"], "Press \"Send\" in New message - Mail?");
+    // After the yes the conversation says the step is done, so the assistant does not press it again.
+    let (_, list) = http(o.app, "GET", "/api/decisions", None);
+    let id = serde_json::from_str::<Value>(&list).unwrap()["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), None);
+    assert_eq!(status, 200, "{body}");
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("so I have just done that step"), "{threads}");
+}
+
+#[test]
+fn a_no_to_a_step_in_an_app_stands_even_when_the_model_tries_again() {
+    use ergon_rs::desktop_control::{mint_pair_token, pair_node_with_token};
+    let click = on_pc(json!({"action": "click", "window": "1", "element": "e2"}));
+    let o = office("pc-no", "Reports API", vec![click.clone(), json!({"done": true, "summary": "Waiting."}), click]);
+    let token = mint_pair_token(&o.data, "default", "default", "pc", None).unwrap();
+    pair_node_with_token(&o.data, token["token"].as_str().unwrap(), "pc", "windows", "x86_64", Some("sim")).unwrap();
+    o.say("Send the message");
+    let (_, list) = http(o.app, "GET", "/api/decisions", None);
+    let id = serde_json::from_str::<Value>(&list).unwrap()["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/deny"), None);
+    assert_eq!(status, 200, "{body}");
+    o.say("Finish it");
+    assert_eq!(o.waiting("pc_work"), 0, "no second card for something they said no to");
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("said NO"), "{threads}");
+    assert!(!threads.contains("\\\"did\\\":\\\"click\\\""), "the click must never fire: {threads}");
+}
+
+#[test]
+fn a_step_run_by_a_yes_is_not_run_again_when_the_model_resends_it() {
+    use ergon_rs::desktop_control::{mint_pair_token, pair_node_with_token};
+    let click = on_pc(json!({"action": "click", "window": "1", "element": "e2"}));
+    let o = office("pc-yes", "Reports API", vec![click.clone(), json!({"done": true, "summary": "Waiting."}), click]);
+    let token = mint_pair_token(&o.data, "default", "default", "pc", None).unwrap();
+    pair_node_with_token(&o.data, token["token"].as_str().unwrap(), "pc", "windows", "x86_64", Some("sim")).unwrap();
+    o.say("Send the message");
+    let (_, list) = http(o.app, "GET", "/api/decisions", None);
+    let id = serde_json::from_str::<Value>(&list).unwrap()["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), None);
+    assert_eq!(status, 200, "{body}");
+    o.say("Finish it");
+    assert_eq!(o.waiting("pc_work"), 0);
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("already happened"), "{threads}");
+}
+
+#[test]
+fn the_assistant_cannot_put_up_its_own_card_to_take_a_no_back() {
+    use ergon_rs::desktop_control::{mint_pair_token, pair_node_with_token};
+    let ask = json!({"tool": "flag_decision", "args": {"summary": "Send is blocked by your earlier no. Reverse it?"}});
+    let checkpoint = json!({"tool": "request_checkpoint", "args": {"prompt": "May I press Send in the new message after all?", "input_mode": "yes_no"}});
+    let click = on_pc(json!({"action": "click", "window": "1", "element": "e2"}));
+    let o = office("pc-reask", "Reports API", vec![click, json!({"done": true, "summary": "Waiting."}), ask, checkpoint]);
+    let token = mint_pair_token(&o.data, "default", "default", "pc", None).unwrap();
+    pair_node_with_token(&o.data, token["token"].as_str().unwrap(), "pc", "windows", "x86_64", Some("sim")).unwrap();
+    o.say("Send the message");
+    let (_, body) = http(o.app, "GET", "/api/decisions", None);
+    let all: Value = serde_json::from_str(&body).unwrap();
+    let id = all["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, answer) = http(o.app, "POST", &format!("/api/decisions/{id}/deny"), Some("{}"));
+    assert_eq!(status, 200, "{answer}");
+    o.say("Finish it");
+    assert_eq!(o.waiting("question") + o.waiting("checkpoint"), 0, "no card of its own about the refused step");
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("Do not ask again"), "{threads}");
 }

@@ -114,9 +114,12 @@ try {
   await step("on his phone Marcus sees the quote waiting and approves it with one tap", async () => {
     await signIn(phone, marcus[1], marcus[2]);
     await phone.waitForSelector("#today-view h1", { timeout: 15000 });
+    // Asked in his own chat, the yes waits in that chat, not on Today.
+    await phone.getByRole("button", { name: "Chat", exact: true }).first().click();
     await phone.getByText(/Harbor Dental/).first().waitFor({ timeout: 15000 });
     await shot(phone, "05-phone-approval-waiting");
-    await phone.getByRole("button", { name: "Yes", exact: true }).first().click();
+    await phone.getByRole("button", { name: "Yes, go ahead" }).first().click();
+    await phone.getByRole("button", { name: "Today", exact: true }).first().click();
     await phone.getByText("You're all caught up").waitFor({ timeout: 15000 });
     await shot(phone, "06-phone-approved");
     return true;
@@ -152,6 +155,32 @@ try {
     await phone.getByText("Reset your Outlook password from the email I sent. It works now.").waitFor({ timeout: 10000 });
     await shot(phone, "09-phone-help-answered");
     return { pass: (await phone.getByText("Solved", { exact: true }).count()) >= 1 };
+  });
+  await step("signing out on a shared PC leaves nothing of Marcus's chat for the next person", async () => {
+    await phone.reload();
+    await phone.waitForSelector("#today-view h1", { timeout: 15000 });
+    await phone.getByRole("button", { name: "Chat", exact: true }).first().click();
+    await phone.waitForSelector("#composer-input", { timeout: 15000 });
+    // A chat of his own beside the main one: the case where the next person used to see it.
+    await phone.getByRole("button", { name: /menu|navigation/i }).first().click();
+    await phone.getByRole("button", { name: "New chat", exact: true }).first().click();
+    await phone.locator("#composer-input").fill("Private note about the Harbor Dental discount");
+    await phone.locator("#composer-input").press("Enter");
+    await phone.getByText(/Private note about/).first().waitFor({ timeout: 15000 });
+    await phone.waitForTimeout(2500);
+    await phone.getByRole("button", { name: /menu|navigation/i }).first().click();
+    await phone.getByText("Settings", { exact: true }).first().click();
+    for (const _ of [0, 1]) await phone.getByRole("button", { name: "Sign out" }).last().click();
+    await phone.waitForSelector("#auth-user", { timeout: 15000 });
+    const lena = sheet.find((r) => r[1].startsWith("lena"));
+    await signIn(phone, lena[1], lena[2]);
+    await phone.waitForSelector("#today-view h1", { timeout: 15000 });
+    await phone.getByRole("button", { name: "Chat", exact: true }).first().click();
+    await phone.waitForSelector("#composer-input", { timeout: 15000 });
+    await phone.waitForTimeout(800);
+    await shot(phone, "09b-next-person-chat");
+    const t = await phone.locator("body").innerText();
+    return { pass: !/Harbor Dental|Private note|Every open job|Marcus/.test(t), detail: t.match(/Harbor Dental|Private note|Every open job|Marcus/)?.[0] };
   });
   await pctx.close();
 

@@ -187,7 +187,7 @@ fn learn_example_tool_runs_as_shown() {
     let (root, cfg) = config("learn-example");
     std::fs::write(cfg.workspace_dir.join("sales.csv"), "rep,amount\nAna,100.10\nBen,20\nAna,5.25\n").unwrap();
     let out = skills::run_library_skill(&cfg, ergon_rs::tools::LEARN_EXAMPLE, &["sales.csv".into()]).unwrap();
-    assert!(out.contains("Total: 125.35") && out.contains("Ana,105.35"), "{out}");
+    assert!(out.contains("Total: 125.35") && out.contains("Ana,105.35") && out.contains("from 3 rows"), "{out}");
     assert!(std::fs::read_to_string(cfg.workspace_dir.join("weekly-sales.md")).unwrap().contains("Ben,20"));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -215,8 +215,9 @@ fn string_methods_named_in_the_missing_method_hint_exist() {
     assert_eq!(out, "b true true true A;b a,b A,B 3 3.5 3");
     let err = skills::run_library_skill(&cfg, r#"pub fn main() { "x".trim_start_matches("x") }"#, &[]).unwrap_err();
     assert!(err.contains("that method does not exist"), "{err}");
-    let err = skills::run_library_skill(&cfg, "pub fn main() { let t = `x`; host_workspace_write(\"a.txt\", t); t }", &[]).unwrap_err();
-    assert!(err.contains(".clone()"), "{err}");
+    // A host function only borrows what it is given: the text is still there after writing it.
+    let kept = skills::run_library_skill(&cfg, "pub fn main() { let t = `x`; host_workspace_write(\"a.txt\", t); t }", &[]);
+    assert_eq!(kept.as_deref(), Ok("x"));
     let err = skills::run_library_skill(&cfg, "pub fn main() {\n    let x = 1 2\n}", &[]).unwrap_err();
     assert!(err.contains("line 2") && err.contains("in `let x = 1 2`"), "{err}");
     let err = skills::run_library_skill(&cfg, "pub fn main() { let n = \"2\".parse::<f64>() * 2.0; `${n}` }", &[]).unwrap_err();

@@ -8,10 +8,13 @@ import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
-import { flatTables, scrubUserText, type SwarmSummary } from "@/lib/v050";
+import { SkyArt } from "@/views/SkyArt";
+import { workTitle } from "@/lib/words";
+import { flatTables } from "@/lib/flat";
+import { scrubUserText, type SwarmSummary } from "@/lib/v050";
 
 type ChangeStep = { id: string; text: string; later: boolean };
-type Decision = {
+export type Decision = {
   id: string;
   kind: string;
   summary: string;
@@ -26,6 +29,8 @@ type Decision = {
   /** A new tool: what it does and what its try-out on the person's files made. */
   detail?: string;
   path?: string;
+  /** The chat a question came from: asked in your own chat, it is answered in that chat. */
+  thread_id?: string;
   /** A paused question with named answers. */
   input_mode?: string;
   choices?: string[];
@@ -50,7 +55,7 @@ const agentNote = (l: string) => /\b[a-z]+_[a-z_]+\b|[\w-]+\/|\bhelpers?\b|\bcon
 
 const EMPTY: Brief = { finished: [], pending_decisions: [], pending_offers: [], learned_recently: [] };
 
-function decisionLook(d: Decision, agent: string) {
+export function decisionLook(d: Decision, agent: string) {
   if (d.kind === "trust_offer") return { icon: MailCheck, title: d.title ?? "Stop asking?", yes: d.yes ?? "Yes", no: d.no ?? "Keep asking me", hold: false };
   if (d.kind === "it_change") {
     const icon = d.hold ? UserMinus : /back/i.test(d.title ?? "") ? UserCheck : UserPlus;
@@ -65,7 +70,8 @@ function decisionLook(d: Decision, agent: string) {
   if (d.kind === "delete") return { icon: Trash2, title: "Delete a file?", yes: "Delete it", no: "Keep it", hold: true };
   if (d.kind === "tool_offer") return { icon: Wrench, title: "Would this help?", yes: "Yes, use it", no: "No thanks", hold: false };
   if (/mail|send|message/.test(d.kind)) return { icon: Send, title: "Send this?", yes: "Send it", no: "Not now", hold: false };
-  return { icon: ShieldQuestion, title: `Can ${agent} go ahead?`, yes: "Yes", no: "No", hold: false };
+  // A parked send brings its own question and buttons.
+  return { icon: d.yes === "Send it" ? Send : ShieldQuestion, title: d.title ?? `Can ${agent} go ahead?`, yes: d.yes ?? "Yes", no: d.no ?? "No", hold: false };
 }
 
 function DraftEditor({ id, text, onSaved }: { id: string; text: string; onSaved: () => Promise<void> }) {
@@ -172,6 +178,11 @@ export function Today({
 }) {
   const [brief, setBrief] = useState<Brief | null>(null);
   const [failed, setFailed] = useState(false);
+  const [hour, setHour] = useState(() => new Date().getHours());
+  useEffect(() => {
+    const t = setInterval(() => setHour(new Date().getHours()), 30_000);
+    return () => clearInterval(t);
+  }, []);
 
   const load = useCallback(async () => {
     const r = await call<Partial<Brief>>("/api/brief");
@@ -195,10 +206,10 @@ export function Today({
   // The morning brief and meeting notes are news, not questions: they never count as waiting on you.
   const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep";
   const notes = data.pending_decisions.filter(isNote);
-  const asks = data.pending_decisions.filter((d) => !isNote(d));
+  // Asked in your own chat, answered in your own chat: Today keeps only background, scheduled and company items.
+  const asks = data.pending_decisions.filter((d) => !isNote(d) && !(d.thread_id && d.thread_id === "main"));
   const needs = asks.length + data.pending_offers.length;
   const working = tasks.filter((t) => t.status === "running");
-  const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
   const card = (d: Decision) => {
@@ -210,7 +221,7 @@ export function Today({
       <ApprovalCard
         key={d.id}
         {...look}
-        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.summary)}
+        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.kind === "plugin_action" && d.detail ? d.detail : d.summary)}
         onYes={() => answer(`${path}/approve`)}
         choices={d.kind === "checkpoint" && d.input_mode === "choice" ? d.choices : undefined}
         onPick={(choice) => answer(`${path}/approve`, { choice })}
@@ -241,6 +252,7 @@ export function Today({
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-8">
         <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-6">
           <header>
+            <SkyArt />
             <h1 className="text-title font-medium text-ink">
               {greeting}
               {personName === "You" ? "" : `, ${personName.split(" ")[0]}`}
@@ -284,7 +296,7 @@ export function Today({
                     key={o.id}
                     icon={Lightbulb}
                     title="Would this help?"
-                    detail={`${scrubUserText(o.title)}. ${scrubUserText(o.detail)}`}
+                    detail={`${scrubUserText(o.title).replace(/^Would this help\?\s*/, "")}. ${scrubUserText(o.detail)}`}
                     yes="Yes, use it"
                     no="No thanks"
                     onYes={() => answer(`${path}/accept`)}
@@ -317,7 +329,7 @@ export function Today({
                         <article key={`${d.ts}-${d.task}`} className="flex min-w-0 gap-3 px-4 py-3.5">
                           <CircleCheck className="mt-0.5 size-[18px] shrink-0 text-pill-active-fg" strokeWidth={1.75} aria-hidden="true" />
                           <div className="min-w-0 flex-1">
-                            <h3 className="line-clamp-1 text-ui font-medium text-ink">{scrubUserText(d.task)}</h3>
+                            <h3 className="line-clamp-1 text-ui font-medium text-ink">{workTitle(scrubUserText(d.task))}</h3>
                             <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{flatTables(scrubUserText(d.summary))}</p>
                             {d.quality_bar?.status === "accepted_good_enough" && (
                               <p className="mt-1 text-xs text-ink-2">Meets the standard you accepted</p>

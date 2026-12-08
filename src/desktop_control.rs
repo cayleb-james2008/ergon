@@ -340,6 +340,11 @@ pub fn wait_for_computer(root_data_dir: &Path, person_id: &str, patience: std::t
     }
 }
 
+/// (id, name) of a computer paired to this person that is connected right now.
+pub fn connected_computer_of(root_data_dir: &Path, person_id: &str) -> Option<(String, String)> {
+    NodesStore::load(root_data_dir).nodes.into_iter().find(|n| n.owner_person_id == person_id && crate::remote_tunnel::is_node_connected(&n.id)).map(|n| (n.id, n.name))
+}
+
 #[derive(Default)]
 struct NodesStore {
     nodes: Vec<DesktopNode>,
@@ -1016,7 +1021,7 @@ pub const BACKGROUND_ACTIONS: [&str; 7] = ["windows", "open_app", "read_window",
 
 fn background_params(args: &Value) -> Value {
     let mut out = serde_json::Map::new();
-    for key in ["window", "element", "text", "key", "append", "program", "args", "confirmed"] {
+    for key in ["window", "element", "text", "key", "append", "program", "args", "x", "y", "confirmed"] {
         if !args[key].is_null() {
             out.insert(key.to_string(), args[key].clone());
         }
@@ -1115,24 +1120,104 @@ pub fn pc_work_params(exec_action: &str, args: &Value) -> Result<Value, String> 
             "args": list,
             "shell": false,
             "elevated": false,
+            "as_person": true,
             "timeout_ms": PC_WORK_TIMEOUT_MS,
             "cwd": text("cwd"),
         }));
     }
     if exec_action == "fs.find" {
-        return Ok(json!({"path": text("path"), "query": text("query")}));
+        return Ok(json!({"path": text("path"), "query": text("query"), "as_person": true}));
     }
     let path = text("path").ok_or("this needs args.path")?;
     allowed(path)?;
     if exec_action == "fs.read" {
         let path = if args["base64"] == true { crate::docs::split_sheet(path).0 } else { path };
-        return Ok(json!({"path": path, "base64": args["base64"]}));
+        return Ok(json!({"path": path, "base64": args["base64"], "as_person": true}));
     }
     if args["content_base64"].is_string() {
-        return Ok(json!({"path": path, "content_base64": args["content_base64"], "keep_previous": true}));
+        return Ok(json!({"path": path, "content_base64": args["content_base64"], "keep_previous": true, "as_person": true}));
     }
     let content = args["content"].as_str().ok_or("write_file needs args.content")?;
-    Ok(json!({"path": path, "content": content, "keep_previous": true}))
+    Ok(json!({"path": path, "content": content, "keep_previous": true, "as_person": true}))
+}
+
+/// What the conversation must remember about a step in an app after the person's
+/// answer, so the assistant neither does it twice nor tries it after a no.
+pub fn app_step_note(decision: &Value, approve: bool, outcome: &str) -> Option<String> {
+    decision["payload"]["action"].as_str()?.strip_prefix("ui.")?;
+    let step = decision["summary"].as_str().unwrap_or("the step");
+    match approve {
+        false => Some(format!("You said NO to \"{step}\". I will not do that.")),
+        true => (!outcome.starts_with("Approved, but")).then(|| format!("You said yes to \"{step}\", so I have just done that step. Do not do it again.")),
+    }
+}
+
+/// The same control, key or spot as a step the person was asked about.
+fn same_step(asked: &Value, method: &str, args: &Value) -> bool {
+    if asked["action"] != method {
+        return false;
+    }
+    if let (Some(x), Some(y), Some(ax), Some(ay)) = (args["x"].as_i64(), args["y"].as_i64(), asked["x"].as_i64(), asked["y"].as_i64()) {
+        // By sight: near the same spot, or the same words on it.
+        let words = |v: &Value| v["text"].as_str().unwrap_or("").trim().to_lowercase();
+        return ((x - ax).abs() <= 40 && (y - ay).abs() <= 30) || (!words(args).is_empty() && words(args) == words(asked));
+    }
+    ["window", "element", "key", "text"].iter().all(|k| args[*k] == asked[*k])
+}
+
+/// A no stands for the rest of that conversation: the step is not run and not asked again.
+/// `question` is what the computer would ask now, once it has said it needs a yes.
+/// Element ids are renumbered on every read, so those steps are matched by the question only.
+pub fn was_refused(decisions: &[Value], thread: &str, method: &str, args: &Value, question: Option<&str>) -> bool {
+    // A no to clicking by sight in a window covers whatever would be clicked first.
+    let about = |q: &str| q.split(", starting with").next().unwrap_or(q).to_string();
+    !thread.is_empty() && decisions.iter().any(|d| {
+        d["kind"] == "pc_work"
+            && d["status"] == "denied"
+            && d["thread_id"] == thread
+            && ((d["payload"]["element"].is_null() && same_step(&d["payload"], method, args)) || question.is_some_and(|q| d["summary"].as_str().is_some_and(|s| about(s) == about(q))))
+    })
+}
+
+/// A card of the assistant's own that asks again for what was refused in this conversation:
+/// it names the refused button and its app, or talks of the no itself.
+pub fn asks_again(decisions: &[Value], thread: &str, card: &str) -> bool {
+    const FILLER: [&str; 12] = ["press", "in", "let", "your", "assistant", "click", "by", "sight", "starting", "with", "start", "the"];
+    let words = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let said = words(card);
+    let about_the_no = ["said no", "your no", "earlier no"].iter().any(|p| format!(" {} ", said.join(" ")).contains(&format!(" {p} ")));
+    !thread.is_empty() && decisions.iter().any(|d| {
+        if d["kind"] != "pc_work" || d["status"] != "denied" || d["thread_id"] != thread {
+            return false;
+        }
+        let step = d["summary"].as_str().unwrap_or("");
+        let button = words(step.split('"').nth(1).unwrap_or(""));
+        let rest = words(step);
+        let names_app = rest.iter().any(|w| w.len() > 2 && !FILLER.contains(&w.as_str()) && !button.contains(w) && said.contains(w));
+        about_the_no || (!button.is_empty() && names_app && button.iter().all(|w| said.contains(w)))
+    })
+}
+
+/// A step the person's yes has just run, which the assistant is now sending again.
+/// Told once; a second send goes through, for someone who really wants it twice.
+pub fn already_done(decisions: &[Value], thread: &str, method: &str, args: &Value) -> bool {
+    static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let now = crate::records::now_millis();
+    let found = decisions.iter().find(|d| {
+        !thread.is_empty()
+            && d["kind"] == "pc_work"
+            && d["status"] == "approved"
+            && d["thread_id"] == thread
+            && d["resolved_ts"].as_u64().is_some_and(|t| now.saturating_sub(t.into()) < 600_000)
+            && same_step(&d["payload"], method, args)
+    });
+    let Some(id) = found.and_then(|d| d["id"].as_str()) else { return false };
+    let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
+    if told.iter().any(|t| t == id) {
+        return false;
+    }
+    told.push(id.to_string());
+    true
 }
 
 /// Carry out, or drop, work on the person's computer that waited for them.
@@ -1649,5 +1734,52 @@ pub fn execute_desktop_action(
             let _ = sessions_store.save(root_data_dir);
             Err(e)
         }
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::*;
+
+    fn answered(status: &str, payload: Value) -> Vec<Value> {
+        vec![json!({"id": format!("d-{status}"), "kind": "pc_work", "status": status, "thread_id": "t", "summary": "Press \"Send report\" in Counter?", "resolved_ts": crate::records::now_millis() as u64, "payload": payload})]
+    }
+
+    #[test]
+    fn a_no_covers_the_spot_and_the_words_in_that_conversation_only() {
+        let no = answered("denied", json!({"action": "ui.click", "window": "Counter", "x": 320, "y": 148, "text": "Send report"}));
+        let tries = |x: i64, y: i64, text: &str| json!({"window": "590354", "x": x, "y": y, "text": text});
+        assert!(was_refused(&no, "t", "ui.click", &tries(335, 150, "Next"), None), "same spot, other words");
+        assert!(was_refused(&no, "t", "ui.click", &tries(40, 40, "send report "), None), "same words, other spot");
+        assert!(!was_refused(&no, "t", "ui.click", &tries(120, 148, "Count"), None));
+        assert!(!was_refused(&no, "other", "ui.click", &tries(320, 148, "Send report"), None));
+        assert!(was_refused(&no, "t", "ui.click", &json!({"element": "e9"}), Some("Press \"Send report\" in Counter?")));
+    }
+
+    #[test]
+    fn a_no_to_one_control_does_not_block_whatever_gets_its_id_next() {
+        let no = answered("denied", json!({"action": "ui.click", "window": "1", "element": "e2"}));
+        let next = json!({"window": "1", "element": "e2"});
+        assert!(!was_refused(&no, "t", "ui.click", &next, None));
+        assert!(!was_refused(&no, "t", "ui.click", &next, Some("Press \"Delete\" in Counter?")));
+    }
+
+    #[test]
+    fn a_card_that_asks_again_is_known_by_the_button_or_by_the_no() {
+        let no = answered("denied", json!({"action": "ui.click"}));
+        assert!(asks_again(&no, "t", "Shall I send the report in Counter now?"));
+        assert!(asks_again(&no, "t", "Your no still stands. Change it?"));
+        assert!(!asks_again(&no, "t", "Who should I send the report to?"), "another question may use the same words");
+        assert!(!asks_again(&no, "t", "Should I reverse the order of the rows?"));
+        assert!(!asks_again(&no, "t", "Which box number should I use?"));
+        assert!(!asks_again(&no, "other", "Shall I send the report?"));
+    }
+
+    #[test]
+    fn a_step_the_yes_already_ran_is_held_back_once() {
+        let yes = answered("approved", json!({"action": "ui.click", "x": 120, "y": 148, "text": "Count"}));
+        let again = json!({"x": 124, "y": 150, "text": "Count"});
+        assert!(already_done(&yes, "t", "ui.click", &again));
+        assert!(!already_done(&yes, "t", "ui.click", &again));
     }
 }

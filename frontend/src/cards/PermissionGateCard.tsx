@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { PhasePill, Tag } from "@/parts";
 import { scrubUserText, type PermissionGateCardData, type UiCardActionPayload } from "@/lib/v050";
 
-const STATUS_WORDS: Record<string, string> = { approved: "Approved", denied: "Not now", revised: "Sent back with changes", expired: "No longer needed" };
+const STATUS_WORDS: Record<string, string> = { approved: "Approved", denied: "Not now", revised: "Sent back with changes", failed: "Did not go through", expired: "No longer needed" };
 
 export function PermissionGateCard({
   card,
@@ -47,7 +47,7 @@ export function PermissionGateCard({
       </div>
 
       <h3 className="mt-2.5 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(card.title)}</h3>
-      <p className="mt-1 break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(card.summary)}</p>
+      <p className="mt-1 whitespace-pre-line break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(card.summary)}</p>
       {card.impact && (
         <p className="mt-2 break-words rounded-md bg-board px-3 py-2 text-xs text-ink-2 [overflow-wrap:anywhere]">
           {scrubUserText(card.impact)}

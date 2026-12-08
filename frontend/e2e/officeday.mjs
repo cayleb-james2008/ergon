@@ -5,6 +5,7 @@ import { signIns } from "./sheet.mjs";
 import { report } from "./fixture.mjs";
 import { company, JARGON } from "./company.mjs";
 import { MEASURE } from "./measure.mjs";
+import { registerDesk, openDesk } from "./deskapp.mjs";
 
 const { BASE, stop, errs, step, checks, open, shot, signIn } = await company("officeday");
 try {
@@ -18,6 +19,7 @@ try {
 
   // ---- The owner at the office computer ----
   const { ctx: octx, p } = await open();
+  const lib = (q) => () => q.getByRole("button", { name: "Library", exact: true }).first().click();
   let sheet = [];
   await step("the owner creates the box and sets up three account execs, an office manager and a project manager", async () => {
     await p.goto(BASE);
@@ -48,7 +50,8 @@ try {
   const login = (email) => (sheet.find((r) => r[1] === email) || ["", email, ""]).slice(1, 3);
 
   await step("the owner sets up the office desk: Ruth prices change requests, billing mail goes to Ruth, new business to Theo", async () => {
-    await nav(p, "Office desk");
+    await registerDesk(octx, BASE);
+    await openDesk(p, () => nav(p, "Library"));
     const setup = p.getByTestId("desk-setup");
     await setup.waitFor({ timeout: 10000 });
     await setup.getByLabel("Who prices change requests").selectOption({ label: "Ruth Kim" });
@@ -97,16 +100,16 @@ try {
     await theo.getByText(/left it for your yes/).waitFor({ timeout: 30000 });
     const chat = await theo.locator("#chat-spine-view").innerText();
     const plainChat = /Send Harbor Dental the quote/.test(chat) && /Yes, go ahead/.test(chat) && !/raised as decision|decisions inbox|impact|pending/i.test(chat);
+    // Asked in his own chat, the yes stays in the chat: Today does not repeat it.
+    await shot(theo, "03-theo-chat-waiting");
+    await theo.getByRole("button", { name: "Yes, go ahead" }).first().click();
     await theo.getByRole("button", { name: "Today", exact: true }).first().click();
-    await theo.getByText(/Harbor Dental/).first().waitFor({ timeout: 15000 });
-    await shot(theo, "03-theo-today-waiting");
-    await theo.getByRole("button", { name: "Yes", exact: true }).first().click();
     await theo.getByText("You're all caught up").waitFor({ timeout: 15000 });
     const m = await tidy(theo);
     return { pass: m.fine && plainChat, detail: `plain chat=${plainChat} ${m.detail}` };
   });
   await step("Theo's office desk shows only his own mail: the invoice question has left for Ruth, and no estimates", async () => {
-    await theo.getByText("Office desk", { exact: true }).first().click();
+    await openDesk(theo, lib(theo));
     const desk = theo.getByTestId("desk-view");
     await desk.waitFor({ timeout: 10000 });
     await theo.waitForTimeout(600);
@@ -123,7 +126,7 @@ try {
   await step("Ruth opens her office desk: the priced change request and the invoice question are both hers", async () => {
     await signIn(ruth, ruthUser, ruthPass);
     await ruth.waitForSelector("#today-view h1", { timeout: 15000 });
-    await ruth.getByText("Office desk", { exact: true }).first().click();
+    await openDesk(ruth, lib(ruth));
     const desk = ruth.getByTestId("desk-view");
     await desk.getByText("Two more desks").first().waitFor({ timeout: 10000 });
     await ruth.waitForTimeout(600);
@@ -149,7 +152,7 @@ try {
   await step("the owner audits all company mail and sees who signed in today", async () => {
     await p.reload();
     await p.waitForSelector("#manage-app-view", { timeout: 15000 });
-    await nav(p, "Office desk");
+    await openDesk(p, () => nav(p, "Library"));
     const desk = p.getByTestId("desk-view");
     await desk.getByLabel("Audit everything").check();
     await desk.getByText("Invoice 1042 payment").first().waitFor({ timeout: 10000 });

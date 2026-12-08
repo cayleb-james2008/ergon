@@ -11,8 +11,8 @@ import { scrubUserText, type ThoughtStep } from "@/lib/v050";
 import { cn } from "@/lib/utils";
 
 /**
- * Compact ~34px single-line streaming thought strip (Cult Expandable + Motion Primitives
- * TextShimmer strictly while active).
+ * One quiet line of what the agent is doing, with no box around it (Cult Expandable + Motion Primitives
+ * TextShimmer while active). Opens to every step.
  */
 export function WorkingThoughtStrip({
   thoughts,
@@ -23,9 +23,9 @@ export function WorkingThoughtStrip({
   busy: boolean;
   startedMs: number;
 }) {
-  // Open while the agent works so every step reads as it happens; the person can fold it.
-  const [folded, setFolded] = useState<boolean | null>(null);
-  const expanded = folded ?? busy;
+  // One quiet line by default; the person opens it to watch every step as it happens.
+  const [open, setOpen] = useState(false);
+  const expanded = open;
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -41,19 +41,19 @@ export function WorkingThoughtStrip({
     ? Math.max(0, Math.floor((nowMs - startedMs) / 1000))
     : Math.max(0, Math.round((latest?.elapsed_ms ?? 0) / 1000));
 
-  const headline = latest
-    ? scrubUserText(latest.text || latest.stage)
-    : "Working on your request";
+  // The quiet line names what is being done; the model's own thinking stays in the expanded detail.
+  const doing = [...thoughts].reverse().find((t) => t.stage !== "Thinking");
+  const headline = doing ? scrubUserText(doing.text || doing.stage) : "Working on it…";
 
   return (
     <Expandable
       expanded={expanded}
-      onToggle={() => setFolded(!expanded)}
+      onToggle={() => setOpen(!open)}
       expandDirection="vertical"
       expandBehavior="push"
-      className="w-full min-w-0 max-w-full rounded-lg border border-hairline bg-board"
+      className="w-full min-w-0 max-w-full"
     >
-      <ExpandableTrigger className="flex h-[34px] w-full items-center justify-between gap-2.5 px-3 text-left transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-track/60">
+      <ExpandableTrigger className="flex h-8 w-full items-center justify-between gap-2.5 text-left text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:text-ink">
         <span className="flex min-w-0 flex-1 items-center gap-2">
           {busy ? (
             <LoaderCircle className="size-3.5 shrink-0 animate-spin text-blue motion-reduce:animate-none" strokeWidth={1.5} aria-hidden="true" />
@@ -81,7 +81,7 @@ export function WorkingThoughtStrip({
       </ExpandableTrigger>
 
       <ExpandableContent preset="fade">
-        <div className="border-t border-hairline px-3 py-2">
+        <div className="ml-[7px] border-l border-hairline py-1 pl-4">
           <ul className="flex flex-col gap-1.5">
             {thoughts.map((t) => (
               <li key={t.id} className="flex items-start justify-between gap-3 text-xs">

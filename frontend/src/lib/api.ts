@@ -3016,6 +3016,7 @@ export type OidcConfigPayload = {
   default_role: AuthRole;
   role_claim: string;
   auto_provision: boolean;
+  role_map?: Record<string, AuthRole>;
 };
 
 export async function fetchAuthMe(): Promise<Res<AuthMePayload>> {

@@ -8,6 +8,10 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 const DAY_MS: u64 = 86_400_000;
+/// How often the newest backup is drilled (restored in part), and how many files besides the biggest.
+const DRILL_EVERY_MS: u64 = 7 * DAY_MS;
+const DRILL_SAMPLE: usize = 49;
+static DRILLING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub struct Inputs {
     pub data_dir: PathBuf,
@@ -56,32 +60,53 @@ fn restore_cache(data_dir: &Path) -> PathBuf {
     data_dir.join("watch_restore.json")
 }
 
-/// Restores the newest backup into a scratch folder, then throws the folder away.
-/// Runs at most once a day per backup; the answer is kept for the screen.
+/// The weekly restore drill: reads back every file in the newest backup, restores a sample of them
+/// (the biggest, plus 49 picked at random) into a scratch folder, matches each against the backup's
+/// record, then throws the folder away. The sample never takes more than a quarter of the free disk,
+/// so the drill costs the same on a small box as on a big one. A failed drill runs again the next day,
+/// or at once on a newer backup. The answer is kept for the screen.
 pub fn run_restore_test(data_dir: &Path, now: u64) {
     let Some(zip) = newest_backup(data_dir) else { return };
     let name = zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let prior: Value = std::fs::read(restore_cache(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
-    if prior["name"] == name && now.saturating_sub(prior["ms"].as_u64().unwrap_or(0)) < DAY_MS {
+    let age = now.saturating_sub(prior["ms"].as_u64().unwrap_or(0));
+    if (prior["ok"] == true && age < DRILL_EVERY_MS) || (prior["ok"] == false && prior["name"] == name && age < DAY_MS) {
         return;
     }
+    let _one_at_a_time = match DRILLING.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(_) => return,
+    };
     let scratch = data_dir.join(format!("watch-restore-{now}"));
-    let res = backup::restore_backup(&zip, &scratch, false);
+    let budget = disk_free(data_dir).map_or(1 << 30, |(free, _)| free / 4);
+    let res = backup::drill_restore(&zip, &scratch, DRILL_SAMPLE, now, budget);
     let _ = std::fs::remove_dir_all(&scratch);
-    let out = json!({"name": name, "ms": now, "ok": res.is_ok(), "error": res.err()});
+    let out = match &res {
+        Ok(r) => json!({"name": name, "ms": now, "ok": true, "files": r.restored_files, "of_files": r.archive_files, "bytes": r.restored_bytes}),
+        Err(e) => json!({"name": name, "ms": now, "ok": false, "error": e}),
+    };
     let _ = std::fs::write(restore_cache(data_dir), out.to_string());
+}
+
+fn size(b: u64) -> String {
+    if b >= 1_000_000_000 { format!("{:.1} GB", gb(b)) } else if b >= 1_000_000 { format!("{} MB", b / 1_000_000) } else { "under 1 MB".into() }
 }
 
 fn restore_check(data_dir: &Path, now: u64) -> Value {
     let r: Value = std::fs::read(restore_cache(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let Some(ms) = r["ms"].as_u64() else {
-        return check("restore", "Restore test", "warn", "Not yet", "No backup has been test-restored yet. This runs on its own once a backup exists.");
+        return check("restore", "Restore test", "warn", "Not yet", "No backup has been test-restored yet. The weekly restore drill runs on its own once a backup exists.");
     };
     if r["ok"] != true {
         return check("restore", "Restore test", "bad", "Failed", format!("The newest backup would not restore: {}", r["error"].as_str().unwrap_or("unknown error")));
     }
-    let s = if now.saturating_sub(ms) < 3 * DAY_MS { "ok" } else { "warn" };
-    check("restore", "Restore test", s, &format!("{} ago", ago(now.saturating_sub(ms))).replace("under 1h ago", "Just now"), "The newest backup was restored into a scratch folder and every file matched. The folder was then deleted.")
+    let s = if now.saturating_sub(ms) < 9 * DAY_MS { "ok" } else { "warn" };
+    let detail = match (r["files"].as_u64(), r["of_files"].as_u64()) {
+        (Some(n), Some(of)) => format!("Weekly drill: {n} of {of} files ({}) from the newest backup were restored into a scratch folder and every one matched. Every file in that backup was also read back and checked. The folder was then deleted.", size(r["bytes"].as_u64().unwrap_or(0))),
+        _ => "The newest backup was restored into a scratch folder and every file matched. The folder was then deleted.".into(),
+    };
+    check("restore", "Restore test", s, &format!("{} ago", ago(now.saturating_sub(ms))).replace("under 1h ago", "Just now"), detail)
 }
 
 #[cfg(unix)]
@@ -198,6 +223,17 @@ fn update_check(u: &Value) -> Value {
     }
     if let Some(v) = u["staged"].as_str() {
         return check("update", "Updates", "warn", "Restart needed", format!("Version {v} is installed and starts on the next restart. Running {cur}."));
+    }
+    if let Some(line) = u["held"]["line"].as_str() {
+        return check("update", "Updates", "warn", "Held back", format!("{line} Running {cur}."));
+    }
+    if let Some(c) = u["checking"].as_object() {
+        return check("update", "Updates", "ok", "Trying a new version", format!("Trying version {} on {} of your recent tasks. Running {cur}.", u["latest"].as_str().unwrap_or("?"), c["of"]));
+    }
+    if u["ai_check"]["passed"] == false {
+        let on = u["ai_check"]["at"].as_str().and_then(|a| a.get(..10)).unwrap_or("?");
+        let wait = if u["available"] == true { " Hold off on updating until a newer version passes." } else { "" };
+        return check("update", "Updates", "warn", "AI check red", format!("Ergon's own AI check failed on {on}, so its newest changes are not proven yet.{wait} Running {cur}."));
     }
     if u["available"] == true {
         return check("update", "Updates", "warn", "Available", format!("Version {} is out. Running {cur}.", u["latest"].as_str().unwrap_or("?")));
@@ -322,7 +358,7 @@ fn not_covered() -> [Value; 2] {
 
 /// The IT job, area by area, with what Ergon really does today. Edit this when a feature lands or goes.
 const IT_DESK: [(&str, &str, &str); 8] = [
-    ("Backups and restore", "covered", "Scheduled backups, a daily restore test of the newest one, and an alert when either goes stale or fails."),
+    ("Backups and restore", "covered", "Scheduled backups of any size, a weekly restore drill of the newest one (a sample of its files restored into a scratch folder), and an alert when either goes stale or fails."),
     ("Updates and patching", "partly", "Ergon updates itself and puts the old version back if a new one will not start or does not answer (tested on Windows and Linux). Free disk and memory are watched on Windows and Linux. The operating system underneath is not patched by Ergon."),
     ("Accounts and access", "partly", "Admins add people, reset passwords, turn accounts off, and failed sign-ins are throttled and watched."),
     ("Onboarding and offboarding", "partly", "One approval sets up a new person (account, starter agent set, mail directory) or shuts a leaver down (sessions, keys, saved sign-ins, files and mail handed over, undo window). Ergon cannot remove access inside Microsoft, Google or other outside apps, or enroll a PC for them."),
@@ -449,7 +485,22 @@ mod tests {
     fn updates_report_rollback_and_availability() {
         assert_eq!(update_check(&json!({"current": "1", "undone": "2"}))["status"], "warn");
         assert_eq!(update_check(&json!({"current": "1", "available": true, "latest": "2"}))["big"], "Available");
+        let held = update_check(&json!({"current": "1", "available": true, "latest": "2", "held": {"version": "2", "line": "2 of 20 recent tasks got worse: quotes. Version 2 was not installed."}}));
+        assert_eq!((held["big"].as_str(), held["status"].as_str()), (Some("Held back"), Some("warn")));
+        assert!(held["detail"].as_str().unwrap_or("").starts_with("2 of 20 recent tasks got worse"), "{held}");
+        assert_eq!(update_check(&json!({"current": "1", "available": true, "latest": "2", "checking": {"done": 3, "of": 20}}))["big"], "Trying a new version");
         assert_eq!(update_check(&json!({"current": "1"}))["status"], "ok");
+    }
+
+    #[test]
+    fn a_red_ergon_ai_check_turns_updates_amber_and_says_to_wait_only_when_an_update_is_out() {
+        let red = json!({"passed": false, "at": "2026-12-08T06:31:02Z"});
+        let c = update_check(&json!({"current": "1", "ai_check": red}));
+        assert_eq!((c["status"].as_str(), c["big"].as_str()), (Some("warn"), Some("AI check red")));
+        assert!(c["detail"].as_str().unwrap().contains("2026-12-08") && !c["detail"].as_str().unwrap().contains("Hold off"));
+        let c = update_check(&json!({"current": "1", "available": true, "latest": "2", "ai_check": red}));
+        assert!(c["detail"].as_str().unwrap().contains("Hold off on updating"));
+        assert_eq!(update_check(&json!({"current": "1", "ai_check": {"passed": true, "at": "2026-12-08T06:31:02Z"}}))["status"], "ok");
     }
 
     #[test]
@@ -525,5 +576,39 @@ mod tests {
         assert_eq!(status(&r, "restore"), "ok", "{r}");
         assert_eq!(status(&r, "backup"), "ok", "{r}");
         assert!(std::fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("watch-restore-")));
+    }
+
+    #[test]
+    fn restore_drill_runs_weekly_says_how_much_it_restored_and_a_damaged_backup_goes_red() {
+        let d = tmp("drill");
+        for i in 0..60 {
+            std::fs::write(d.join(format!("f{i}.txt")), format!("file {i}")).unwrap();
+        }
+        backup::run_backup_with_config(&d, &backup::BackupConfig { enabled: true, ..Default::default() }, None).unwrap();
+        let (t, day) = (now(), DAY_MS);
+        let drilled_at = || serde_json::from_slice::<Value>(&std::fs::read(restore_cache(&d)).unwrap()).unwrap()["ms"].as_u64().unwrap();
+
+        run_restore_test(&d, t);
+        let r = collect(&inputs(&d), t);
+        let line = r["checks"].as_array().unwrap().iter().find(|c| c["id"] == "restore").unwrap()["detail"].as_str().unwrap().to_string();
+        assert!(line.starts_with("Weekly drill: 50 of 60 files"), "{line}");
+        run_restore_test(&d, t + 6 * day);
+        assert_eq!(drilled_at(), t, "a week has not passed");
+        assert_eq!(status(&collect(&inputs(&d), t + 8 * day), "restore"), "ok");
+        run_restore_test(&d, t + 8 * day);
+        assert_eq!(drilled_at(), t + 8 * day);
+        assert_eq!(status(&collect(&inputs(&d), t + 20 * day), "restore"), "warn", "a drill that stops running turns amber");
+
+        // The newest backup rots on disk: the next weekly drill says so, and a failed one is retried daily.
+        let zip = newest_backup(&d).unwrap();
+        let mut bytes = std::fs::read(&zip).unwrap();
+        bytes[60] ^= 0xFF;
+        std::fs::write(&zip, bytes).unwrap();
+        run_restore_test(&d, t + 16 * day);
+        assert_eq!(status(&collect(&inputs(&d), t + 16 * day), "restore"), "bad");
+        run_restore_test(&d, t + 16 * day + 3_600_000);
+        assert_eq!(drilled_at(), t + 16 * day, "same backup, under a day");
+        run_restore_test(&d, t + 17 * day + 3_600_000);
+        assert_eq!(drilled_at(), t + 17 * day + 3_600_000);
     }
 }

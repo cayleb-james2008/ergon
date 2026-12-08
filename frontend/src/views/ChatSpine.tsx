@@ -15,6 +15,7 @@ import {
 import { ScrollProgress } from "@/components/ui/scroll-progress";
 import { Textarea } from "@/components/ui/textarea";
 import { Pill, PillButton } from "@/components/kibo-ui/pill";
+import { InlineAsks } from "@/views/InlineAsks";
 import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
 import { UiCardRenderer } from "@/cards/UiCardRenderer";
 import { McpAppFrame } from "@/cards/McpAppFrame";
@@ -109,6 +110,31 @@ function summarizeForTitle(text: string): string {
   const first = scrubUserText(text).split(/\r?\n/)[0]?.trim() || "";
   if (first.length <= 56) return first || "Team workflow";
   return `${first.slice(0, 53).trimEnd()}…`;
+}
+
+/** The first sentence, by the browser's own splitter, joined past titles like "Dr." that it stops after. */
+function firstSentence(text: string): string {
+  const parts = [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(text)].map((p) => p.segment);
+  let out = parts[0] ?? "";
+  for (let i = 1; i < parts.length && /\b(Mr|Mrs|Ms|Dr|St|Jr|Sr|vs)\.\s*$/.test(out); i++) out += parts[i];
+  return out.trim();
+}
+
+/** An answer that has a summary card keeps its first sentence up front; the rest is one tap away, never cut. */
+function FoldedAnswer({ text, folded }: { text: string; folded: boolean }) {
+  const [more, setMore] = useState(false);
+  // The browser's own sentence splitter knows "84 in." and "1." are not sentence ends.
+  const first = folded ? firstSentence(text) : "";
+  if (!folded || more || first.length === 0 || text.length - first.length < 40) return <Prose text={text} />;
+  // The "check before relying on it" note is never tucked away.
+  const note = text.split("\n\n").find((p) => p.startsWith("Not found in any record I read"));
+  return (
+    <>
+      <Prose text={first} />
+      {note && <Prose text={note} />}
+      <button type="button" onClick={() => setMore(true)} className="focus-ring mt-1 rounded text-sm text-ink-2 underline underline-offset-2 hover:text-ink">More detail</button>
+    </>
+  );
 }
 
 export function ChatSpine({
@@ -508,6 +534,16 @@ export function ChatSpine({
                       isUser ? "items-end" : "items-start"
                     )}
                   >
+                    {msg.thoughts && msg.thoughts.length > 0 && (
+                      <div className="w-full min-w-0 max-w-full">
+                        <WorkingThoughtStrip
+                          thoughts={msg.thoughts}
+                          busy={false}
+                          startedMs={0}
+                        />
+                      </div>
+                    )}
+
                     {msg.content && (
                       <div
                         className={cn(
@@ -517,17 +553,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {isUser ? scrubUserText(msg.content) : <Prose text={scrubUserText(msg.content)} />}
-                      </div>
-                    )}
-
-                    {msg.thoughts && msg.thoughts.length > 0 && (
-                      <div className="w-full min-w-0 max-w-full">
-                        <WorkingThoughtStrip
-                          thoughts={msg.thoughts}
-                          busy={false}
-                          startedMs={0}
-                        />
+                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer text={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
                       </div>
                     )}
 
@@ -730,6 +756,8 @@ export function ChatSpine({
                   </article>
                 );
               })}
+
+              <InlineAsks threadId={threadId} agentName={identity.name} busy={busy} shown={messages.flatMap((m) => (m.cards ?? []).map((c) => c.id.replace(/^perm-/, "")))} />
 
               {busy && (
                 <div className="w-full min-w-0 max-w-full" data-answers="2">

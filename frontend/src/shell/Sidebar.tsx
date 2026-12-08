@@ -1,6 +1,6 @@
 import { PLACES } from "@/shell/PhoneNav";
 import { useEffect, useState } from "react";
-import { Globe, Menu, Plus, Share2, Users, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
+import { ChevronDown, ChevronRight, Globe, Menu, MessageSquare, Plus, Share2, Users, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -10,11 +10,10 @@ import { ErgonLogo } from "@/shell/ErgonLogo";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { usePins, requestOpenApp } from "@/lib/pins";
 import { BrainSheet } from "@/shell/BrainSheet";
-import { DeskSheet } from "@/shell/DeskSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
-import { listSpaces, type SpaceRow } from "@/lib/spaces";
+import { listSpaces, onSpaceChanged, type SpaceRow } from "@/lib/spaces";
 import { call, type AuthMePayload, type Status, type SupportTicket } from "@/lib/api";
 import { scrubUserText, type AgentIdentity, type SwarmSummary } from "@/lib/v050";
 import type { AppFace, ThemeSetting, UiMode } from "@/state/useErgonState";
@@ -46,6 +45,10 @@ type SidebarProps = {
   spaceId: string | null;
   onOpenSpace: (id: string) => void;
   onNewSpace: () => void;
+  /** The chat on screen, opening another one, and starting a new one. */
+  threadId: string;
+  onOpenThread: (id: string) => void;
+  onNewChat: () => void;
   onSaveIdentity: (patch: { name?: string; icon?: string; tone?: string; personality?: string }) => Promise<unknown>;
   onSubmitTicket: (input: {
     summary: string;
@@ -55,15 +58,35 @@ type SidebarProps = {
   }) => Promise<SupportTicket | null>;
 };
 
+/** A section title that folds its list away; the choice is remembered on this computer. */
+function useFolded(key: string) {
+  const k = `ergon:folded:${key}`;
+  const [folded, setFolded] = useState(() => window.localStorage.getItem(k) === "1");
+  const toggle = () => setFolded((f) => { window.localStorage.setItem(k, f ? "0" : "1"); return !f; });
+  return [folded, toggle] as const;
+}
+function FoldTitle({ icon: Icon, title, folded, onToggle }: { icon: typeof Globe; title: string; folded: boolean; onToggle: () => void }) {
+  return (
+    <h2 className="pb-1">
+      <button type="button" aria-expanded={!folded} onClick={onToggle} className="focus-ring flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm font-medium text-ink hover:bg-board">
+        <Icon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+        <span className="flex-1">{title}</span>
+        {folded ? <ChevronRight className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" /> : <ChevronDown className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />}
+      </button>
+    </h2>
+  );
+}
+
 /** What the person pinned: one click opens it. */
 function Pinned({ user, onAsk, onNavigate, close, collapsed }: { user?: string; onAsk: (text: string) => void; onNavigate: (next: AppFace) => void; close?: () => void; collapsed?: boolean }) {
   const { pins } = usePins(user);
+  const [folded, toggle] = useFolded("pinned");
   if (pins.length === 0) return null;
   const row = "h-9 w-full justify-start gap-2.5 text-sm font-normal text-ink-2";
   return (
     <section aria-label="Pinned" className="mt-4">
-      {!collapsed && <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><PinIcon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Pinned</h2>}
-      <ul>
+      {!collapsed && <FoldTitle icon={PinIcon} title="Pinned" folded={folded} onToggle={toggle} />}
+      <ul hidden={folded && !collapsed}>
         {pins.map((p) => (
           <li key={`${p.kind}-${p.id}`}>
             {p.kind === "file" && p.path ? (
@@ -81,6 +104,41 @@ function Pinned({ user, onAsk, onNavigate, close, collapsed }: { user?: string; 
         ))}
       </ul>
     </section>
+  );
+}
+
+/** The person's chats under the Chat button: fold it away, open one, or start a new one. */
+function Chats({ activeId, onOpen, onNew, folded }: { activeId: string; onOpen: (id: string) => void; onNew: () => void; folded: boolean }) {
+  const [rows, setRows] = useState<{ id: string; title: string }[]>([]);
+  useEffect(() => {
+    let stop = false;
+    const load = async () => {
+      if (document.hidden) return;
+      const r = await call<{ threads?: { id: string; title: string; kind: string; parent_session_id?: string | null }[] }>("/api/threads");
+      if (!stop && r.ok) setRows((r.data.threads ?? []).filter((t) => t.kind === "main" || t.kind === "sub_chat").slice(0, 12).map((t) => ({ id: t.id, title: t.id === "main" ? "Main chat" : scrubUserText(t.title) || "New chat" })));
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 8000);
+    return () => { stop = true; window.clearInterval(timer); };
+  }, [activeId]);
+  return (
+    <div className="mb-1 ml-3 border-l border-hairline pl-1" hidden={folded}>
+      <ul>
+        {rows.map((c) => (
+          <li key={c.id}>
+            <Button variant="ghost" size="sm" aria-current={activeId === c.id ? "true" : undefined} onClick={() => onOpen(c.id)} className={cn("h-8 w-full justify-start gap-2 text-sm font-normal text-ink-2", activeId === c.id && "bg-board font-medium text-ink")}>
+              <MessageSquare className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span className="min-w-0 truncate">{c.title}</span>
+            </Button>
+          </li>
+        ))}
+        <li>
+          <Button variant="ghost" size="sm" onClick={onNew} className="h-8 w-full justify-start gap-2 text-sm font-normal text-ink-2">
+            <Plus className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />New chat
+          </Button>
+        </li>
+      </ul>
+    </div>
   );
 }
 
@@ -114,6 +172,7 @@ function Teams({ teams, onOpenTeam, close }: { teams: SwarmSummary[]; onOpenTeam
 /** Folders shared with you or by you: one tap opens the space; a dot shows an agent is working in it. */
 function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; onOpen: (id: string) => void; onNew: () => void; close?: () => void }) {
   const [rows, setRows] = useState<SpaceRow[]>([]);
+  const [folded, toggle] = useFolded("spaces");
   useEffect(() => {
     let stop = false;
     let timer = 0;
@@ -122,17 +181,19 @@ function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; o
         const r = await listSpaces();
         if (!stop && r.ok) setRows(r.data.spaces);
       }
-      if (!stop) timer = window.setTimeout(() => void load(), 8000);
+      if (!stop) timer = window.setTimeout(() => void load(), 60000);
     };
     void load();
     const again = () => void load();
     window.addEventListener("ergon:spaces-changed", again);
-    return () => { stop = true; window.clearTimeout(timer); window.removeEventListener("ergon:spaces-changed", again); };
+    // The server says at once when a space changes; the slow timer only covers a dropped stream.
+    const hear = onSpaceChanged(null, again);
+    return () => { stop = true; window.clearTimeout(timer); window.removeEventListener("ergon:spaces-changed", again); hear(); };
   }, []);
   return (
     <section aria-label="Spaces" className="mt-4">
-      <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><Share2 className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Spaces</h2>
-      <ul>
+      <FoldTitle icon={Share2} title="Spaces" folded={folded} onToggle={toggle} />
+      <ul hidden={folded}>
         {rows.slice(0, 8).map((s) => (
           <li key={s.id}>
             <Button variant="ghost" size="sm" aria-current={activeId === s.id ? "page" : undefined} onClick={() => { close?.(); onOpen(s.id); }}
@@ -140,15 +201,17 @@ function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; o
               <span className={cn("size-2 shrink-0 rounded-full", s.working.length > 0 ? "bg-blue" : s.here.length > 0 ? "bg-dot-green" : "bg-track")} aria-hidden="true" />
               <span className="min-w-0">
                 <span className="block truncate text-ink">{s.title}</span>
-                <span className="block truncate text-[13px] text-ink-2">{s.working.length > 0 ? `${s.working[0]}'s agent is working` : s.here.length > 0 ? `${s.here.join(", ")} here` : `Shared by ${s.host_name}`}</span>
+                <span className="block truncate text-[13px] text-ink-2">{s.working.length > 0 ? `${s.working[0]}'s agent is working` : s.computer && !s.computer.online ? `${s.computer.name} is off` : s.here.length > 0 ? `${s.here.join(", ")} here` : `Shared by ${s.host_name}`}</span>
               </span>
             </Button>
           </li>
         ))}
       </ul>
-      <Button variant="ghost" size="sm" onClick={() => { close?.(); onNew(); }} className="h-9 w-full justify-start gap-2.5 text-sm font-normal text-ink-2">
-        <Plus className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />Share a folder
-      </Button>
+      {!folded && (
+        <Button variant="ghost" size="sm" onClick={() => { close?.(); onNew(); }} className="h-9 w-full justify-start gap-2.5 text-sm font-normal text-ink-2">
+          <Plus className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />Share a folder
+        </Button>
+      )}
     </section>
   );
 }
@@ -200,6 +263,9 @@ function SidebarInner({
   spaceId,
   onOpenSpace,
   onNewSpace,
+  threadId,
+  onOpenThread,
+  onNewChat,
   onSubmitTicket,
   onSaveIdentity,
   isMobile,
@@ -211,6 +277,7 @@ function SidebarInner({
   isMobile?: boolean;
 }) {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [chatsFolded, toggleChats] = useFolded("chats");
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface text-ink">
       {menuAt && <AgentMenu at={menuAt} identity={identity} onSave={onSaveIdentity} onClose={() => setMenuAt(null)} />}
@@ -242,7 +309,7 @@ function SidebarInner({
       <nav aria-label="Primary workspace navigation" className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
         <ul className="flex flex-col gap-1">
           {PLACES.map(({ face: id, label, Icon }) => (
-            <li key={id}>
+            <li key={id} className="relative">
               <Button
                 variant="ghost"
                 size="sm"
@@ -259,6 +326,14 @@ function SidebarInner({
                 {id === "chat" ? <AgentIcon name={identity.icon} className="size-4 shrink-0 text-icon" /> : <Icon className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />}
                 {!collapsed && label}
               </Button>
+              {id === "chat" && !collapsed && (
+                <>
+                  <button type="button" aria-label={chatsFolded ? "Show your chats" : "Hide your chats"} aria-expanded={!chatsFolded} onClick={toggleChats} className="focus-ring absolute right-1 top-1.5 flex size-7 items-center justify-center rounded-md text-icon hover:bg-track">
+                    {chatsFolded ? <ChevronRight className="size-4" strokeWidth={1.75} aria-hidden="true" /> : <ChevronDown className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                  </button>
+                  <Chats activeId={threadId} onOpen={onOpenThread} onNew={onNewChat} folded={chatsFolded} />
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -272,7 +347,6 @@ function SidebarInner({
       <div className="shrink-0 border-t border-hairline p-2">
         <div className="flex flex-col gap-1">
           <BrainSheet collapsed={collapsed} agentName={identity.name?.trim() || "Companion"} closeMenu={closeMenu} />
-          <DeskSheet collapsed={collapsed} isAdmin={auth?.user?.role === "admin"} closeMenu={closeMenu} />
           <HelpSheet
             tickets={tickets}
             onSubmitTicket={onSubmitTicket}
@@ -335,6 +409,9 @@ export function Sidebar(props: SidebarProps) {
           spaceId={props.spaceId}
           onOpenSpace={props.onOpenSpace}
           onNewSpace={props.onNewSpace}
+          threadId={props.threadId}
+          onOpenThread={(id) => { props.onMobileOpenChange(false); props.onOpenThread(id); }}
+          onNewChat={() => { props.onMobileOpenChange(false); props.onNewChat(); }}
           onSubmitTicket={props.onSubmitTicket}
           onSaveIdentity={props.onSaveIdentity}
         />
@@ -368,6 +445,9 @@ export function Sidebar(props: SidebarProps) {
         spaceId={props.spaceId}
         onOpenSpace={props.onOpenSpace}
         onNewSpace={props.onNewSpace}
+        threadId={props.threadId}
+        onOpenThread={props.onOpenThread}
+        onNewChat={props.onNewChat}
         onSubmitTicket={props.onSubmitTicket}
         onSaveIdentity={props.onSaveIdentity}
       />

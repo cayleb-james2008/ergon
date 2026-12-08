@@ -25,9 +25,19 @@ pub(super) fn start_run(state: &Arc<AppState>, runtime: &Arc<PersonRuntime>, per
     let (st, space, pid, msg, rid) = (state.clone(), s.clone(), person.id.clone(), message.to_string(), run_id.clone());
     let asker = people.iter().find(|p| p.id == person.id).map_or(person.name.clone(), |p| p.name.clone());
     let _ = std::thread::Builder::new().name("ergon-space-run".to_string()).stack_size(2 * 1024 * 1024).spawn(move || {
+        // A space kept on someone's computer starts from what the computer holds now, or says plainly that it cannot.
+        let offline = space.device.as_ref().and_then(|_| crate::space_device::need_online(&space).err());
+        if space.device.is_some() && offline.is_none() {
+            let _ = crate::space_device::pull(&root, &space, false);
+        }
         let _guard = RunGuard::enter(&spaces::dir(&root, &space.id), &space.id, &folder, &pid, &space.host, suggest);
+        crate::space_files::note_task(&msg);
         let task = if suggest {
             format!("[{asker}] {msg}\n\n(You are only suggesting. Look at what you need but change nothing, and reply with the specific change you would make and why, in a few sentences.)")
+        } else if let Some(why) = offline {
+            // The computer is the host's: a guest's agent must not call it "your PC".
+            let whose = if pid == space.host { String::new() } else { format!(" (that is {}'s computer, not {asker}'s)", people.iter().find(|p| p.id == space.host).map_or("the host", |p| p.name.as_str())) };
+            format!("[{asker}] {msg}\n\n[Space status: {why}{whose}. If this needs a change to the files, say that it cannot be saved right now, and stop.]")
         } else {
             format!("[{asker}] {msg}")
         };
@@ -98,6 +108,17 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
             let signed = state.auth.has_users();
             respond_json(stream, 200, &json!({"people": people.iter().filter(|p| p.id != person.id && (!signed || accounts.contains(&p.id))).map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>()}))
         }
+        // The folders on this person's own computer, for choosing one to share.
+        ("GET", "/computer") => {
+            let Some((node, name)) = crate::desktop_control::connected_computer_of(root, &person.id) else { return Some(respond_err(stream, 400, "your computer is not connected to Ergon right now: open Ergon on it first")) };
+            match crate::remote_tunnel::rpc_call_from_control(&node, "fs.dirs", json!({"path": query_param(&req.query, "path").unwrap_or_default()}), &person.id, "employee", None, 15_000) {
+                Ok(mut v) => {
+                    v["computer"] = json!(name);
+                    respond_json(stream, 200, &v)
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
         ("POST", "/act") => {
             let r = spaces::act(&w, &body);
             answer(stream, r)
@@ -113,7 +134,15 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
         ("GET", p) if p.ends_with("/file") => {
             let id = &p[1..p.len() - 5];
             let Some(s) = spaces::load(root, id).filter(|s| s.access(&person.id).is_some()) else { return Some(respond_err(stream, 404, "there is no such space")) };
-            match crate::space_files::read_file(&spaces::folder_of(root, &s), &query_param(&req.query, "path").unwrap_or_default()) {
+            let (folder, rel) = (spaces::folder_of(root, &s), query_param(&req.query, "path").unwrap_or_default());
+            // `before`: the file's words before its newest change, as {"was": text}, or {"was": null} when there is nothing to compare.
+            if query_param(&req.query, "before").is_some() {
+                return Some(match crate::space_files::before_latest(&spaces::dir(root, id), &folder, &rel) {
+                    Ok(was) => respond_json(stream, 200, &json!({"was": was})),
+                    Err(e) => respond_err(stream, 404, &e),
+                });
+            }
+            match crate::space_files::read_file(&folder, &rel) {
                 Ok(bytes) => respond_bytes(stream, 200, "application/octet-stream", &bytes, &[("Content-Disposition", "attachment".to_string()), ("X-Content-Type-Options", "nosniff".to_string())]),
                 Err(e) => respond_err(stream, 404, &e),
             }

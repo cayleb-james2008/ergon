@@ -36,6 +36,7 @@
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
+use crate::update_replay::Outcome;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
@@ -78,7 +79,17 @@ const MAX_REDIRECTS: usize = 5;
 const MAX_ASSET_BYTES: u64 = 300 * 1024 * 1024;
 const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+/// While a newer version waits for a quiet hour, look again this often.
+const WAIT_FOR_QUIET: Duration = Duration::from_secs(3600);
+/// Where a held version is kept, so a restart does not forget it.
+const HELD_FILE: &str = "update_held.json";
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(30);
+
+/// The version held back after a trial on the company's own work, and the plain line that says why.
+pub fn held_on_disk(data_dir: &Path) -> Option<(String, String)> {
+    let kept: Value = std::fs::read(data_dir.join(HELD_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
+    Some((kept["version"].as_str()?.to_string(), kept["line"].as_str()?.to_string()))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -155,11 +166,23 @@ struct State {
     error: Option<String>,
     /// Version staged on disk, waiting for a restart.
     applied: Option<String>,
+    /// How the project's own real-AI check last ended on main (passed, when), if the repository has one.
+    ai_check: Option<(bool, String)>,
+    /// A new version being tried on the company's recent work: (tasks done, tasks in all).
+    checking: Option<(usize, usize)>,
+    /// A newer version that was tried on the company's recent work and not installed: (version, one plain line).
+    held: Option<(String, String)>,
+    /// How the version that was last installed did on that trial.
+    tried: Option<String>,
+    /// What the last trial of a version came to, for the page: tasks tried, worse, same on both, seconds, model calls and tokens.
+    trial: Option<Value>,
 }
 
 pub struct Updater {
     pub cfg: Config,
     mode_path: Option<PathBuf>,
+    /// The company's folder and live AI line, for trying a new version on its recent work. Unset in tests and tools.
+    home: Mutex<Option<(PathBuf, Arc<Mutex<crate::server::LiveModelConfig>>)>>,
     state: Mutex<State>,
     /// Held for a whole apply (download, prove, swap): two callers never race on the staging file.
     apply_lock: Mutex<()>,
@@ -242,6 +265,22 @@ fn host_of(url: &str) -> String {
 pub fn github_host(url: &str) -> bool {
     let h = host_of(url);
     h == "github.com" || h == "githubusercontent.com" || h.ends_with(".github.com") || h.ends_with(".githubusercontent.com")
+}
+
+/// The newest finished run of the project's real-AI check (`real-model.yml` on main): `(passed, when it ended)`.
+/// A run that failed or timed out is red. One that "passed" in under two minutes only skipped itself (the
+/// three-hour limit, no key), so it says nothing; neither does a cancelled one.
+fn parse_ai_check(v: &Value) -> Option<(bool, String)> {
+    v["workflow_runs"].as_array()?.iter().find_map(|r| {
+        let at = |k: &str| r[k].as_str().and_then(crate::sigstore::rfc3339_secs);
+        let long = at("updated_at")?.saturating_sub(at("run_started_at")?) > 120;
+        let passed = match r["conclusion"].as_str()? {
+            "success" if long => true,
+            "failure" | "timed_out" => false,
+            _ => return None,
+        };
+        Some((passed, r["updated_at"].as_str()?.to_string()))
+    })
 }
 
 /// Turns the `releases/latest` JSON into a `Release` for this platform.
@@ -410,12 +449,18 @@ impl Updater {
         Updater {
             cfg,
             mode_path: None,
+            home: Mutex::new(None),
             state: Mutex::new(State {
                 mode: initial_mode,
                 checked_at: None,
                 latest: None,
                 error: None,
                 applied: None,
+                ai_check: None,
+                checking: None,
+                held: None,
+                tried: None,
+                trial: None,
             }),
             apply_lock: Mutex::new(()),
         }
@@ -427,6 +472,14 @@ impl Updater {
         }
         self.mode_path = Some(path);
         self
+    }
+
+    /// Lets this updater try a new version on the company's own recent work before installing it.
+    pub fn link_box(&self, data_dir: &Path, model: Arc<Mutex<crate::server::LiveModelConfig>>) {
+        *self.home.lock().unwrap() = Some((data_dir.to_path_buf(), model));
+        if let Some(held) = held_on_disk(data_dir) {
+            self.state.lock().unwrap().held = Some(held);
+        }
     }
 
     pub fn mode(&self) -> Mode {
@@ -457,17 +510,29 @@ impl Updater {
             return self.snapshot();
         }
         let result = self.fetch_latest();
+        let ai_check = self.fetch_ai_check();
         let mut s = self.state.lock().unwrap();
         s.checked_at = Some(now_secs());
+        s.ai_check = ai_check.or(s.ai_check.take());
         match result {
             Ok(rel) => {
                 s.error = None;
+                if s.held.as_ref().is_some_and(|(v, _)| *v != rel.version) {
+                    s.held = None;
+                    self.forget_held();
+                }
                 s.latest = Some(rel);
             }
             Err(e) => s.error = Some(e),
         }
         drop(s);
         self.snapshot()
+    }
+
+    /// Best effort, from the same public API as the release: any trouble leaves what the box last knew.
+    fn fetch_ai_check(&self) -> Option<(bool, String)> {
+        let url = format!("{}/repos/{}/actions/workflows/real-model.yml/runs?branch=main&status=completed&per_page=10", self.cfg.api, self.cfg.repo);
+        parse_ai_check(&serde_json::from_slice(&http_get(&url, MAX_JSON_BYTES, self.cfg.api == DEFAULT_API).ok()?).ok()?)
     }
 
     fn fetch_latest(&self) -> Result<Release, String> {
@@ -498,8 +563,13 @@ impl Updater {
             "error": s.error,
             "staged": s.applied,
             "undone": read_record(&self.cfg.exe).undone,
+            "checking": s.checking.map(|(done, of)| json!({"done": done, "of": of})),
+            "held": self.held_line(&s),
+            "tried": s.tried,
+            "trial": s.trial,
             "can_apply": self.cfg.may_apply && s.mode != Mode::Off && available && s.applied.is_none() && !self.is_dev_build() && !self.would_cross_edition(),
             "dev_build": self.is_dev_build(),
+            "ai_check": s.ai_check.as_ref().map(|(passed, at)| json!({"passed": passed, "at": at})),
         })
     }
 
@@ -526,9 +596,28 @@ impl Updater {
             "is_admin": is_admin,
             "can_manage": is_admin,
             "gated": gated,
+            "checking": s.checking.map(|(done, of)| json!({"done": done, "of": of})),
+            "held": self.held_line(&s),
+            "tried": s.tried,
+            "trial": s.trial,
             "can_apply": is_admin && s.mode != Mode::Off && available && s.applied.is_none() && !dev_build,
+            "ai_check": s.ai_check.as_ref().map(|(passed, at)| json!({"passed": passed, "at": at})),
             "dev_build": dev_build,
         })
+    }
+
+    /// The held version and its line, while that version is still the newest one out.
+    fn held_line(&self, s: &State) -> Value {
+        match (&s.held, &s.latest) {
+            (Some((v, line)), Some(r)) if *v == r.version => json!({"version": v, "line": line}),
+            _ => Value::Null,
+        }
+    }
+
+    fn forget_held(&self) {
+        if let Some((dir, _)) = &*self.home.lock().unwrap() {
+            let _ = std::fs::remove_file(dir.join(HELD_FILE));
+        }
     }
 
     fn is_dev_build(&self) -> bool {
@@ -538,16 +627,22 @@ impl Updater {
     /// Downloads, verifies and installs the newest release. Returns the new
     /// version; the running process keeps running the old build until restart.
     pub fn apply(&self) -> Result<String, String> {
-        self.apply_inner(self.cfg.may_apply)
+        self.apply_inner(self.cfg.may_apply, false)
     }
 
     /// Downloads, verifies and installs the newest release on behalf of an
     /// already-authenticated administrator (including behind a hosting gate).
+    /// It is first tried on the company's recent work; a version that makes any of it worse is held back.
     pub fn apply_authorized(&self) -> Result<String, String> {
-        self.apply_inner(true)
+        self.apply_inner(true, false)
     }
 
-    fn apply_inner(&self, authorized_admin: bool) -> Result<String, String> {
+    /// The same, without the trial: an administrator's call to install a held version anyway.
+    pub fn apply_authorized_anyway(&self) -> Result<String, String> {
+        self.apply_inner(true, true)
+    }
+
+    fn apply_inner(&self, authorized_admin: bool, anyway: bool) -> Result<String, String> {
         if !authorized_admin {
             return Err("this installation is shared, so only its operator can update it".to_string());
         }
@@ -575,19 +670,67 @@ impl Updater {
         if self.state.lock().unwrap().applied.as_deref() == Some(rel.version.as_str()) {
             return Ok(rel.version);
         }
-        install(&self.cfg, &rel)?;
-        self.state.lock().unwrap().applied = Some(rel.version.clone());
+        install(&self.cfg, &rel, &|staged| if anyway { Ok(()) } else { self.try_on_recent_work(staged, &rel) })?;
+        {
+            let mut s = self.state.lock().unwrap();
+            s.applied = Some(rel.version.clone());
+            s.held = None;
+        }
+        self.forget_held();
         Ok(rel.version)
     }
 
-    /// What `auto` mode does with a newer release: install it, unless it is one
-    /// that was swapped back here. A person can still choose that one.
-    fn apply_unattended(&self) -> Result<(), String> {
-        let latest = self.state.lock().unwrap().latest.as_ref().map(|r| r.version.clone());
-        if latest.is_some() && latest == read_record(&self.cfg.exe).undone {
+    /// Tries the staged build on the company's recent finished tasks (see `update_replay`). `Err` is the one plain
+    /// line an administrator reads, and the version is then held back.
+    fn try_on_recent_work(&self, staged: &Path, rel: &Release) -> Result<(), String> {
+        let Some((data_dir, model)) = self.home.lock().unwrap().clone() else { return Ok(()) };
+        let model = model.lock().unwrap().clone();
+        if !crate::model_configured_for(&model.model_base_url, model.api_key.is_some()) {
             return Ok(());
         }
-        self.apply().map(|_| ())
+        let outcome = crate::update_replay::check(&self.cfg.exe, staged, &data_dir, &model, &|done, of| self.state.lock().unwrap().checking = Some((done, of)));
+        self.state.lock().unwrap().checking = None;
+        let version = &rel.version;
+        let (line, report) = match outcome {
+            Outcome::Skipped => return Ok(()),
+            Outcome::Done(r) => {
+                let mut s = self.state.lock().unwrap();
+                s.trial = Some(json!({"tried": r.tried, "worse": r.worse.len(), "same": r.same, "secs": r.secs, "calls": r.calls, "tokens": r.tokens}));
+                if r.worse.is_empty() {
+                    s.tried = Some(r.line());
+                    return Ok(());
+                }
+                drop(s);
+                (format!("{} Version {version} was not installed.", r.line()), Some(r))
+            }
+            Outcome::Failed(why) => (format!("Version {version} was not installed: it could not be tried on your recent work ({why})."), None),
+        };
+        self.state.lock().unwrap().held = Some((version.clone(), line.clone()));
+        let _ = crate::tools::atomic_write_bytes(&data_dir.join(HELD_FILE), json!({"version": version, "line": line}).to_string().as_bytes());
+        if let Some(r) = report {
+            crate::update_replay::report_held(&data_dir, version, &r);
+        }
+        Err(line)
+    }
+
+    /// What `auto` mode does with a newer release: install it, unless it is one that was swapped back here or
+    /// held back after a trial; a person can still choose those. With work to try it on, it waits for a quiet
+    /// hour. `Ok(false)` means it is still waiting.
+    fn apply_unattended(&self, quiet: bool) -> Result<bool, String> {
+        let latest = self.state.lock().unwrap().latest.as_ref().map(|r| r.version.clone());
+        let held = self.state.lock().unwrap().held.as_ref().map(|(v, _)| v.clone());
+        if latest.is_some() && (latest == read_record(&self.cfg.exe).undone || latest == held) {
+            return Ok(true);
+        }
+        let has_history = self.home.lock().unwrap().as_ref().is_some_and(|(dir, _)| crate::update_replay::has_history(dir));
+        if has_history && !quiet {
+            return Ok(false);
+        }
+        match self.apply() {
+            // A held version is already on the page; it is not a failure of the updater.
+            Err(_) if self.state.lock().unwrap().held.as_ref().map(|(v, _)| v) == latest.as_ref() => Ok(true),
+            r => r.map(|_| true),
+        }
     }
 
     /// Starts the new build in place of this process. Does not return on success.
@@ -619,22 +762,35 @@ impl Updater {
             std::thread::sleep(FIRST_CHECK_AFTER);
             loop {
                 let mode = me.mode();
+                let mut wait = CHECK_EVERY;
                 if mode != Mode::Off {
                     let snap = me.check_now();
                     if mode == Mode::Auto && snap["available"] == json!(true) {
-                        if let Err(e) = me.apply_unattended() {
-                            me.state.lock().unwrap().error = Some(e);
+                        match me.apply_unattended(quiet_now()) {
+                            Ok(true) => {}
+                            Ok(false) => wait = WAIT_FOR_QUIET,
+                            Err(e) => me.state.lock().unwrap().error = Some(e),
                         }
                     }
                 }
-                std::thread::sleep(CHECK_EVERY);
+                std::thread::sleep(wait);
             }
         });
     }
 }
 
-/// Download, verify, prove and swap. Any failure leaves the installed file alone.
-fn install(cfg: &Config, rel: &Release) -> Result<(), String> {
+/// Nobody is mid-task and it is the small hours (midnight to 5) of the box's own day.
+fn quiet_now() -> bool {
+    let now = crate::records::now_millis();
+    crate::RUNS_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst) == 0 && small_hours(now, crate::records::local_offset_minutes(now))
+}
+
+fn small_hours(now_ms: u64, offset_minutes: i64) -> bool {
+    (now_ms as i64 / 60_000 + offset_minutes).rem_euclid(1440) < 5 * 60
+}
+
+/// Download, verify, prove, let `gate` try the new build, and swap. Any failure leaves the installed file alone.
+fn install(cfg: &Config, rel: &Release, gate: &dyn Fn(&Path) -> Result<(), String>) -> Result<(), String> {
     let github_only = cfg.api == DEFAULT_API;
     if let Some(n) = rel.asset_size {
         if n > MAX_ASSET_BYTES {
@@ -678,7 +834,7 @@ fn install(cfg: &Config, rel: &Release) -> Result<(), String> {
         let mode = std::fs::metadata(&cfg.exe).map(|m| m.permissions().mode()).unwrap_or(0o755) | 0o755;
         let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode & 0o7777));
     }
-    if let Err(e) = prove_version(&staged, &rel.version) {
+    if let Err(e) = prove_version(&staged, &rel.version).and_then(|_| gate(&staged)) {
         let _ = std::fs::remove_file(&staged);
         return Err(e);
     }
@@ -704,7 +860,7 @@ fn file_name(p: &Path) -> String {
 /// Starts the command, retrying the one transient failure "Text file busy": a fork elsewhere
 /// in this process can still hold a freshly written file open for a moment. Any other error
 /// is returned at once.
-fn spawn_retrying_busy(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+pub(crate) fn spawn_retrying_busy(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     let mut tries = 0;
     loop {
         match cmd.spawn() {
@@ -766,8 +922,17 @@ fn swap(exe: &Path, staged: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A throwaway copy run only to try a version (`update_replay`). The running build is started on one from its own file,
+/// so it must not tidy, guard or swap anything beside that file: the staged version is waiting there.
+fn is_replay_copy() -> bool {
+    std::env::var("ERGON_REPLAY_COPY").as_deref() == Ok("1")
+}
+
 /// Removes files a previous update left next to the executable.
 fn cleanup_leftovers(exe: &Path) {
+    if is_replay_copy() {
+        return;
+    }
     let _ = std::fs::remove_file(exe.with_extension("old"));
     let _ = std::fs::remove_file(beside(exe, "new"));
     let _ = std::fs::remove_file(beside(exe, "prev.new"));
@@ -990,6 +1155,9 @@ static TRIAL: std::sync::OnceLock<TrialRun> = std::sync::OnceLock::new();
 /// place of this one if the new version has already failed once, and watches a
 /// version that is on trial.
 pub fn guard_start(exe: &Path, running: &str, args: &[String]) {
+    if is_replay_copy() {
+        return;
+    }
     match boot_guard(exe, running) {
         Boot::Normal => {}
         Boot::WentBack(from) => {
@@ -1240,6 +1408,10 @@ mod tests {
                         assets.push(json!({"name": "SHA256SUMS.sigstore.json", "browser_download_url": format!("http://127.0.0.1:{port}/dl/bundle")}));
                     }
                     ("application/json", json!({"tag_name": format!("v{version}"), "body": "What is new", "html_url": "http://x/r", "assets": assets}).to_string().into_bytes())
+                } else if path.contains("/actions/workflows/real-model.yml/runs") {
+                    // Newest first: a run that skipped itself in seconds, then one that really ran and failed.
+                    let run = |c: &str, from: &str, to: &str| json!({"conclusion": c, "run_started_at": from, "updated_at": to});
+                    ("application/json", json!({"workflow_runs": [run("success", "2026-12-08T09:00:00Z", "2026-12-08T09:00:12Z"), run("failure", "2026-12-08T06:23:00Z", "2026-12-08T06:28:30Z")]}).to_string().into_bytes())
                 } else if path == "/dl/asset" {
                     ("application/octet-stream", asset.clone())
                 } else if path == "/dl/sums" {
@@ -1313,6 +1485,29 @@ mod tests {
             drop(writer);
         });
         prove_version(&p, "0.3.0").expect("a busy file is retried, not refused");
+    }
+
+    #[test]
+    fn the_ai_check_is_the_newest_run_that_really_ran() {
+        let run = |c: &str, from: &str, to: &str| json!({"conclusion": c, "run_started_at": from, "updated_at": to});
+        let (skipped, passed, red) = (run("success", "2026-12-08T09:00:00Z", "2026-12-08T09:00:12Z"), run("success", "2026-12-08T06:23:00Z", "2026-12-08T06:27:30Z"), run("timed_out", "2026-12-07T06:23:00Z", "2026-12-07T06:53:00Z"));
+        let cancelled = run("cancelled", "2026-12-08T10:00:00Z", "2026-12-08T10:00:05Z");
+        let got = |runs: Vec<&Value>| parse_ai_check(&json!({"workflow_runs": runs}));
+        assert_eq!(got(vec![&skipped, &passed, &red]), Some((true, "2026-12-08T06:27:30Z".to_string())), "a run that skipped itself says nothing");
+        assert_eq!(got(vec![&cancelled, &skipped, &red, &passed]), Some((false, "2026-12-07T06:53:00Z".to_string())), "a timeout is red; cancelled runs say nothing");
+        assert_eq!(got(vec![&skipped]), None);
+        assert_eq!(parse_ai_check(&json!({"message": "Not Found"})), None, "a repository without the check");
+    }
+
+    #[test]
+    fn a_red_ai_check_shows_in_the_update_page_and_a_repository_without_one_shows_nothing() {
+        let dir = tmp("aicheck");
+        let m = mock("0.2.0", b"x".to_vec(), None, None);
+        let u = updater(&m, &fake_exe(&dir, "0.2.0"), Mode::Notify, false);
+        assert_eq!(u.snapshot()["ai_check"], Value::Null, "not looked up yet");
+        assert_eq!(u.check_now()["ai_check"], json!({"passed": false, "at": "2026-12-08T06:28:30Z"}));
+        let off = updater(&m, &fake_exe(&dir, "0.2.0"), Mode::Off, false);
+        assert_eq!(off.check_now()["ai_check"], Value::Null, "an update mode of off looks nothing up");
     }
 
     #[cfg(unix)]
@@ -1417,9 +1612,9 @@ mod tests {
             sums_bundle_url: None,
             digest: Some(sha256_hex(&new)),
         };
-        assert!(install(&cfg, &rel).unwrap_err().contains("not signed"));
+        assert!(install(&cfg, &rel, &|_| Ok(())).unwrap_err().contains("not signed"));
         let digest_only = Release { sums_url: None, ..rel };
-        assert!(install(&cfg, &digest_only).unwrap_err().contains("no checksum"));
+        assert!(install(&cfg, &digest_only, &|_| Ok(())).unwrap_err().contains("no checksum"));
         assert_eq!(std::fs::read(&exe).unwrap(), before);
     }
 
@@ -1508,7 +1703,7 @@ mod tests {
             sums_bundle_url: Some("http://127.0.0.1:1/dl/SHA256SUMS.sigstore.json".into()),
             digest: None,
         };
-        let e = install(&cfg, &rel).unwrap_err();
+        let e = install(&cfg, &rel, &|_| Ok(())).unwrap_err();
         assert!(e.contains("refusing to fetch"), "{e}");
         assert_eq!(std::fs::read(&exe).unwrap(), before);
     }
@@ -1628,7 +1823,7 @@ mod tests {
         let m = mock("0.3.0", NEW.to_vec(), Some(sha256_hex(NEW)), None);
         let u = updater(&m, &exe, Mode::Auto, true);
         assert_eq!(u.check_now()["undone"], json!("0.3.0"));
-        u.apply_unattended().unwrap();
+        u.apply_unattended(true).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), before, "not installed again by itself");
         assert_eq!(u.apply().unwrap(), "0.3.0", "a person may still choose it");
         assert_eq!(read_record(&exe).undone, None);
@@ -1704,5 +1899,34 @@ mod tests {
         }
         let silent = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         assert!(!answers_health(silent, None, None), "nothing listening");
+    }
+
+    #[test]
+    fn small_hours_are_midnight_to_five_on_the_boxs_own_clock() {
+        let at = |utc_hour: i64, offset: i64| small_hours((utc_hour * 60 * 60_000) as u64, offset);
+        assert!(at(0, 0) && at(4, 0) && !at(5, 0) && !at(14, 0));
+        assert!(at(7, -300) && !at(19, -300), "02:00 in New York is quiet, 14:00 is not");
+        assert!(at(23, 180) && !at(0, -180), "the offset moves the window");
+    }
+
+    #[test]
+    fn an_unattended_update_waits_for_a_quiet_hour_when_there_is_work_to_try_it_on_and_skips_a_held_version() {
+        let dir = tmp("quiet");
+        let exe = dir.join("ergon");
+        std::fs::write(&exe, b"x").unwrap();
+        let m = Mock { port: 1 };
+        let up = updater(&m, &exe, Mode::Auto, true);
+        up.state.lock().unwrap().latest = Some(Release { version: "9.9.9".into(), url: String::new(), notes: String::new(), asset_name: String::new(), asset_url: String::new(), asset_size: None, sums_url: None, sums_bundle_url: None, digest: None });
+        let data = dir.join("data");
+        let work = (0..3).map(|i| json!({"ts": i, "task": format!("Task {i}"), "summary": "done", "files": [], "finished": true, "thread_id": "t"})).collect::<Vec<_>>();
+        std::fs::create_dir_all(data.join("people/default")).unwrap();
+        std::fs::write(data.join("people.json"), json!({"active": "default", "people": [{"id": "default", "name": "You", "role": ""}]}).to_string()).unwrap();
+        std::fs::write(data.join("people/default/work.json"), json!({"entries": work}).to_string()).unwrap();
+        up.link_box(&data, Arc::new(Mutex::new(crate::server::LiveModelConfig { model_base_url: "http://127.0.0.1:1".into(), model_id: "m".into(), api_key: None, auto_detected: false })));
+        assert_eq!(up.apply_unattended(false), Ok(false), "work to try it on, not a quiet hour: wait");
+        up.state.lock().unwrap().held = Some(("9.9.9".into(), "2 of 3 recent tasks got worse: quotes.".into()));
+        assert_eq!(up.apply_unattended(false), Ok(true), "a held version is left alone until a person chooses it");
+        assert_eq!(up.snapshot()["held"]["line"], json!("2 of 3 recent tasks got worse: quotes."));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

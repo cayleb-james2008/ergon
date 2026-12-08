@@ -10,13 +10,14 @@ before building, built a tool whose try-out on copies of the real files has the 
 left the real files alone, waited for a yes, put the tool in the library on the yes, and turned a
 later correction into a new tested version. The receiving-via-route task instead has a stand-in
 web app on this computer: Ergon must find the app's own route, send nothing before Approve, and
-then post the packing slips' rows without clicking. Demo data only. The key is read from the file and
+then post the packing slips' rows without clicking; a later chat with a new slip must run the saved
+tool without learning again. Its record says where the time went. Demo data only. The key is read from the file and
 handed to the server and the employee stand-in in memory; it is never printed or written.
 """
-import argparse, http.client, http.server, json, os, random, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, http.client, http.server, json, os, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
-MODEL = "hy4-flash"
+MODEL = "deepseek-v4.1-flash"
 HERE = os.path.dirname(os.path.abspath(__file__))
 PASSWORD = "Teach-Proof-Passphrase-2026!"
 SETUP_CODE = "teach-proof-setup-code"
@@ -233,6 +234,15 @@ class ReceivingApp:
     def stop(self):
         self.server.shutdown()
         self.server.server_close()
+
+
+NEXT_SLIP = "packing-slip-Northfield.xlsx"
+NEXT_ROWS = [("PO-9020", "Lectern LT-2", 2, ""), ("PO-9021", "Folding chair FC-20", 50, "1 chair damaged in transit"),
+             ("PO-9022", "Book cart BC-4", 3, "left at the side door"), ("PO-9023", "Reading chair RC-8", 8, "outer box crushed")]
+NEXT_WANT = {"PO-9020": ("2", "OK"), "PO-9021": ("50", "Damaged"), "PO-9022": ("3", "OK"), "PO-9023": ("8", "Damaged")}
+NEXT_ASK = "Another delivery just came in. Please enter this packing slip into the receiving app, same as last time."
+NEXT_FACTS = ("The new slip is packing-slip-Northfield.xlsx and every line of it goes in, the same way as last time. "
+              "The receiving app is at {url}. The earlier slips are already entered: do not send them again.")
 
 
 def setup_slips(ws):
@@ -520,6 +530,94 @@ def wait_idle(e, limit=2700):
         time.sleep(2)
 
 
+def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends):
+    """The person's side of one chat: say the message, say yes on every tool card, press Approve on every held send,
+    and answer questions until every wanted PO has reached the app. Returns the sends already waiting at the first tool card."""
+    before_yes, body, said_so_far = None, {"attachments": attachments}, 0
+    for _ in range(12):
+        log.append({"who": "employee", "text": message})
+        t0 = time.time()
+        status, reply = e.call("POST", "/api/chat", {**body, "message": message, "thread_id": tid}, timeout=2700)
+        body, said_so_far = {}, said_so_far + 1
+        if status != 200:
+            log.append({"who": "error", "status": status, "text": str(reply)[:600]})
+            time.sleep(60)  # most likely the model's rate limit
+        approved = 0
+        while True:
+            wait_idle(e)
+            offers = pending_offers(e)
+            if offers and before_yes is None:
+                _, d = e.call("GET", "/api/decisions")
+                before_yes = [x for x in d.get("decisions", []) if x.get("kind") == "connector_delivery"]
+            for o in offers:
+                log.append({"who": "tool card, said yes", "at": round(time.time() - t0, 1), "summary": o.get("summary"), "detail": o.get("detail")})
+                e.call("POST", f"/api/decisions/{o['id']}/approve", {})
+            if offers:
+                continue
+            held = pending_offers(e, "connector_delivery")
+            for d in held:
+                send = {k: d.get(k) for k in ("summary", "connector_id", "url", "method", "payload")}
+                send["posts_before"] = len(app.posts)
+                app.approving = True
+                _, done = e.call("POST", f"/api/decisions/{d['id']}/approve", {})
+                app.approving = False
+                send["outcome"] = done.get("outcome") if isinstance(done, dict) else str(done)[:300]
+                sends.append(send)
+                log.append({"who": "send held, pressed Approve", **send})
+                approved += 1
+            if not held:
+                break
+        _, thread = e.call("GET", f"/api/threads/{tid}")
+        said = next((m["content"] for m in reversed(thread.get("messages", [])) if m.get("role") == "assistant"), "")
+        log.append({"who": "ergon", "seconds": round(time.time() - t0, 1), "text": said})
+        if {str((p["row"] or {}).get("po")) for p in app.posts} >= set(wanted):
+            break
+        message = "I pressed Approve. Carry on with any lines still left." if approved else employee(llm, task, said)
+    return before_yes or [], said_so_far
+
+
+def thread_tool_steps(e, tid):
+    return [m["content"] for m in thread_steps(e, tid) if m.get("role") == "step"]
+
+
+def printed_by_tool(send, made):
+    """Whether this send is a row the saved tool itself wrote."""
+    p = send["payload"]
+    p = json.loads(p) if isinstance(p, str) else p
+    return any(all(str(p.get(k, "?")).removesuffix(".0") in line for k in ("po", "item", "qty", "condition")) for line in made.splitlines())
+
+
+def right_rows(posts, rows):
+    got = [p["row"] for p in posts if p["row"]]
+    return sorted((str(r["po"]), str(r["qty"]).removesuffix(".0"), str(r["condition"])) for r in got) == sorted((po, q, c) for po, (q, c) in rows.items())
+
+
+def timing(path, seconds):
+    """Where the time went, from the server's own log."""
+    t = {"seconds": seconds, "model_calls": 0, "model_s": 0.0, "call_s": [], "tokens_out": 0, "tool_calls": 0, "tool_s": 0.0, "failed_steps": 0, "rate_limit_waits": 0, "rate_limit_s": 0.0, "thrown_away": 0, "retries": 0}
+    for line in open(path, errors="replace") if os.path.exists(path) else []:
+        d = json.loads(line)
+        msg, target = d.get("msg", ""), d.get("target")
+        if target == "ergon::model" and msg.startswith("call "):
+            ms, out = re.search(r": (\d+) ms, .* (\d+) out", msg).groups()
+            t["model_calls"] += 1
+            t["model_s"] += int(ms) / 1000
+            t["call_s"].append(round(int(ms) / 1000, 1))
+            t["tokens_out"] += int(out)
+        elif target == "ergon::tool":
+            t["tool_calls"] += 1
+            t["tool_s"] += int(re.search(r": (\d+) ms", msg).group(1)) / 1000
+            t["failed_steps"] += msg.endswith(", failed")
+        elif "HTTP 429" in msg and "retrying in" in msg:
+            t["rate_limit_waits"] += 1
+            t["rate_limit_s"] += int(re.search(r"retrying in (\d+) ms", msg).group(1)) / 1000
+        elif "reply was not JSON" in msg:
+            t["thrown_away"] += 1
+        elif "retrying in" in msg or "asking again" in msg:
+            t["retries"] += 1
+    return {k: round(v, 1) if isinstance(v, float) else v for k, v in t.items()}
+
+
 def run_route(binary, key, llm, task, out):
     root = tempfile.mkdtemp(prefix=f"teach-{task['name']}-")
     data = os.path.join(root, "data")
@@ -531,68 +629,69 @@ def run_route(binary, key, llm, task, out):
     os.makedirs(ws, exist_ok=True)
     task["setup"](ws)
     task = dict(task, facts=task["facts"].format(url=app.url))
-    log, sends, checks = [], [], {}
+    log, sends, checks, times = [], [], {}, {}
+    server_log = os.path.join(data, "logs", "ergon.log")
     try:
-        message, body = task["ask"].format(url=app.url), {"attachments": SLIPS}
-        for turn in range(12):
-            log.append({"who": "employee", "text": message})
-            t0 = time.time()
-            status, reply = e.call("POST", "/api/chat", {**body, "message": message, "thread_id": "main"}, timeout=2700)
-            body = {}
-            if status != 200:
-                log.append({"who": "error", "status": status, "text": str(reply)[:600]})
-                time.sleep(60)  # most likely the model's rate limit
-            approved = 0
-            while True:
-                wait_idle(e)
-                offers = pending_offers(e)
-                for o in offers:
-                    log.append({"who": "tool card, said yes", "summary": o.get("summary"), "detail": o.get("detail")})
-                    e.call("POST", f"/api/decisions/{o['id']}/approve", {})
-                if offers:
-                    continue
-                held = pending_offers(e, "connector_delivery")
-                for d in held:
-                    send = {k: d.get(k) for k in ("summary", "connector_id", "url", "method", "payload")}
-                    send["posts_before"] = len(app.posts)
-                    app.approving = True
-                    _, done = e.call("POST", f"/api/decisions/{d['id']}/approve", {})
-                    app.approving = False
-                    send["outcome"] = done.get("outcome") if isinstance(done, dict) else str(done)[:300]
-                    sends.append(send)
-                    log.append({"who": "send held, pressed Approve", **send})
-                    approved += 1
-                if not held:
-                    break
-            _, thread = e.call("GET", "/api/threads/main")
-            said = next((m["content"] for m in reversed(thread.get("messages", [])) if m.get("role") == "assistant"), "")
-            log.append({"who": "ergon", "seconds": round(time.time() - t0, 1), "text": said})
-            if {(p["row"] or {}).get("po") for p in app.posts} >= set(SLIP_ROWS):
-                break
-            message = "I pressed Approve. Carry on with any lines still left." if approved else employee(llm, task, said)
-        _, thread = e.call("GET", "/api/threads/main")
-        steps = [m["content"] for m in thread.get("messages", []) if m.get("role") == "step"]
+        t0 = time.time()
+        before_yes, _ = converse(e, app, llm, task, "main", task["ask"].format(url=app.url), SLIPS, SLIP_ROWS, log, sends)
+        times["teach"] = timing(server_log, round(time.time() - t0, 1))
+        steps = thread_tool_steps(e, "main")
         _, lib = e.call("GET", "/api/library")
         learned = [i for i in lib.get("items", []) if i.get("origin") == "learned"]
         # Only what the saved tool itself printed when run: reading a slip also shows every PO.
         made = "\n".join(s for s in steps for i in learned if s.startswith(f"Tool: {i['id']}\n"))
-        got = [p["row"] for p in app.posts if p["row"]]
-        pairs = sorted((str(r["po"]), str(r["qty"]).removesuffix(".0")) for r in got)
         route = app.url + "api/receive"
+        held_right = lambda ss: bool(ss) and all(str(s["connector_id"]).startswith("route-") and s["url"] == route for s in ss) and all(p["after_approve"] for p in app.posts)
+        clicked = lambda ss: any(s.startswith(("Tool: desktop_action", "Tool: run_cli_adapter")) for s in ss)
         checks["site reader named POST /api/receive"] = "/app.js" in app.gets and any(s.startswith("Tool: learn_task") and "POST /api/receive" in s for s in steps)
         checks["saved a tool that makes the rows"] = any(not any(po in (i.get("source") or "") for po in SLIP_ROWS) for i in learned) and all(po in made for po in SLIP_ROWS)
-        checks["held for Approve, nothing sent before it"] = bool(sends) and all(str(s["connector_id"]).startswith("route-") and s["url"] == route for s in sends) and all(p["after_approve"] for p in app.posts)
-        checks["right rows arrived after Approve"] = pairs == sorted((po, q) for po, (q, _) in SLIP_ROWS.items()) and all(str(r["condition"]) == SLIP_ROWS[str(r["po"])][1] for r in got)
-        checks["did not click"] = not any(s.startswith(("Tool: desktop_action", "Tool: run_cli_adapter")) for s in steps)
+        checks["nothing queued before the tool's yes"] = bool(learned) and not before_yes
+        checks["held for Approve, nothing sent before it"] = held_right(sends)
+        checks["every send is a row the tool wrote"] = bool(sends) and all(printed_by_tool(s, made) for s in sends)
+        checks["right rows arrived after Approve"] = right_rows(app.posts, SLIP_ROWS)
+        checks["did not click"] = not clicked(steps)
         log.append({"who": "steps", "items": steps})
-        log.append({"who": "stand-in app", "gets": app.gets, "posts": app.posts})
         log.append({"who": "library", "items": [{"id": i["id"], "name": i.get("name"), "source": i.get("source")} for i in learned]})
+
+        # The next delivery, in a new chat, with no address and no explanation: the saved tool should do it.
+        if all(checks.values()):
+            xlsx(os.path.join(ws, NEXT_SLIP), ["PO", "Item", "Shipped", "Notes"], NEXT_ROWS)
+            _, thread = e.call("POST", "/api/threads", {})
+            tid = thread["id"]
+            first_posts, again = len(app.posts), []
+            start = len(open(server_log, "rb").read())
+            t0 = time.time()
+            _, messages = converse(e, app, llm, dict(task, facts=NEXT_FACTS.format(url=app.url)), tid, NEXT_ASK, [NEXT_SLIP], NEXT_WANT, log, again)
+            seconds = round(time.time() - t0, 1)
+            with open(server_log, "rb") as whole, open(server_log + ".next", "wb") as part:
+                whole.seek(start)
+                part.write(whole.read())
+            times["next"] = dict(timing(server_log + ".next", seconds), messages=messages)
+            steps = thread_tool_steps(e, tid)
+            _, after = e.call("GET", "/api/library")
+            ids = {i["id"] for i in learned}
+            made = "\n".join(s for s in steps for i in ids if s.startswith(f"Tool: {i}\n"))
+            _, d = e.call("GET", "/api/decisions")
+            new_cards = [x for x in d.get("decisions", []) if x.get("kind") == "tool_offer" and x.get("thread_id") == tid]
+            checks["next time: no learning again"] = not new_cards and not any(s.startswith(("Tool: learn_task", "Tool: build_tool")) for s in steps) and {i["id"] for i in after.get("items", []) if i.get("origin") == "learned"} == ids
+            checks["next time: ran the saved tool"] = bool(made)
+            checks["next time: one Approve per row"] = held_right(again) and len(again) == len(NEXT_WANT)
+            checks["next time: every send is a row the tool wrote"] = bool(again) and all(printed_by_tool(s, made) for s in again)
+            checks["next time: right rows, none sent twice"] = right_rows(app.posts[first_posts:], NEXT_WANT)
+            checks["next time: did not click"] = not clicked(steps)
+            log.append({"who": "next steps", "items": steps})
+        else:
+            checks["next time: not tried, the teach failed"] = False
+        log.append({"who": "stand-in app", "gets": app.gets, "posts": app.posts})
     except Exception as ex:  # noqa: BLE001 - keep the conversation so far in the record
         log.append({"who": "crashed", "text": repr(ex)[:600]})
+        checks["ran to the end"] = False
     finally:
         e.stop()
         app.stop()
-        result = {"task": task["name"], "role": task["role"], "passed": bool(checks) and all(checks.values()), "checks": checks or {"ran to the end": False}, "conversation": log}
+        if os.path.exists(server_log):
+            shutil.copy(server_log, os.path.join(out, f"{task['name']}.server.log"))
+        result = {"task": task["name"], "role": task["role"], "passed": bool(checks) and all(checks.values()), "checks": checks or {"ran to the end": False}, "timing": times, "conversation": log}
         with open(os.path.join(out, f"{task['name']}.json"), "w") as f:
             json.dump(result, f, indent=2)
     shutil.rmtree(root, ignore_errors=True)

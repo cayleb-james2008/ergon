@@ -30,6 +30,43 @@ pub fn retry_delay(attempt: u32, retry_after: Option<&str>) -> std::time::Durati
     })
 }
 
+/// What a call returns when the person pressed Stop while it waited; the run ends as stopped, never as a failure.
+pub const CANCELLED: &str = "run cancelled by user";
+
+thread_local! {
+    static STOP: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Holds a run's Stop flag for this thread's model calls until dropped.
+pub struct StopGuard;
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        STOP.with(|s| *s.borrow_mut() = None);
+    }
+}
+
+/// Ties the model calls made on this thread to a run's Stop button, so waits and retries end at once.
+pub fn stop_with(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) -> StopGuard {
+    STOP.with(|s| *s.borrow_mut() = Some(flag));
+    StopGuard
+}
+
+pub fn stopped() -> bool {
+    STOP.with(|s| s.borrow().as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::SeqCst)))
+}
+
+/// Sleeps, but wakes within a tenth of a second when Stop is pressed; false means it was stopped.
+pub fn nap(wait: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < end {
+        if stopped() {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100).min(end.saturating_duration_since(std::time::Instant::now())));
+    }
+    !stopped()
+}
+
 const MODEL_ATTEMPTS: u32 = 4;
 const BROKEN_ANSWER: &str = "reading model SSE stream failed";
 const EMPTY_ANSWER: &str = "model SSE stream ended with no assistant content or tool_calls";
@@ -745,6 +782,35 @@ thread_local! {
     static THINK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
+thread_local! {
+    static AGENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// One step of the chat agent's loop. It is the only caller that marks its call as the agent's, so
+/// `ERGON_JSON_MODE=chat` can ask for a strict JSON answer there and leave every other AI feature alone.
+pub fn agent_step(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    AGENT.with(|a| a.set(true));
+    let out = call_model_with_usage_streaming(cfg, session, messages, stream_target);
+    AGENT.with(|a| a.set(false));
+    out
+}
+
+/// Whether the model is asked to answer in strict JSON: always for a model on this computer, for every call with
+/// `ERGON_JSON_MODE=1`, for the chat agent's steps only with `ERGON_JSON_MODE=chat`.
+fn wants_json_mode(cfg: &Config) -> bool {
+    cfg.model_base_url.contains(":11434")
+        || match std::env::var("ERGON_JSON_MODE").as_deref() {
+            Ok("1") => true,
+            Ok("chat") => AGENT.with(|a| a.get()),
+            _ => false,
+        }
+}
+
 /// Whether this thread's next model call is worth thinking through (used by `ERGON_REASONING_EFFORT=auto`).
 pub fn think_next_step(on: bool) {
     THINK.with(|t| t.set(on));
@@ -777,7 +843,10 @@ pub fn call_model_with_usage_streaming(
             // A stream that went quiet or ended empty is asked again: the next answer usually comes at once.
             Err(e) if e.starts_with(BROKEN_ANSWER) || e.starts_with(EMPTY_ANSWER) => {
                 crate::logging::warn("ergon::model", &format!("ergon: {e}; asking again"));
-                std::thread::sleep(retry_delay(attempt, None));
+                if !nap(retry_delay(attempt, None)) {
+                    answer = Err(CANCELLED.to_string());
+                    break;
+                }
                 answer = ask();
             }
             _ => break,
@@ -794,7 +863,7 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
-/// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
+/// A personal key whose plan is used up hands the work to the company's key, once, and is left alone for ten minutes. Only for the same model: Ergon never switches models by itself.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
     session: &str,
@@ -809,13 +878,36 @@ fn call_model_with_usage_streaming_raw(
     let own = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
     crate::model_gate::mark_out_of_quota(&own);
     match crate::model_gate::fallback_for(&own) {
-        Some((base, id, key)) => {
-            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's model instead");
+        Some((base, id, key)) if id == cfg.model_id => {
+            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's key instead");
             let company = Config { model_base_url: base, model_id: id, api_key: key, ..cfg.clone() };
             call_in_line(&company, session, messages, stream_target)
         }
         _ => out,
     }
+}
+
+/// What the person sees while their call waits; `None` closes the note.
+fn line_note(target: Option<ModelStreamTarget<'_>>, waiting: Option<&str>) {
+    let Some(t) = target else { return };
+    t.events.publish(
+        "thought_delta",
+        t.person_id,
+        t.run_id,
+        t.thread_id,
+        json!({
+            "run_id": t.run_id, "thread_id": t.thread_id, "agent": "ergon", "id": format!("{}-line", t.run_id),
+            "stage": "Waiting for the AI", "text": waiting.unwrap_or("Your turn came up."),
+            "elapsed_ms": 0, "done": waiting.is_none(), "ts_ms": crate::records::now_millis(),
+        }),
+    );
+}
+
+/// Up to a quarter more, so the callers a refusal paused do not all come back in the same instant.
+fn spread(wait: std::time::Duration) -> std::time::Duration {
+    use std::hash::{BuildHasher, Hasher};
+    let r = std::collections::hash_map::RandomState::new().build_hasher().finish() % 1000;
+    wait.mul_f64(r as f64 / 4000.0)
 }
 
 /// Waits its turn in the shared line for this key (fair per person: each person's data folder is their own), tells the person if it has to wait, then calls the model.
@@ -829,36 +921,23 @@ fn call_in_line(
         return Err(no.to_string());
     }
     let lane = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
-    let note = |done: bool, ahead: usize| {
-        if let Some(t) = stream_target {
-            t.events.publish(
-                "thought_delta",
-                t.person_id,
-                t.run_id,
-                t.thread_id,
-                json!({
-                    "run_id": t.run_id, "thread_id": t.thread_id, "agent": "ergon", "id": format!("{}-line", t.run_id),
-                    "stage": "Waiting for the AI",
-                    "text": if done { "Your turn came up.".to_string() } else {
-                        format!("Many people are using the AI right now. Yours is in line ({ahead} ahead) and will start by itself.") },
-                    "elapsed_ms": 0, "done": done, "ts_ms": crate::records::now_millis(),
-                }),
-            );
-        }
-    };
+    let began = std::time::Instant::now();
     let mut waited = false;
-    let permit = crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
+    let mut permit = Some(crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
         waited = true;
-        note(false, ahead);
-    })?;
+        line_note(stream_target, Some(&format!("Many people are using the AI right now. Yours is in line ({ahead} ahead) and will start by itself.")));
+    })?);
     if waited {
-        note(true, 0);
+        line_note(stream_target, None);
     }
-    let out = call_model_inner(cfg, session, messages, stream_target, &lane);
+    let out = call_model_inner(cfg, session, messages, stream_target, &lane, &mut permit);
     if out.is_ok() {
         crate::model_gate::calm(&lane);
     }
     drop(permit);
+    // Where a slow task's time went, for every caller: waiting in line and "slow down" pauses are inside the milliseconds.
+    let (read, cached, wrote) = out.as_ref().map_or((0, 0, 0), |(_, u)| (u.prompt_tokens, u.cached_tokens, u.completion_tokens));
+    crate::logging::info("ergon::model", &format!("call {session}: {} ms, {read} tokens in ({cached} cached), {wrote} out{}", began.elapsed().as_millis(), if out.is_ok() { "" } else { ", unusable" }));
     out
 }
 
@@ -868,6 +947,7 @@ fn call_model_inner(
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
     lane: &str,
+    permit: &mut Option<crate::model_gate::Permit>,
 ) -> Result<(Value, ModelCallUsage), String> {
     if !cfg.model_configured() {
         return Err(NO_KEY_ERROR.to_string());
@@ -891,7 +971,7 @@ fn call_model_inner(
         if stream_target.is_some() {
             p["stream"] = json!(true);
         }
-        if cfg.model_base_url.contains(":11434") || std::env::var("ERGON_JSON_MODE").is_ok_and(|v| v == "1") {
+        if wants_json_mode(cfg) {
             p["response_format"] = json!({"type": "json_object"});
         }
         // How long a thinking model thinks before each step ("none" answers far faster). "auto" thinks only
@@ -927,6 +1007,8 @@ fn call_model_inner(
         .timeout_write(std::time::Duration::from_secs(60))
         .build();
     let mut attempt: u32 = 0;
+    // "Slow down" answers are counted apart: they are waited out for as long as the line itself waits.
+    let mut busy: u32 = 0;
     let resp = loop {
         attempt += 1;
         let req = if anthropic {
@@ -949,8 +1031,7 @@ fn call_model_inner(
             r
         };
         let can_retry = attempt < MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
-        // "Slow down" answers get more tries: the shared line already paces everyone.
-        let can_retry_busy = attempt < 3 * MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
+        let can_retry_busy = started.elapsed() < crate::model_gate::MAX_WAIT;
         match req.send_json(payload.clone()) {
             Ok(r) => break r,
             // A 429 that says the plan is out of quota will not clear in a few
@@ -964,19 +1045,24 @@ fn call_model_inner(
                         truncate(&body, 400)
                     ));
                 }
-                // A per-minute limit needs longer than a blip: 6 s, 16 s, 36 s unless the service says. The
-                // whole key pauses for it together.
-                let wait = retry_after.as_deref().map_or(retry_delay(attempt, None) * 4, |v| retry_delay(attempt, Some(v)));
-                crate::model_gate::slow_down(lane, Some(wait));
+                attempt -= 1;
+                busy += 1;
+                // What the service says, else the line's own pause: 3 s, doubling while nothing gets through.
+                let said = retry_after.and_then(|v| v.trim().parse::<f64>().ok()).filter(|s| s.is_finite() && *s >= 0.0);
+                let wait = crate::model_gate::slow_down(lane, said.map(|s| std::time::Duration::from_secs_f64(s.min(60.0))));
                 crate::logging::warn(
                     "ergon::model",
-                    &format!(
-                        "ergon: model endpoint returned HTTP 429; retrying in {} ms (attempt {}/{MODEL_ATTEMPTS})",
-                        wait.as_millis(),
-                        attempt + 1
-                    ),
+                    &format!("ergon: model endpoint returned HTTP 429; back in line after {} ms (time {busy})", wait.as_millis()),
                 );
-                std::thread::sleep(wait);
+                // Give the place back and stand in line again: the line holds everyone through the pause, then lets
+                // only as many through as the service is taking.
+                permit.take();
+                line_note(stream_target, Some("The AI is busy right now. Yours is waiting and will go by itself."));
+                if !nap(spread(wait)) {
+                    return Err(CANCELLED.to_string());
+                }
+                *permit = Some(crate::model_gate::enter(lane, &cfg.data_dir.to_string_lossy(), |_| {})?);
+                line_note(stream_target, None);
             }
             Err(ureq::Error::Status(code, r)) if can_retry && retryable_status(code) => {
                 let wait = retry_delay(attempt, r.header("retry-after"));
@@ -988,7 +1074,9 @@ fn call_model_inner(
                         attempt + 1
                     ),
                 );
-                std::thread::sleep(wait);
+                if !nap(wait) {
+                    return Err(CANCELLED.to_string());
+                }
             }
             Err(ureq::Error::Status(code, r)) => {
                 let body = r.into_string().unwrap_or_default();
@@ -1019,7 +1107,9 @@ fn call_model_inner(
                         attempt + 1
                     ),
                 );
-                std::thread::sleep(wait);
+                if !nap(wait) {
+                    return Err(CANCELLED.to_string());
+                }
             }
             Err(e) => return Err(format!("model call failed: {e}")),
         }
@@ -1142,8 +1232,12 @@ fn call_model_inner(
     parse_single_json_model_response(cfg, &v, latency_ms, anthropic)
 }
 
-fn normalize_model_reply(mut v: Value) -> Value {
+pub(crate) fn normalize_model_reply(mut v: Value) -> Value {
     if let Some(obj) = v.as_object_mut() {
+        // A list of calls beats a stray "tool" beside it.
+        if obj.get("calls").is_some_and(Value::is_array) {
+            obj.remove("tool");
+        }
         // Common local-model / OpenAI-function-call aliases:
         // {"name": "write_file", "arguments": {...}} -> {"tool": "write_file", "args": {...}}
         if !obj.contains_key("tool") {
@@ -1167,6 +1261,11 @@ fn normalize_model_reply(mut v: Value) -> Value {
                     obj.insert("args".to_string(), parsed);
                 }
             }
+        }
+        // Seen: the call wrapped in itself, {"tool":"x","args":{"tool":"x","args":{...}}}.
+        let inner = obj.get("args").and_then(Value::as_object).filter(|a| a.keys().all(|k| k == "args" || k == "tool")).and_then(|a| a.get("args")).filter(|i| i.is_object()).cloned();
+        if let Some(inner) = inner.filter(|_| obj.contains_key("tool")) {
+            obj.insert("args".to_string(), inner);
         }
         // Finishing sometimes arrives dressed as a tool call.
         if obj.get("tool").and_then(Value::as_str) == Some("done") {
@@ -1259,8 +1358,15 @@ fn tagged_tool_call(s: &str) -> Option<Value> {
 
 /// Every call in a DeepSeek reply, in order: one call as itself, several as {"calls": [...]}.
 fn dsml_calls(s: &str) -> Option<Value> {
-    let marks: Vec<usize> = s.match_indices("invoke name=\"").map(|(i, _)| i).collect();
-    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| dsml_call(&s[a..*marks.get(n + 1).unwrap_or(&s.len())])).collect();
+    // <result name=...> tags count as calls only when the reply has no ordinary call (otherwise they are invented results).
+    let has_invoke = s.contains("invoke name=\"");
+    let mut marks: Vec<usize> = s.match_indices("invoke name=\"").chain(s.match_indices("result name=\"").filter(|_| !has_invoke)).map(|(i, _)| i).collect();
+    marks.sort_unstable();
+    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| { let seg = &s[a..*marks.get(n + 1).unwrap_or(&s.len())]; dsml_call(seg.find("invoke>").map_or(seg, |e| &seg[..e])) })
+        .flat_map(|c| match c["calls"].as_array() { Some(list) => list.clone(), None => vec![c] }) // a "calls" wrapper among other calls is just its list
+        .collect();
+    // A call with no settings beside calls that have them is a mangled echo, not a call.
+    let calls = if calls.iter().any(|c| c["args"].as_object().is_some_and(|a| !a.is_empty())) { calls.into_iter().filter(|c| c["args"].as_object().is_some_and(|a| !a.is_empty())).collect() } else { calls };
     match calls.len() {
         0 => None,
         1 => calls.into_iter().next(),
@@ -1270,7 +1376,7 @@ fn dsml_calls(s: &str) -> Option<Value> {
 
 /// DeepSeek's own call format: `<｜DSML｜invoke name="x"><｜DSML｜parameter name="k" string="true">v</｜DSML｜parameter>`.
 fn dsml_call(s: &str) -> Option<Value> {
-    let a = s.find("invoke name=\"")? + 13;
+    let a = s.find("invoke name=\"").or_else(|| s.find("result name=\""))? + 13;
     let name = &s[a..a + s[a..].find('"')?];
     let (mut args, mut rest) = (serde_json::Map::new(), &s[a..]);
     while let Some(p) = rest.find("parameter name=\"") {
@@ -1282,6 +1388,32 @@ fn dsml_call(s: &str) -> Option<Value> {
         let plain = head.contains("string=\"true\"");
         args.insert(key.to_string(), if plain { json!(v) } else { serde_json::from_str(v).unwrap_or(json!(v)) });
         rest = &rest[close..];
+    }
+    // The settings written as one JSON object right inside the tag instead of as parameters.
+    if args.is_empty() {
+        if let Some(Value::Object(o)) = s[a..].find('>').map(|i| &s[a + i + 1..]).and_then(|t| t.find('{').zip(t.rfind('}')).and_then(|(x, y)| serde_json::from_str::<Value>(&t[x..=y]).ok())) {
+            args = o;
+        }
+    }
+    // invoke name="calls": a list written straight inside the tag, a "calls" parameter, or one parameter per call named for its tool.
+    if matches!(name, "calls" | "multi") {
+        let inner = s.find('>').map(|i| s[i + 1..].trim()).and_then(|t| t.find('[').zip(t.rfind(']')).and_then(|(a, b)| serde_json::from_str::<Value>(&t[a..=b]).ok()));
+        let list = match (args.get("calls").cloned(), inner) {
+            (Some(Value::Array(a)), _) => a,
+            (_, Some(Value::Array(a))) => a,
+            _ => args.iter().map(|(k, v)| json!({ "tool": k, "args": if v.is_object() { v.clone() } else { json!({}) } })).collect(),
+        };
+        return (!list.is_empty()).then(|| json!({ "calls": list }));
+    }
+    // parameter name="tool" beside parameter name="args": the call as it was meant.
+    if let (Some(t), Some(a)) = (args.get("tool").and_then(|v| v.as_str()), args.get("args").and_then(|v| v.as_object())) {
+        return Some(json!({ "tool": t, "args": a }));
+    }
+    // parameter name="args" holding the whole argument object: those are the arguments.
+    if args.len() == 1 {
+        if let Some(inner) = args.get("args").and_then(|v| v.as_object()).cloned() {
+            args = inner;
+        }
     }
     (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
 }
@@ -1325,7 +1457,17 @@ fn object_in(text: &str) -> Option<Value> {
             return Some(v);
         }
     }
-    if let Some(v) = tagged_tool_call(text).or_else(|| extract_first_json_object(text)) {
+    if let Some(v) = tagged_tool_call(text) {
+        return Some(v);
+    }
+    // Two calls written back to back: both count, in order.
+    if let Some(a) = text.find('{') {
+        let calls: Vec<Value> = serde_json::Deserializer::from_str(&text[a..]).into_iter::<Value>().map_while(Result::ok).take_while(|v| v["tool"].is_string()).collect();
+        if calls.len() >= 2 {
+            return Some(json!({ "calls": calls }));
+        }
+    }
+    if let Some(v) = extract_first_json_object(text) {
         return Some(v);
     }
     let (a, b) = (text.find('{')?, text.rfind('}')?);
@@ -1371,6 +1513,16 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_call_wrapped_in_itself_is_unwrapped() {
+        for raw in [r#"{"tool":"read_file","args":{"tool":"read_file","args":{"path":"a.csv"}}}"#, r#"{"tool":"read_file","args":{"args":{"path":"a.csv"}}}"#] {
+            assert_eq!(super::parse_model_reply(raw).unwrap()["args"]["path"], "a.csv", "{raw}");
+        }
+        // A tool whose own input has a field called "args" keeps it.
+        let kept = super::parse_model_reply(r#"{"tool":"test_tool","args":{"args":{"n":1},"source":"x"}}"#).unwrap();
+        assert_eq!(kept["args"]["source"], "x");
+    }
+
+    #[test]
     fn a_reasoning_models_thinking_is_published_as_it_arrives() {
         let bus = crate::sse::RunEventBus::new();
         let target = super::ModelStreamTarget { events: &bus, person_id: "ann", run_id: "r1", thread_id: "t1", step_index: 0 };
@@ -1402,6 +1554,47 @@ mod tests {
         let v = parse_model_reply("<｜DSML｜invoke name=\"read_file\"><｜DSML｜parameter name=\"path\" string=\"true\">a.md</｜DSML｜parameter></｜DSML｜invoke><｜DSML｜invoke name=\"date_math\"><｜DSML｜parameter name=\"op\" string=\"true\">add</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
         let calls = v["calls"].as_array().unwrap();
         assert_eq!((calls[0]["tool"].as_str(), calls[0]["args"]["path"].as_str(), calls[1]["tool"].as_str()), (Some("read_file"), Some("a.md"), Some("date_math")));
+    }
+
+    #[test]
+    fn two_json_calls_back_to_back_both_come_through() {
+        let v = parse_model_reply(r#"{"tool":"read_file","args":{"path":"a"}}
+{"tool":"read_file","args":{"path":"b"}}"#).unwrap();
+        assert_eq!(v["calls"].as_array().map(|c| c.len()), Some(2));
+    }
+
+    #[test]
+    fn a_dsml_args_parameter_holding_the_whole_object_is_flattened() {
+        let v = parse_model_reply("<｜DSML｜invoke name=\"query_table\"><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!(v["args"]["path"].as_str(), Some("a.xlsx"));
+    }
+
+    #[test]
+    fn deepseek_calls_tag_shapes_all_read() {
+        let a = parse_model_reply("<｜DSML｜invoke name=\"calls\">[{\"tool\":\"list_dir\",\"args\":{\"path\":\"a\"}},{\"tool\":\"list_dir\",\"args\":{\"path\":\"b\"}}]</｜DSML｜invoke>").unwrap();
+        assert_eq!(a["calls"].as_array().map(|c| c.len()), Some(2));
+        let b = parse_model_reply("<｜DSML｜invoke name=\"calls\"><｜DSML｜parameter name=\"list_dir\" string=\"false\">{\"path\":\"a\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!(b["tool"].as_str(), Some("list_dir"));
+        let m = parse_model_reply("<｜DSML｜invoke name=\"calls\"><｜DSML｜parameter name=\"list_dir\" string=\"false\">{\"path\":\"a\"}</｜DSML｜parameter></｜DSML｜invoke><｜DSML｜invoke name=\"read_file\"><｜DSML｜parameter name=\"path\" string=\"true\">b</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!((m["calls"][0]["tool"].as_str(), m["calls"][1]["args"]["path"].as_str()), (Some("list_dir"), Some("b")));
+        let c = parse_model_reply("<｜DSML｜invoke name=\"x\"><｜DSML｜parameter name=\"tool\" string=\"true\">query_table</｜DSML｜parameter><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!((c["tool"].as_str(), c["args"]["path"].as_str()), (Some("query_table"), Some("a.xlsx")));
+    }
+
+    #[test]
+    fn the_real_broken_deepseek_replies_all_read() {
+        let a = parse_model_reply("\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"calls\">\n<｜DSML｜ parameter name=\"list_dir\" string=\"false\">{\"path\": \".\"}</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"query_company_db\" string=\"false\">{\"table\": \"mail\", \"query\": \"Pike County\", \"limit\": 20}</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>").unwrap();
+        assert_eq!((a["calls"][0]["tool"].as_str(), a["calls"][1]["tool"].as_str(), a["calls"][1]["args"]["table"].as_str()), (Some("list_dir"), Some("query_company_db"), Some("mail")));
+        let b = parse_model_reply(r#"{"calls":[{"args":{"path":"a.xlsx"},"tool":"read_file"},{"args":{"path":"b.docx"},"tool":"read_file"}],"tool":"read_file"}</truncated>"#).unwrap();
+        assert_eq!(b["calls"].as_array().map(|c| c.len()), Some(2));
+        let c = parse_model_reply("<result name=\"read_file\">\n<parameter name=\"path\">a.xlsx</parameter>\n</result>").unwrap();
+        assert_eq!((c["tool"].as_str(), c["args"]["path"].as_str()), (Some("read_file"), Some("a.xlsx")));
+    }
+
+    #[test]
+    fn invented_results_and_empty_echoes_do_not_become_calls() {
+        let v = parse_model_reply("<invoke name=\"read_file\"><parameter name=\"path\">a.md</parameter></invoke>\n<result name=\"read_file\"><parameter name=\"path\">b.md</parameter></result>\n<invoke name=\"read_file\"><path>c.md</path></invoke>").unwrap();
+        assert_eq!((v["tool"].as_str(), v["args"]["path"].as_str()), (Some("read_file"), Some("a.md")));
     }
 
     #[test]

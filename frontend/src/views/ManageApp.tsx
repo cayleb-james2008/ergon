@@ -57,7 +57,6 @@ import {
 } from "@/components/kibo-ui/kanban";
 import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
-import { DeskView } from "@/views/DeskView";
 import { Library } from "@/views/Library";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import "@/components/arc/tokens.css";
@@ -2566,7 +2565,6 @@ export function ManageApp({
         {section === "fleet" && renderFleet()}
         {section === "growth" && renderGrowthPulse()}
         {section === "readiness" && renderReadinessEvals()}
-        {section === "desk" && <DeskView isAdmin />}
         {section === "people" && <PeoplePanel />}
         {section === "governance" && renderGovernance()}
       </div>
