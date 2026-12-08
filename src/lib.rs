@@ -1205,6 +1205,8 @@ pub struct ChatMessage {
     pub typed: bool,
     /// A reply written after reading content from outside.
     pub outside: bool,
+    /// A reply written with idea test results in front of the model.
+    pub ideas: bool,
     /// In a shared space: the person who wrote this, or whose agent did.
     pub by: Option<String>,
 }
@@ -1221,6 +1223,7 @@ impl ChatMessage {
             swarm_id: None,
             typed: false,
             outside: false,
+            ideas: false,
             by: None,
         }
     }
@@ -1230,6 +1233,7 @@ impl ChatMessage {
             "by": self.by,
             "typed": self.typed,
             "outside": self.outside,
+            "ideas": self.ideas,
             "id": self.id,
             "role": self.role,
             "content": self.content,
@@ -1357,6 +1361,7 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
                     swarm_id,
                     typed: m["typed"].as_bool() == Some(true),
                     outside: m["outside"].as_bool() == Some(true),
+                    ideas: m["ideas"].as_bool() == Some(true),
                     by: m["by"].as_str().map(str::to_string),
                 });
             }
@@ -1716,6 +1721,7 @@ impl Store {
                 swarm_id,
                 typed: false,
                 outside: role == "assistant" && tripwire::read_outside(),
+                ideas: role == "assistant" && tripwire::saw_ideas(),
                 by: space_files::current_person(),
             });
             if t.messages.len() > MAX_LIVE_MESSAGES + 100 {
@@ -1756,13 +1762,22 @@ impl Store {
     /// Whether a reply that `history_json` would still show the model was
     /// written after reading outside content.
     pub fn history_read_outside(&self, thread_id: &str) -> bool {
+        self.recent_replies(thread_id, |m| m.outside)
+    }
+
+    /// The same for replies written with idea test results in front of the model.
+    pub fn history_saw_ideas(&self, thread_id: &str) -> bool {
+        self.recent_replies(thread_id, |m| m.ideas)
+    }
+
+    fn recent_replies(&self, thread_id: &str, is: impl Fn(&ChatMessage) -> bool) -> bool {
         self.threads.iter().find(|t| t.id == thread_id).is_some_and(|t| {
             t.messages
                 .iter()
                 .rev()
                 .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
                 .take(13)
-                .any(|m| m.outside)
+                .any(is)
         })
     }
 
@@ -2350,7 +2365,9 @@ fn system_prompt_for_session(
         let mut asked: Vec<Value> = records::load_decisions(&cfg.data_dir).into_iter().filter(|d| now.saturating_sub(d["ts"].as_u64().unwrap_or(0)) < 7 * 86_400_000).collect();
         asked.sort_by_key(|d| d["resolved_ts"].as_u64().or(d["ts"].as_u64()).unwrap_or(0));
         for d in asked.iter().rev().take(6) {
-            let what = truncate(d["summary"].as_str().unwrap_or(""), 120);
+            // A waiting idea test card is named, not quoted: its results are for the person.
+            let growth = d["status"] == "pending" && d["kind"].as_str().is_some_and(|k| k.starts_with("growth_"));
+            let what = if growth { "the idea test card".to_string() } else { truncate(d["summary"].as_str().unwrap_or(""), 120) };
             match d["status"].as_str() {
                 Some("approved") => today_line.push_str(&format!("\nYour person answered YES to \"{what}\": {}", truncate(d["outcome"].as_str().unwrap_or(""), 160))),
                 Some("denied") => today_line.push_str(&format!("\nYour person answered NO to \"{what}\": nothing was done, and it is NOT waiting any more")),
@@ -2408,11 +2425,16 @@ fn system_prompt_for_session(
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}{idea_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
             engagement_block = engagement_block,
+            idea_block = if !growth_engine::in_batch() && task.is_some_and(growth_engine::wants_idea_test) {
+                "\n\n         IDEA TEST: if your person is asking which of several ideas works, or to try or compare them, your first step is growth_loop run_experiments. It tries the ideas side by side, works the numbers out itself and puts the result card in front of them. Whatever they said about which rows count (completed orders only, this year only) goes in measure.where. Do not work the comparison out by hand."
+            } else {
+                ""
+            },
             lessons_block = lessons_block,
             hindsight_block = hindsight_block,
             method_pack_block = method_pack_block,
@@ -2615,6 +2637,8 @@ pub struct WriteLedger {
     pub seen: String,
     /// Tool results alone (not the person's words): a status in the answer must be one of these.
     pub tools_seen: String,
+    /// An idea test was started, or an idea's rows were recorded.
+    pub idea_step: bool,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -3878,6 +3902,7 @@ fn run_loop(
     // Looks the model asked for together in one reply: they run one after another with no model call between.
     let mut queued: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
     let mut claim_checked = false;
+    let mut sent_to_idea_test = false;
     let mut last_tool = String::new();
     let mut lookups = 0usize;
     let mut reads = 0usize;
@@ -4128,6 +4153,19 @@ fn run_loop(
                     discard_draft(live, thread_id);
                     continue;
                 }
+            }
+            // Asked to try ideas against each other, a model sometimes does the sums itself and stops.
+            let worker = growth_engine::in_batch();
+            if label.is_none() && !sent_to_idea_test && !ledger.idea_step && (worker || growth_engine::wants_idea_test(task)) {
+                sent_to_idea_test = true;
+                messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
+                messages.push(json!({ "role": "user", "content": if worker {
+                    "You are finishing without recording this idea's rows. If rows in the data belong to this idea, call growth_loop record_experiment_result with experiment_id and where now. If none do, finish again and say so."
+                } else {
+                    "You are about to finish without running the idea test. If your person asked which of several ideas works, or to try or compare them, call growth_loop run_experiments now, using what you already looked up for measure and baseline_where. If they asked for something else, if these ideas were already tested in this chat, or if you first need their spend cap or data from them, finish again with the same answer."
+                }}));
+                discard_draft(live, thread_id);
+                continue;
             }
             if !missing.is_empty() && !claim_checked {
                 claim_checked = true;
@@ -4397,6 +4435,7 @@ fn run_loop(
             ledger.ok_steps += 1;
         } else if ok {
             ledger.ok_steps += 1;
+            ledger.idea_step |= tool == "growth_loop" && matches!(args["action"].as_str(), Some("run_experiments" | "record_experiment_result"));
             if ledger.seen.len() < 400_000 && tool != "emit_ui_card" {
                 ledger.seen.push(' ');
                 ledger.seen.push_str(&format!("{result_text} {args}").to_lowercase());
@@ -4404,6 +4443,7 @@ fn run_loop(
                 ledger.tools_seen.push_str(&result_text.to_lowercase());
             }
             credit_writes(ledger, cfg, &tool, &args, &result_text, dynamic_skills);
+            growth_engine::keep_private(&cfg.data_dir, &cfg.workspace_dir, &ledger.written);
             // A skill installed mid-run is callable from the very
             // next step (the dispatcher re-reads the suite) — so the
             // honesty gate must credit it too, or an honest run gets
@@ -5481,6 +5521,10 @@ fn run_agent_inner(
         provenance,
         secrets,
     });
+    // Results this chat's earlier replies or the person's private notes carry are in front of this run too.
+    if store.lock().unwrap().history_saw_ideas(thread_id) || std::fs::read_to_string(&cfg.memory_path).is_ok_and(|m| m.contains(growth_engine::NOTE_MARK)) {
+        tripwire::note_ideas();
+    }
     if let Some(words) = options.asked.as_deref().filter(|_| !from_pipeline && !is_resuming) {
         let read_before = store.lock().unwrap().history_read_outside(thread_id);
         tripwire::mark_asked(words, task, read_before);
@@ -6025,7 +6069,8 @@ fn run_agent_inner(
     for c in &loop_out.ui_cards {
         let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &assistant_msg_id, c);
     }
-    if thread_id != "main" && !summary.trim().is_empty() && !task.starts_with(proactive_offers::UNASKED) {
+    // Idea test results stay out of what later chats recall on their own.
+    if thread_id != "main" && !summary.trim().is_empty() && !tripwire::saw_ideas() && !task.starts_with(proactive_offers::UNASKED) {
         let digest = format!(
             "Sub-chat '{}' completed: {}",
             truncate(task, 120),

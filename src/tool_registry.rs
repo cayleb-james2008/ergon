@@ -25,6 +25,26 @@ fn has(name: &str, flag: char) -> bool {
 /// One door per job: a note for colleagues arrives as `update_memory` and is carried out by the tool that
 /// guards shared data. Called before any rule is checked, so a helper cannot slip past those rules.
 pub fn route(name: String, args: &mut serde_json::Value) -> String {
+    // The idea test called by its action's name.
+    let name = if name == "run_experiments" {
+        args["action"] = "run_experiments".into();
+        "growth_loop".to_string()
+    } else {
+        name
+    };
+    // The idea test's settings one level down, or the ideas given with no action named, still mean the test.
+    if name == "growth_loop" && args["action"].is_null() {
+        if let Some(inner) = args["args"].as_object().cloned() {
+            for (k, v) in inner {
+                args[k] = v;
+            }
+        }
+        if args["action"].is_null() && args["ideas"].is_array() {
+            args["action"] = "run_experiments".into();
+        } else if args["action"].is_null() && args["experiment_id"].is_string() {
+            args["action"] = "record_experiment_result".into();
+        }
+    }
     let scope = args["scope"].as_str().unwrap_or("").trim().to_string();
     if name != "update_memory" || scope.is_empty() || scope == "me" {
         return name;
@@ -63,10 +83,10 @@ pub fn prompt_lines(slot: i8) -> String {
 #[rustfmt::skip]
 pub static TOOLS: &[Tool] = &[
     Tool { name: "list_dir", slot: 0, flags: "o", doc: r####"{"path": "."} — list files in the workspace (paths are relative to the workspace root)."#### },
-    Tool { name: "read_file", slot: 0, flags: "", doc: r####"{"path": "notes.txt"} — read a workspace file. It also reads PDF (scans and page photos too, if the document-reading add-on is installed), Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; "book.xlsx#Sheet2" for another). Long files arrive in windows: pass "offset" as the result says to read on."#### },
+    Tool { name: "read_file", slot: 0, flags: "", doc: r####"{"path": "notes.txt"} — read a workspace file. Also reads PDF (scans and photos with the document add-on), .docx, .pptx and .xlsx (one sheet as CSV; "book.xlsx#Sheet2" for another). Long files come in windows: pass the "offset" the result gives."#### },
     Tool { name: "write_file", slot: 0, flags: "o", doc: r####"{"path": "out.txt", "content": "..."} — write a workspace file."#### },
-    Tool { name: "patch_file", slot: 0, flags: "o", doc: r####"{"path": "brief.md", "find": "...", "replace": "..."} — surgically replace a unique substring in an existing workspace text file (pass "replace_all": true to replace all occurrences; snapshots prior version to history)."#### },
-    Tool { name: "query_table", slot: 0, flags: "", doc: r####"{"path": "expenses.xlsx#Q4", "where": [{"col": "vendor", "op": "eq", "value": "Acme"}], "group_by": ["vendor"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "total", "dir": "desc"}, "limit": 50, "save_as": "totals.csv"} — exact-decimal filtering, grouping and aggregation over workspace .csv, .tsv, .xlsx#Sheet or .json tables. Use "glob": "invoices/*.csv" (and optional "sheet") instead of "path" to roll up many files."#### },
+    Tool { name: "patch_file", slot: 0, flags: "o", doc: r####"{"path": "brief.md", "find": "...", "replace": "..."} — replace a unique substring in a workspace text file ("replace_all": true for every one; the old version is kept)."#### },
+    Tool { name: "query_table", slot: 0, flags: "", doc: r####"{"path": "expenses.xlsx#Q4", "where": [{"col": "vendor", "op": "eq", "value": "Acme"}], "group_by": ["vendor"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "total", "dir": "desc"}, "limit": 50, "save_as": "totals.csv"} — exact-decimal filter, group and total over .csv, .tsv, .xlsx#Sheet or .json. For many files use "glob": "invoices/*.csv" (and "sheet") instead of "path"."#### },
     Tool { name: "aggregate_vault", slot: 0, flags: "h", doc: r####"{"glob": "invoices/*.csv", "sheet": "optional", "where": [...], "group_by": ["vendor"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {...}, "limit": 50, "save_as": "rollup.csv"} — exact-decimal multi-file CSV/TSV/XLSX rollup across matching workspace files and sheets."#### },
     Tool { name: "fetch_url", slot: 0, flags: "", doc: r####"{"url": "https://..."} — fetch a URL and read its text."#### },
     Tool { name: "use_app", slot: 0, flags: "", doc: r####"{"app": "Outlook", "action": "send_mail", "args": {"to": "...", "subject": "...", "body": "..."}} — work in any app by name; Ergon picks the way (its connection, tools, a program here, its window on their PC). "email"/"calendar" = the one this company connected. Changes wait for your person's yes. No "action" lists what the app can do. A program's action is its command words ("status"); a window's: read_window, click, type_text, press."#### },
@@ -97,7 +117,7 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "import_records", slot: 0, flags: "mo", doc: r####"{"source": "quickbooks-2023", "file": "export.csv"} or {"source": "...", "columns": [...], "rows": [[...]]} — put a company's older data (csv/xlsx/json/pdf/txt export, a scanned PDF or photo of a table with "sheet": "table", or rows you read from any other app or database) into the shared company database for managers' agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add "key": "<id column>" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office)."#### },
     Tool { name: "board", slot: 0, flags: "", doc: r####"{"action": "get|find|save|set_status|remove", "line": "A", "title": "...", "details": "...", "status": "open|hold|ready|done", "id": "...", "text": "..."} — read or change the warehouse board (production lines A to S, each holding jobs). get shows every line; find filters by text, line or status; save adds a job or edits one (id); set_status moves a job; remove only when asked to. ready_to_ship/boxing say if boxes cover the order: quote, never add up. Read before you change, and pass expected_revision from what you read when editing so you never overwrite someone else's change. Say "line", never "bay"."#### },
     Tool { name: "voice_words", slot: 0, flags: "", doc: r####"{"action": "add|remove|list", "word": "Okafor Kitchen", "heard": "alkafer kitchen"} — the word list the voice call uses to catch names. add a name or term as written (heard: how it came out wrong, when corrected); add real customer, job, school and staff names you meet in company data. remove deletes a word (any, if admin). list shows yours."####},
-    Tool { name: "company_files", slot: 0, flags: "", doc: r####"{"action": "list|read|write|save|get|share|delete|restore|categorize", "path": "estimates/bleachers.pdf", "q": "search words", "category": "...", "content": "text to file", "file": "workspace file", "as": "workspace name", "roles": "everyone" or ["pm", "office"]} — the company's drive. list finds files and imported tables (q filters, category narrows; Ergon files each under a category); categorize changes it (path or table; empty = automatic again); read gives a file's text (PDF/Word/Excel); write files text; save files a workspace file (file); both take category if asked; get copies a file into your workspace (as); delete removes it for 30 days (list category "removed"), restore brings it back. Anyone who sees a file can replace it, the old copy is kept. A new file saved with no roles stays with you and admins until your person says who sees it: name roles on the first save when they said who ("everyone" only if they said so); otherwise ask once (request_checkpoint choice: Everyone / Only <roles in plain words>), then share (path, roles). Put finished shared work here; look here first."#### },
+    Tool { name: "company_files", slot: 0, flags: "", doc: r####"{"action": "list|read|write|save|get|share|delete|restore|categorize", "path": "estimates/bleachers.pdf", "q": "search words", "category": "...", "content": "text to file", "file": "workspace file", "as": "workspace name", "roles": "everyone" or ["pm", "office"]} — the company's drive. list finds files and imported tables (q filters, category narrows); categorize changes it (path or table; empty = automatic again); read gives a file's text (PDF/Word/Excel); write files text; save files a workspace file (file); both take category if asked; get copies a file into your workspace (as); delete removes it for 30 days (list category "removed"), restore brings it back. Anyone who sees a file can replace it, the old copy is kept. A new file saved with no roles stays with you and admins until your person says who sees it: name roles on the first save when they said who ("everyone" only if they said so); otherwise ask once (request_checkpoint choice: Everyone / Only <roles in plain words>), then share (path, roles). Put finished shared work here; look here first."#### },
     Tool { name: "company_app", slot: 0, flags: "mto", doc: r####"{"action": "guide|build", "name": "Orders", "html": "the page", "seed": {"orders": [...]}, "rows": "own"} — build a screen the company opens in Ergon (board, tracker, form, lookup). Call guide first, follow it. Not write_file."#### },
     Tool { name: "space", slot: 0, flags: "mt", doc: r####"{"action": "share|invite|link|changes|revert|resolve|join|post|list", "title": "...", "folder": "Spaces/x, or a PC folder, never a whole drive", "who": "Sam", "role": "view|comment|drive|none", "space": "id"} — share opens a folder to others' agents. invite gives who View, Comment (suggests only) or Drive (edits); none removes. link {"role": "..|off"} opens it company-wide. changes lists who changed what; revert undoes a change (id) or someone's latest (who); resolve {"conflict": "id", "use": "mine|theirs"} picks a held version."#### },
     Tool { name: "date_math", slot: 0, flags: "", doc: r####"{"from": "2026-12-07", "to": "2026-12-15"} or {"add_days": 10} — exact days between dates, or today plus days, with weekday. Never count days yourself."#### },
@@ -109,7 +129,7 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "build_tool", slot: 0, flags: "mto", doc: r####"{"name": "...", "description": "...", "params": ["p1"], "source": "<script>", "tests": [...]} — verify and test a new reusable tool in the isolated sandbox, then use it. The result says whether it turned on at once (call it by the id given) or waits for your person on an approval card."#### },
     Tool { name: "learn_task", slot: 0, flags: "", doc: r####"{"task": "what your person wants done", "video": "optional recording", "url": "optional web app address"} — call this when no tool fits a task your person will want again, or when they show you a video of doing it: it watches the video, reads the web app's page and scripts for its direct route, and tells you how to learn, build and keep the task."#### },
     Tool { name: "find_tool", slot: 0, flags: "m", doc: r####"{"need": "two or three keywords for what is missing", "add": "package", "undo": "tool"} — when no tool fits but a free open-source one could: need lists checked candidates; add checks one fully and asks an administrator; undo (admins) removes it."#### },
-    Tool { name: "delegate", slot: 0, flags: "", doc: r####"{"subagent": "researcher", "task": "...", "instructions": "optional"} — hand a focused sub-task to a helper: one from the shared library (browse_library), or write a new one on the spot with instructions (e.g. "You check supplier invoices against the order and list every mismatch"). There is no fixed team: pick or make the right specialist per job. It works with the same tools and returns its result to you. One job at a time: to run several at once use swarm."#### },
+    Tool { name: "delegate", slot: 0, flags: "", doc: r####"{"subagent": "researcher", "task": "...", "instructions": "optional"} — hand a focused sub-task to a helper: one from the shared library (browse_library), or write a new one on the spot with instructions (e.g. "You check invoices against orders and list every mismatch"). There is no fixed team: pick or make a specialist per job. It has the same tools and returns its result. One job at a time: to run several at once use swarm."#### },
     Tool { name: "delete_file", slot: 0, flags: "mto", doc: r####"{"path": "old.txt"} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked."#### },
     Tool { name: "flag_decision", slot: 0, flags: "mto", doc: r####"{"summary": "..."} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make. Not for a question they just asked you: answer that in your reply."#### },
     Tool { name: "request_checkpoint", slot: 0, flags: "mto", doc: r####"{"prompt": "...", "input_mode": "approve_reject|choice|text", "choices": [...], "inspect_files": [...]} — pause for a human decision: your person can inspect files and answer, then the run resumes. A yes-or-no prompt is one plain sentence under 200 characters."#### },
@@ -183,5 +203,20 @@ mod tests {
         let (name, args) = call(serde_json::json!({"note": "net 30", "scope": "role:office", "when": "billing"}));
         assert_eq!((name.as_str(), args["content"].as_str(), args["scope"].as_str()), ("write_company_memory", Some("net 30"), Some("role:office")));
         assert!(main_agent_only("write_company_memory") && main_agent_only("record_lesson"));
+    }
+
+    #[test]
+    fn an_idea_test_call_with_no_action_named_still_runs_the_test() {
+        let action = |mut args: serde_json::Value| {
+            route("growth_loop".to_string(), &mut args);
+            args["action"].as_str().unwrap_or("").to_string()
+        };
+        assert_eq!(action(serde_json::json!({"ideas": ["a", "b"], "goal": "bigger orders"})), "run_experiments");
+        assert_eq!(action(serde_json::json!({"args": {"action": "run_experiments", "ideas": ["a"]}})), "run_experiments");
+        assert_eq!(action(serde_json::json!({"experiment_id": "exp-1", "where": []})), "record_experiment_result");
+        assert_eq!(action(serde_json::json!({"action": "create_experiment", "ideas": ["a"]})), "create_experiment");
+        assert_eq!(action(serde_json::json!({})), "", "a bare call still lists");
+        let mut args = serde_json::json!({"ideas": ["a"]});
+        assert_eq!((route("run_experiments".to_string(), &mut args).as_str(), args["action"].as_str()), ("growth_loop", Some("run_experiments")));
     }
 }
