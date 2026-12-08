@@ -26,8 +26,8 @@ const CURSORS: [&str; 10] = ["next_cursor", "nextCursor", "next_page_token", "ne
 const CURSOR_PARAMS: [&str; 9] = ["cursor", "page_token", "pageToken", "next_cursor", "next_token", "after", "starting_after", "continuation", "page_cursor"];
 
 static TOKENS: Mutex<Option<HashMap<String, (String, u64)>>> = Mutex::new(None);
-/// Apps whose docs the agent has been handed this run (data folder|app), so calls are written from docs, never from memory.
-static DOCS_SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The docs pages the agent has been handed this run, per app (data folder|app): calls are written from them, never from memory.
+static DOCS_SEEN: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
 // ---- saved connections ------------------------------------------------------------------------------------
 
@@ -422,7 +422,7 @@ fn summary_of(spec: &Value) -> String {
     };
     let id = format!("{PREFIX}{}", spec["app"].as_str().unwrap_or(""));
     format!(
-        "Connected \"{}\" (plugin_id {id}), {}. Its calls go to {} and the key is sent only there. Sign-in: {sign}. Reads: {}. {} \
+        "Set up \"{}\" (plugin_id {id}), {}. It is not connected until a read has worked: tell your person it is set up and waiting for the key, never that it is connected. Its calls go to {} and the key is sent only there. Sign-in: {sign}. Reads: {}. {} \
          Next, call run_plugin_action {{\"plugin_id\": \"{id}\", \"action\": one of the reads, \"args\": {{...}}}} (page through a list with max_pages). If it says the app is not signed in, your person sees a sign-in button: do the rest of the ask and say that this part waits for it. Tell your person in one plain sentence who this is connected for and that you will disconnect it if they ask (connect_app with \"forget\": true).",
         spec["name"].as_str().unwrap_or(""),
         if spec["shared"] == true { "for the whole company" } else { "for you only (an administrator can connect it for everyone)" },
@@ -433,13 +433,12 @@ fn summary_of(spec: &Value) -> String {
 }
 
 /// What the agent is told when a docs address holds no OpenAPI file: the page itself, and how to write the calls.
-fn no_openapi_help(app: &str, url: &str) -> Result<String, String> {
-    let page = crate::tools::fetch_url_text(url)?;
-    Ok(format!(
+fn no_openapi_help(app: &str, url: &str, page: &str) -> String {
+    format!(
         "No OpenAPI file was found at {url}, so write the calls yourself from these docs and call connect_app again with {{\"app\": \"{app}\", \"spec\": {{\"base_url\": \"https://...\", \"auth\": {{\"type\": \"bearer|header|query|basic|oauth2_client_credentials\", \"name\": \"header or query-parameter name (header, query)\", \"token_url\": \"(oauth2_client_credentials)\"}}, \
          \"operations\": [{{\"name\": \"list_orders\", \"method\": \"GET\", \"path\": \"/orders/{{id}}\", \"summary\": \"...\", \"params\": [{{\"name\": \"id\", \"in\": \"path\", \"required\": true}}, {{\"name\": \"page\", \"in\": \"query\"}}]}}]}}}}. A field the docs say goes in the JSON body of a POST or PUT is a param with \"in\": \"body\". \
-         Include every call the docs list, the ones that change data too (at most {MAX_OPS}): they stay hidden until one read has worked, and each then waits for a yes. Reads are GET. If a list is paged, add \"page\": {{\"style\": \"page|offset|cursor|link\", \"param\": \"...\", \"token_path\": \"...\", \"next_path\": \"...\"}} to that call.\n\n--- the docs ---\n{page}"
-    ))
+         Include every call the docs list, the ones that change data too (at most {MAX_OPS}): they stay hidden until one read has worked, and each then waits for a yes. Reads are GET. If a list is paged, add \"page\": {{\"style\": \"page|offset|cursor|link\", \"param\": \"...\", \"token_path\": \"...\", \"next_path\": \"...\"}} to that call. Only calls whose address is on a docs page you were handed are accepted: if a page lists names without addresses, hand me the pages that show them (connect_app {{\"app\": \"{app}\", \"docs\": \"<that page>\"}}, once per page) before sending the spec. Do not tell your person it is connected until a read has worked.\n\n--- the docs ---\n{page}"
+    )
 }
 
 /// The `connect_app` tool: save a connection from an OpenAPI file or a spec the agent wrote from the docs.
@@ -462,8 +461,13 @@ pub fn connect(cfg: &Config, root: &Path, person_id: &str, args: &Value) -> Resu
     let docs = args["docs"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let seen = format!("{}|{slug}", cfg.data_dir.display());
     let (raw, docs_url) = if args["spec"].is_object() {
-        if !DOCS_SEEN.lock().unwrap_or_else(|p| p.into_inner()).contains(&seen) {
+        let read = DOCS_SEEN.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|m| m.get(&seen).cloned());
+        let Some(read) = read else {
             return Err(format!("Read {app}'s docs first: call connect_app with {{\"app\": \"{app}\", \"docs\": \"https://...\"}}, then write the calls from what that returns. Never write them from memory."));
+        };
+        let unseen: Vec<String> = args["spec"]["operations"].as_array().into_iter().flatten().filter_map(|o| o["path"].as_str()).map(|p| p.split('{').next().unwrap_or("").trim_end_matches('/').to_lowercase()).filter(|p| p.len() > 1 && !read.contains(p.as_str())).collect();
+        if !unseen.is_empty() {
+            return Err(format!("These addresses are on no docs page you were handed: {}. Hand me the page that lists them (connect_app {{\"app\": \"{app}\", \"docs\": \"<that page's address>\"}}, once per page), then send the spec again with only calls the docs show.", crate::truncate(&unseen.join(", "), 400)));
         }
         (args["spec"].clone(), docs.unwrap_or("").to_string())
     } else {
@@ -476,9 +480,11 @@ pub fn connect(cfg: &Config, root: &Path, person_id: &str, args: &Value) -> Resu
         match find_openapi(url) {
             Some((doc, at)) => (from_openapi(&doc, &at)?, at),
             None => {
-                let help = no_openapi_help(app, url)?;
-                DOCS_SEEN.lock().unwrap_or_else(|p| p.into_inner()).push(seen);
-                return Ok(help);
+                let page = crate::tools::fetch_url_text(url)?;
+                let mut all = DOCS_SEEN.lock().unwrap_or_else(|p| p.into_inner());
+                let text = all.get_or_insert_with(HashMap::new).entry(seen).or_default();
+                *text = format!("{text}\n{}", page.to_lowercase()).chars().take(600_000).collect();
+                return Ok(no_openapi_help(app, url, &page));
             }
         }
     };

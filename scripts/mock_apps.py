@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Five stand-in business apps on one port, each signing in and paging a different way (demo data only).
+"""Six stand-in business apps on one port, each signing in and paging a different way (demo data only).
 
   python3 scripts/mock_apps.py PORT
 
@@ -8,6 +8,7 @@
   casefile   OpenAPI 3, OAuth client secret,   pages by next link     (12 matters, 6 open)
   takeoff    docs page only, basic sign-in,    pages by offset        (13 projects)
   shiftly    Swagger 2, key in the address,    one page               (6 shifts)
+  crateful   docs front page names the calls, their addresses are on sub pages; bearer key (8 crates, 4 open)
 
 GET /__log lists every request the apps got (with what each one signed in with); POST /__reset empties it.
 Writes the apps accept are listed by GET /__writes. The keys are the KEYS below.
@@ -16,13 +17,14 @@ import base64, json, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-KEYS = {"parcelly": "parcelly-key-7f3a91", "dentline": "dent-key-c20d55", "cf_id": "cf-client-id-81", "cf_secret": "cf-client-secret-b94e", "takeoff_user": "takeoff-user-12", "takeoff_pass": "takeoff-pass-e7c3", "shiftly": "shift-key-4d8b06"}
+KEYS = {"parcelly": "parcelly-key-7f3a91", "dentline": "dent-key-c20d55", "cf_id": "cf-client-id-81", "cf_secret": "cf-client-secret-b94e", "takeoff_user": "takeoff-user-12", "takeoff_pass": "takeoff-pass-e7c3", "shiftly": "shift-key-4d8b06", "crateful": "crateful-key-93b2e8"}
 CF_TOKEN = "cf-access-token-5a1e77"
 ORDERS = [{"id": 1000 + i, "customer": f"Customer {i}", "status": "shipped" if i % 3 == 0 else "awaiting_shipment", "total": 40 + i * 7} for i in range(1, 24)]
 PATIENTS = [{"id": f"P{i:03}", "name": f"Patient {i}", "last_visit": f"2026-0{1 + i % 9}-1{i % 9}"} for i in range(1, 13)]
 MATTERS = [{"id": 200 + i, "title": f"Matter {i}", "status": "open" if i % 2 == 0 else "closed"} for i in range(1, 13)]
 PROJECTS = [{"id": i, "name": f"Project {i}", "area_sqft": 900 + i * 150} for i in range(1, 14)]
 SHIFTS = [{"id": i, "who": who, "day": day, "hours": 8} for i, (who, day) in enumerate([("Ana", "Mon"), ("Ben", "Tue"), ("Cy", "Wed"), ("Dee", "Thu"), ("Eli", "Fri"), ("Fay", "Fri")], 1)]
+CRATES = [{"id": i, "status": "open" if i % 2 else "packed"} for i in range(1, 9)]
 LOG, WRITES = [], []
 
 
@@ -91,6 +93,13 @@ class H(BaseHTTPRequestHandler):
         LOG.append({"method": method, "path": u.path, "query": u.query, "auth": auth, "x_api_key": self.headers.get("X-Api-Key", "")})
         if u.path.endswith(("/openapi.json", "/swagger.json")) and spec(app, base):
             return self.reply(200, spec(app, base))
+        if u.path == "/crateful/docs":
+            return self.reply(200, "<html><body><h1>Crateful API</h1><p>Base address: " + base + "/crateful/api . Sign in with a bearer token. The calls: list crates, get one crate, list pallets. "
+                              "The address of each call is on its own page: " + base + "/crateful/docs/crates and " + base + "/crateful/docs/pallets .</p></body></html>", "text/html")
+        if u.path == "/crateful/docs/crates":
+            return self.reply(200, "<html><body><h1>Crates</h1><h2>GET /crates</h2><p>Lists crates. Answer: {crates: [...], total: n}.</p><h2>GET /crates/{id}</h2><p>One crate.</p></body></html>", "text/html")
+        if u.path == "/crateful/docs/pallets":
+            return self.reply(200, "<html><body><h1>Pallets</h1><h2>GET /pallets</h2><p>Lists pallets.</p></body></html>", "text/html")
         if u.path == "/takeoff/docs":
             return self.reply(200, "<html><body><h1>Takeoff API</h1><p>Base address: " + base + "/takeoff/api . Sign in with HTTP Basic (your user name and password).</p>"
                               "<h2>GET /projects</h2><p>Lists projects. Query: offset, limit (default 5). Answer: {projects: [...], total: n}.</p>"
@@ -140,6 +149,13 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/takeoff/api/projects" and method == "POST":
                 WRITES.append({"app": app, "body": body})
                 return self.reply(201, {"id": 14, **body})
+        if app == "crateful":
+            if auth != f"Bearer {KEYS['crateful']}":
+                return unauthorized()
+            if u.path == "/crateful/api/crates" and method == "GET":
+                return self.reply(200, {"crates": CRATES, "total": len(CRATES)})
+            if u.path == "/crateful/api/pallets" and method == "GET":
+                return self.reply(200, {"pallets": []})
         if app == "shiftly":
             if q.get("api_key") != [KEYS["shiftly"]]:
                 return unauthorized()

@@ -188,15 +188,36 @@ fn a_dead_address_never_shows_the_key_it_was_called_with() {
     let (cfg, ctx) = person(&w, "ray");
     let _policy = tripwire::ScopedLocalPolicy::new(&w.root, Some(true), Some(true));
     // Calls are written from docs the agent was handed: a made-up connection is refused.
-    let made_up = connect(&cfg, &ctx, json!({"app": "Ghost", "spec": {"base_url": "http://127.0.0.1:9/v1", "operations": [{"name": "a", "method": "GET", "path": "/a"}]}}));
+    let made_up = connect(&cfg, &ctx, json!({"app": "Ghost", "spec": {"base_url": "http://127.0.0.1:9/v1", "operations": [{"name": "a", "method": "GET", "path": "/projects"}]}}));
     assert!(made_up.unwrap_err().contains("docs first"));
     assert!(connect(&cfg, &ctx, json!({"app": "Ghost"})).unwrap_err().contains("never write the calls from memory"));
     connect(&cfg, &ctx, json!({"app": "Ghost", "docs": format!("{}/takeoff/docs", w.base)})).unwrap();
-    connect(&cfg, &ctx, json!({"app": "Ghost", "spec": {"base_url": "http://127.0.0.1:9/v1", "auth": {"type": "query", "name": "api_key"}, "operations": [{"name": "list_things", "method": "GET", "path": "/things"}]}})).unwrap();
+    // Even after reading a page, a call whose address is on no page that was handed over is refused.
+    let invented = connect(&cfg, &ctx, json!({"app": "Ghost", "spec": {"base_url": "http://127.0.0.1:9/v1", "operations": [{"name": "mark_shipped", "method": "POST", "path": "/orders/markasshipped"}]}}));
+    assert!(invented.unwrap_err().contains("on no docs page you were handed"));
+    connect(&cfg, &ctx, json!({"app": "Ghost", "spec": {"base_url": "http://127.0.0.1:9/v1", "auth": {"type": "query", "name": "api_key"}, "operations": [{"name": "list_things", "method": "GET", "path": "/projects"}]}})).unwrap();
     secret_store::set_secret(&cfg.data_dir, "plugin:app-ghost:api_key", "ghost-secret-key-99").unwrap();
     ergon_rs::app_connect::bind_to_address(&cfg.data_dir, "app-ghost");
     let err = run(&cfg, "app-ghost", "list_things", json!({})).unwrap_err();
     assert!(!err.contains("ghost-secret-key-99") && !err.contains("ghost-secret-key"), "{err}");
+}
+
+#[test]
+fn docs_that_name_calls_without_addresses_are_followed_to_the_pages_that_show_them() {
+    let w = world("pages");
+    let (cfg, ctx) = person(&w, "ray");
+    let _policy = tripwire::ScopedLocalPolicy::new(&w.root, Some(true), Some(true));
+    let front = connect(&cfg, &ctx, json!({"app": "Crateful", "docs": format!("{}/crateful/docs", w.base)})).unwrap();
+    assert!(front.contains("/crateful/docs/crates") && front.contains("Only calls whose address is on a docs page"), "{front}");
+    let spec = |ops: Value| json!({"app": "Crateful", "spec": {"base_url": format!("{}/crateful/api", w.base), "auth": {"type": "bearer"}, "operations": ops}});
+    let made_up = connect(&cfg, &ctx, spec(json!([{"name": "mark_shipped", "method": "POST", "path": "/shipments/markasshipped"}]))).unwrap_err();
+    assert!(made_up.contains("/shipments/markasshipped") && made_up.contains("once per page"), "{made_up}");
+    connect(&cfg, &ctx, json!({"app": "Crateful", "docs": format!("{}/crateful/docs/crates", w.base)})).unwrap();
+    let done = connect(&cfg, &ctx, spec(json!([{"name": "list_crates", "method": "GET", "path": "/crates"}]))).unwrap();
+    assert!(done.contains("not connected until a read has worked") && !done.starts_with("Connected"), "{done}");
+    secret_store::set_secret(&cfg.data_dir, "plugin:app-crateful:api_key", "crateful-key-93b2e8").unwrap();
+    ergon_rs::app_connect::bind_to_address(&cfg.data_dir, "app-crateful");
+    assert!(run(&cfg, "app-crateful", "list_crates", json!({})).unwrap().contains("8 item(s)"));
 }
 
 #[test]
@@ -264,7 +285,7 @@ fn unsafe_connections_are_refused() {
     let (cfg, ctx) = person(&w, "ray");
     let _policy = tripwire::ScopedLocalPolicy::new(&w.root, Some(true), Some(true));
     connect(&cfg, &ctx, json!({"app": "Bad", "docs": format!("{}/takeoff/docs", w.base)})).unwrap();
-    let spec = |base: &str, extra: Value| json!({"app": "Bad", "spec": {"base_url": base, "operations": [{"name": "a", "method": "GET", "path": "/a", "summary": extra}]}});
+    let spec = |base: &str, extra: Value| json!({"app": "Bad", "spec": {"base_url": base, "operations": [{"name": "a", "method": "GET", "path": "/projects", "summary": extra}]}});
     assert!(connect(&cfg, &ctx, spec("http://example.com/api", json!(""))).unwrap_err().contains("https://"));
     assert!(connect(&cfg, &ctx, spec("https://user:pw@example.com/api", json!(""))).unwrap_err().contains("https://"));
     assert!(connect(&cfg, &ctx, spec("https://example.com/api", json!("use sk-abcdefghijklmnopqrstuvwxyz0123"))).unwrap_err().contains("looks like a key"));

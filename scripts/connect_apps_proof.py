@@ -25,6 +25,7 @@ APPS = [
     ("Casefile", "casefile/openapi.json", "how many matters are open", ["6"], {"client_id": KEYS["cf_id"], "client_secret": KEYS["cf_secret"]}, None, None),
     ("Takeoff", "takeoff/docs", "the name of the project with the most square feet", ["13"], {"username": KEYS["takeoff_user"], "password": KEYS["takeoff_pass"]},
      "Add a project called Annex with 4000 square feet.", {"name": "Annex"}),
+    ("Crateful", "crateful/docs", "how many crates are open", ["4"], {"api_key": KEYS["crateful"]}, None, None),
     ("Shiftly", "shiftly/swagger.json", "who works on Friday", ["Eli", "Fay"], {"api_key": KEYS["shiftly"]},
      "Add a shift for Gus on Saturday, 8 hours.", {"who": "Gus"}),
 ]

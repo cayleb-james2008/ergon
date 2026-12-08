@@ -4312,7 +4312,9 @@ fn run_loop(
                         }
                         tripwire::post_tool(&tool, &args, &res);
                         // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
-                        let signal = improve::step_signal(res.is_err(), t_tool.elapsed().as_secs());
+                        // Asking for a key is the flow working, not a failure to improve on.
+                        let waits_for_key = tool == "run_plugin_action" && res.as_ref().err().is_some_and(|e| e.contains("not signed in"));
+                        let signal = improve::step_signal(res.is_err() && !waits_for_key, t_tool.elapsed().as_secs());
                         if let Some(kind) = signal {
                             improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), kind, &format!("tool:{tool}"), &ctx.person_id);
                         }
