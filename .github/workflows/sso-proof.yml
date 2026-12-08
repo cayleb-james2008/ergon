@@ -1,0 +1,75 @@
+name: sso-proof
+
+# Company sign-in against a REAL Keycloak (Docker on the runner), the real Ergon binary and a real browser: the
+# provider's own pages and one-time code, roles from groups, an unconfirmed email refused, a leaver signed out.
+# On main and by hand it also has the real AI set it up by chat (a few cents, three repetitions). Pull requests
+# get the Keycloak half only, so a copy of this repo never reads the AI key.
+on:
+  push:
+    branches: [main]
+    paths: ["src/auth.rs", "src/company_sign_in.rs", "src/it_desk.rs", "frontend/src/shell/AuthGate.tsx", "scripts/sso-proof/**", ".github/workflows/sso-proof.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["src/auth.rs", "src/company_sign_in.rs", "src/it_desk.rs", "frontend/src/shell/AuthGate.tsx", "scripts/sso-proof/**", ".github/workflows/sso-proof.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sso-proof-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sso-proof:
+    name: Company sign-in on a real Keycloak
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # Only reads the cache the other jobs made; this job never writes one.
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-sso-proof-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build Ergon
+        run: cargo build --locked --bin ergon
+      - name: Browser for the proof
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+      - name: Sign-in on Keycloak, and the real AI setting it up by chat
+        env:
+          KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OUT: ${{ github.workspace }}/evidence/company-sign-in
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ -n "$KEY" ]; then
+            umask 077
+            printf %s "$KEY" > "$RUNNER_TEMP/model-key"
+            export SSO_CHAT_ARGS="--key-file $RUNNER_TEMP/model-key --reps 3"
+          fi
+          scripts/sso-proof/run.sh
+      - name: Forget the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/model-key"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: company-sign-in-evidence
+          path: evidence/company-sign-in/
