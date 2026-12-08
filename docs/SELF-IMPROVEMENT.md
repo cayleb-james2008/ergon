@@ -206,6 +206,8 @@ One page for managers, written in plain words:
 - For each adopted change: what it was, the before and after score, who approved it, and the undo button.
 - This week's approval rate against last week's, and the total time saved. Time saved is shown two ways: **measured** (clocked runs of tasks Ergon was taught, per person and for the company, less the by-hand time the person gave) and, beside it, what the by-hand times alone would claim. Anything that comes from a company's own per-task minutes without a clock stays marked **modeled**.
 - What people struggled with: the top friction reports, with a count.
+
+Time saved, measured, in one place. The by-hand time is asked once, in the same questions Ergon asks when it learns a task, and kept with that tool (`improve::measured`, `company/improve/measured.json`). A finished chat run of that tool is clocked (not counting a wait for a yes). Each approval card in the same chat counts from the end of the run, or from when it was raised if later, to the answer, at most two minutes. A run saved the by-hand minutes less those; a run with a card turned down saved nothing; a slower run than by hand shows as lost time. The run that follows the yes counts like any other, and the time spent teaching is not subtracted. Tools taught before this, or built by Ergon before anyone asked, have no by-hand time and are not counted. Proof: `tests/measured_time.rs` and `evidence/measured/`.
 - What is waiting for a decision.
 
 It is generated from the log, so it cannot say anything that did not happen.
