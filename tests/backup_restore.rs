@@ -920,6 +920,25 @@ fn backup_http_api_end_to_end_and_gate_confinement() {
     let files_str = files_json.to_string();
     assert!(files_str.contains("service-agreement.md"));
 
+    // Box Health reads watch_restore.json: it follows the restores people ask for, green after one that
+    // worked and red after one that failed (how it is worded on screen is tested in src/watch.rs).
+    let restore_line = || serde_json::from_slice::<Value>(&std::fs::read(data_dir.join("watch_restore.json")).unwrap()).unwrap();
+    let line = restore_line();
+    assert_eq!((&line["ok"], &line["asked"], &line["name"]), (&json!(true), &json!(true), &json!(snap_name)), "{line}");
+    let damaged = snap_name.replace(".zip", "-damaged.zip");
+    let mut bytes = std::fs::read(data_dir.join("backups").join(&snap_name)).unwrap();
+    bytes[80] ^= 0xFF;
+    std::fs::write(data_dir.join("backups").join(&damaged), bytes).unwrap();
+    let (st, failed) = http_json(port, "POST", "/api/backups/restore", Some(&json!({"name": damaged, "confirm": true})), None);
+    assert_eq!(st, 400, "{failed}");
+    let line = restore_line();
+    assert_eq!(line["ok"], false, "{line}");
+    assert!(line["error"].as_str().unwrap().contains("failed verification"), "{line}");
+    std::fs::remove_file(data_dir.join("backups").join(&damaged)).unwrap();
+    let (st, _) = http_json(port, "POST", "/api/backups/restore", Some(&json!({"name": snap_name, "confirm": true})), None);
+    assert_eq!(st, 200);
+    assert_eq!(restore_line()["ok"], true, "a restore that works clears the red line");
+
     // 8. Gated deployment blocks ALL /api/backups* endpoints with 403 (admin local-only)
     let gated_port = spawn_test_server(&data_dir, Some("Gate-Secret-42".to_string()));
     for (method, path, body) in [
@@ -1143,6 +1162,52 @@ fn a_backup_killed_part_way_leaves_the_last_good_one_alone() {
     assert_ne!(next[0].name, good[0].name);
     assert_eq!(next[0].file_count, Some(6));
     assert!(backup::verify_backup_file(&next[0].path, None).valid);
+}
+
+/// A restore for a service that owns its data folder but nothing around it (the Docker image: data on a
+/// volume at /data, `/` owned by root). It must stage and swap inside the data folder, and a failure
+/// must leave the old data as it was.
+#[cfg(unix)]
+#[test]
+fn a_restore_needs_no_write_access_next_to_the_data_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root ignores folder permissions (CI runs it as a normal user)");
+        return;
+    }
+    struct Unlock(PathBuf);
+    impl Drop for Unlock {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let tmp = TempDir::new("locked_parent");
+    let data = tmp.path().join("volume").join("data");
+    seed_rich_instance(&data);
+    std::fs::write(data.join(".vault.key"), "keep-me").unwrap();
+    let cfg = BackupConfig { enabled: true, ..Default::default() };
+    let made = backup::run_backup_with_config(&data, &cfg, None).unwrap();
+    let zip = data.join("backups").join(&made.filename);
+    let notes = data.join("workspace/contracts/service-agreement.md");
+    let original = std::fs::read(&notes).unwrap();
+    std::fs::write(&notes, "damaged").unwrap();
+    std::fs::write(data.join("extra-after-backup.txt"), "not in the backup").unwrap();
+
+    let volume = tmp.path().join("volume");
+    let _unlock = Unlock(volume.clone());
+    std::fs::set_permissions(&volume, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let summary = backup::restore_backup(&zip, &data, true).unwrap_or_else(|e| panic!("restore failed: {e}"));
+
+    assert!(summary.verified_on_disk);
+    assert_eq!(std::fs::read(&notes).unwrap(), original, "the backup's file is back");
+    assert!(!data.join("extra-after-backup.txt").exists(), "what the backup did not hold is gone");
+    assert_eq!(std::fs::read_to_string(data.join(".vault.key")).unwrap(), "keep-me", "the key is kept");
+    let snapshot = summary.pre_restore_snapshot.expect("a safety snapshot of the old data");
+    assert!(data.join("backups").join(snapshot).exists());
+    assert!(zip.exists(), "backups stay");
+    let leftovers: Vec<_> = std::fs::read_dir(&data).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(".ergon-")).collect();
+    assert!(leftovers.is_empty(), "work folders left behind: {leftovers:?}");
+    assert_eq!(std::fs::read_dir(&volume).unwrap().count(), 1, "nothing was written beside the data folder");
 }
 
 fn peak_rss_mib() -> u64 {
