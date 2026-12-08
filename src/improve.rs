@@ -43,7 +43,7 @@ const SMALL_LINES: usize = 40;
 /// Replay cases a company-level change needs behind it before a rule may approve it.
 const MIN_AUTO_CASES: u64 = 8;
 /// "garbled": the model wrote something Ergon could not read and had to be asked again.
-const SIGNALS: [&str; 12] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved", "abandoned", "garbled"];
+const SIGNALS: [&str; 13] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved", "abandoned", "garbled", "update_held"];
 
 fn dir(root: &Config) -> PathBuf {
     crate::company_db::company_dir(&root.data_dir).join("improve")
@@ -783,6 +783,11 @@ pub fn signal_in(root_data_dir: &std::path::Path, kind: &str, target: &str, pers
     let _ = record_signal(&cfg_in(root_data_dir), kind, target, person_id, None, None, None, "");
 }
 
+/// A new version the box tried on its own recent work and held back. The line holds counts and reasons only, never a task.
+pub fn update_held(root_data_dir: &std::path::Path, version: &str, line: &str) {
+    let _ = record_signal(&cfg_in(root_data_dir), "update_held", &format!("update:{version}"), "", None, None, None, line);
+}
+
 /// How a finished tool step counts for the loop: a failure, or a step slow enough (15 s) that a person would notice.
 pub fn step_signal(failed: bool, secs: u64) -> Option<&'static str> {
     if failed { Some("error") } else if secs >= 15 { Some("slow") } else { None }
@@ -1013,6 +1018,9 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     for c in &changes {
         let tail = if c["undoable"] == true { "You can undo it." } else { "It was later undone." };
         lines.push(format!("Better: {} (held-back score {:.0}% to {:.0}%). {tail}", s(c, "title"), c["before"].as_f64().unwrap_or(0.0) * 100.0, c["after"].as_f64().unwrap_or(0.0) * 100.0));
+    }
+    for e in sig.iter().filter(|e| s(e, "kind") == "update_held" && e["ts"].as_u64().unwrap_or(0) >= week) {
+        lines.push(format!("Held back before installing: {}.", s(e, "note").trim_end_matches('.')));
     }
     for (k, n) in friction.iter().take(5) {
         lines.push(format!("Still rough: {k} ({n} times)."));

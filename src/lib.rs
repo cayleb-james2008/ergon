@@ -135,6 +135,7 @@ pub use tools::{
 pub mod ui;
 pub mod ui_cards;
 pub mod update;
+pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
 pub mod voice_vocab;

@@ -599,7 +599,8 @@ pub(super) fn try_route_system(
                 return Some(respond_json(stream, 403, &json!({"error": msg})));
             }
             if req.path == "/api/update/apply" || req.path == "/api/update/install" {
-                match state.updater.apply_authorized() {
+                let anyway = serde_json::from_slice::<Value>(&req.body).is_ok_and(|b| b["anyway"] == json!(true));
+                match if anyway { state.updater.apply_authorized_anyway() } else { state.updater.apply_authorized() } {
                     Ok(v) => {
                         let mut snap = state
                             .updater
