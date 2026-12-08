@@ -159,6 +159,7 @@ def main():
     ap.add_argument("--good", required=True)
     ap.add_argument("--regressed", action="append", required=True, metavar="LABEL=PATH")
     ap.add_argument("--reps", type=int, default=2)
+    ap.add_argument("--clean-reps", type=int, help="clean candidates to try (default: --reps); more of them show how much a clean build's cost varies")
     ap.add_argument("--out")
     args = ap.parse_args()
     key = open(os.path.expanduser(args.key_file)).read().strip()
@@ -175,10 +176,12 @@ def main():
         for spec in args.regressed:
             label, _, path = spec.partition("=")
             faults[label] = with_version(path, os.path.join(root, f"regressed-{label}"), version, NEXT)
-        for rep in range(args.reps):
-            for label, candidate in faults.items():
-                results.append(dict(scenario(f"{label}-{rep}", candidate, name, args.good, company, root, key, args), expect="held"))
-            results.append(dict(scenario(f"clean-{rep}", clean, name, args.good, company, root, key, args), expect="installed"))
+        for rep in range(max(args.reps, args.clean_reps or 0)):
+            if rep < args.reps:
+                for label, candidate in faults.items():
+                    results.append(dict(scenario(f"{label}-{rep}", candidate, name, args.good, company, root, key, args), expect="held"))
+            if rep < (args.clean_reps if args.clean_reps is not None else args.reps):
+                results.append(dict(scenario(f"clean-{rep}", clean, name, args.good, company, root, key, args), expect="installed"))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     bad = [r for r in results if (r["expect"] == "held") != (r["status"] == 409)
@@ -186,7 +189,9 @@ def main():
            or not r["scratch_removed"]]
     print()
     for r in results:
-        print(f"  {r['label']:<12} expected {r['expect']:<9} got HTTP {r['status']}  {r['secs']:>6}s  {r['held'] or r['tried'] or r['error']}")
+        cost = ((r.get("trial") or {}).get("cost")) or {}
+        ratios = f"  [steps x{cost.get('steps', 0):.2f} tokens x{cost.get('tokens', 0):.2f} time x{cost.get('time', 0):.2f} over {cost.get('pairs')} tasks]" if cost else ""
+        print(f"  {r['label']:<12} expected {r['expect']:<9} got HTTP {r['status']}  {r['secs']:>6}s  {r['held'] or r['tried'] or r['error']}{ratios}")
     print(f"{len(results) - len(bad)}/{len(results)} as expected")
     if args.out:
         json.dump(results, open(args.out, "w"), indent=1)
