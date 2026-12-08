@@ -749,7 +749,7 @@ pub fn describe(root: &Path, payload: &Value) -> Result<Offer, String> {
             ("updates", format!("Install {} on: {}", plural(total, "update"), lines.join("; ")), false),
             ("when", when_text, false),
             ("check", "Afterwards Ergon looks at each PC again and tells you if anything did not go in".to_string(), false),
-            ("restart", "Ergon never restarts a PC by itself. If an update needs one, you will be told which PC".to_string(), true),
+            ("restart", "Ergon never restarts a PC by itself. If an update needs one, you will be told which PC".to_string(), false),
         ],
     })
 }
