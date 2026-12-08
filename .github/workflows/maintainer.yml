@@ -262,7 +262,7 @@ jobs:
         env:
           LAND: ${{ steps.land.outputs.sha }}
         run: |
-          set -uo pipefail
+          set -uo pipefail; set +e # the judge's exit code is read, not fatal
           . scripts/maintainer-lib.sh
           build() { clean cargo build --locked --bin ergon && cp target/debug/ergon "$1" && strip "$1"; }
           green=false; line="The merged code did not build."
@@ -272,7 +272,7 @@ jobs:
               python3 scripts/maintainer_judge.py --key-file "$RUNNER_TEMP/model-key" --before "$RUNNER_TEMP/before" --after "$RUNNER_TEMP/after" --out "$RUNNER_TEMP/judge.json" | tee "$RUNNER_TEMP/judge.txt"
               line=$(jq -r '.line | gsub("\n"; " ")' "$RUNNER_TEMP/judge.json" 2>/dev/null || echo "The trial did not finish.")
               [ "$(jq -r .code "$RUNNER_TEMP/judge.json" 2>/dev/null)" = 0 ] && { green=true; break; }
-              sleep 90
+              [ "$try" = 1 ] && sleep 90
             done
           fi
           rm -f "$RUNNER_TEMP/model-key"
