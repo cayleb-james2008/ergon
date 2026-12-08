@@ -5938,8 +5938,9 @@ fn run_agent_inner(
         &ledger.written,
         &ledger.consumed,
     );
-    // A file on the company's shared drive is not "missing": it is just not in this person's workspace.
-    let shared = shared_files::list(&ctx.root_data_dir, auth::Role::Admin, "", "");
+    // A file on the company's shared drive (or recently removed from it) is not "missing": it is just not in this person's workspace.
+    let mut shared = shared_files::list(&ctx.root_data_dir, auth::Role::Admin, "", "");
+    shared.extend(shared_files::removed(&ctx.root_data_dir, auth::Role::Admin, ""));
     let missing_named: Vec<_> = missing_named
         .into_iter()
         .filter(|n| !shared.iter().any(|f| f["path"].as_str().is_some_and(|p| p.ends_with(n.as_str()))))

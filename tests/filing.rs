@@ -226,5 +226,9 @@ fn the_agent_tool_lists_categories_and_files_on_request() {
     assert_eq!(category_of(&root, Role::Admin, "terms"), "Contracts & legal");
     filing::sweep(&cfg, &root);
     assert_eq!(category_of(&root, Role::Admin, "terms"), "Contracts & legal");
-    assert!(ask(json!({"action": "write", "path": "x.txt", "content": "x", "category": "Spaceships"})).is_err());
+    // A made-up category on a save (an agent copying a placeholder) saves the file and leaves the filing to Ergon.
+    let kept = ask(json!({"action": "write", "path": "x.txt", "content": "x", "category": "..."})).unwrap();
+    assert!(kept["saved"]["category"].is_null(), "{kept}");
+    filing::sweep(&cfg, &root);
+    assert_eq!(category_of(&root, Role::Admin, "x.txt"), "Reports & notes", "Ergon filed it, nobody locked it");
 }

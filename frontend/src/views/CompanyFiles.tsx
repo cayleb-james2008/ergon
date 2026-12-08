@@ -123,8 +123,10 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
     if (r.ok) toast.success(`${f.name} was removed.`, { duration: 10000, action: gone ? { label: "Undo", onClick: () => void putBack(f.name, f.path, gone.removed_ms) } : undefined });
     else toast.error(r.error || "Could not remove that.");
     if (byKeyboard) {
-      const beside = (files ?? []).filter((x) => x.path !== f.path && (x.category ?? NEW) === (f.category ?? NEW));
-      keep.current = { attr: "data-remove", value: beside[0]?.path ?? "" };
+      // The keyboard moves to the row that slides up into this one's place (or the one above when it was last).
+      const shown = groups.flatMap((g) => g.files.slice(0, wide.includes(g.name) ? undefined : SHOWN));
+      const at = shown.findIndex((x) => x.path === f.path);
+      keep.current = { attr: "data-remove", value: (shown[at + 1] ?? shown[at - 1])?.path ?? "" };
     }
     await load();
   };

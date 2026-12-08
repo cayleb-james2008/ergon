@@ -171,6 +171,10 @@ try {
     await p.getByRole("button", { name: "Remove tmp-note-b.txt" }).waitFor({ timeout: 15000 });
     await p.waitForFunction(() => !document.body.innerText.includes("Just added"), null, { timeout: 15000 });
     const at = async () => p.evaluate(() => `${document.activeElement?.tagName}:${document.activeElement?.getAttribute("data-remove") ?? document.activeElement?.textContent?.trim().slice(0, 20)}`);
+    // Focus must land on the row that slides up into the removed row's place, not the first row of its group.
+    const order = await p.evaluate(() => [...document.querySelectorAll("[data-remove]")].map((b) => b.getAttribute("data-remove")));
+    const ia = order.indexOf("tmp-note-a.txt");
+    const expected = order[ia + 1] ?? order[ia - 1];
     await p.getByRole("button", { name: "Remove tmp-note-a.txt" }).focus();
     await p.keyboard.press("Enter");
     await p.waitForTimeout(900);
@@ -179,9 +183,9 @@ try {
     await p.waitForTimeout(900);
     const second = await at();
     await p.getByTestId("company-files-removed").locator("summary").click();
-    for (const n of names) await p.getByRole("button", { name: `Put back ${n}` }).click();
+    for (const n of ["tmp-note-a.txt", expected]) await p.getByRole("button", { name: `Put back ${n}` }).click(); // the second Enter removed the row focus moved to
     await p.getByRole("button", { name: "Remove tmp-note-a.txt" }).waitFor({ timeout: 8000 });
-    return { pass: first.startsWith("BUTTON:") && !first.includes("tmp-note-a") && !second.startsWith("BODY"), detail: `after the first removal focus is on ${first}, after the second on ${second}` };
+    return { pass: first === `BUTTON:${expected}` && !second.startsWith("BODY"), detail: `after removing a focus is on ${first} (wanted ${expected}; list ${order.join(" ")}), after the second removal on ${second}` };
   });
 
   await step("search narrows across the groups, also by a category's name", async () => {

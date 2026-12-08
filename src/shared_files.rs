@@ -349,10 +349,11 @@ pub fn listing(root: &Path, role: Role, person: &str, q: &str, category: &str) -
     json!({ "files": files, "tables": tables, "categories": crate::filing::CATEGORIES })
 }
 
-/// A file saved with a `category` goes straight under it, as the person's own pick (so Ergon never re-files it).
+/// A file saved with a `category` the person asked for goes straight under it, as their own pick (so Ergon never re-files
+/// it). A made-up or placeholder name is ignored: the file is saved and Ergon files it.
 fn under_asked_category(root: &Path, role: Role, person: &str, args: &Value, saved: Value) -> Result<String, String> {
-    let saved = match args["category"].as_str().filter(|c| !c.trim().is_empty()) {
-        Some(c) => categorize(root, role, person, saved["path"].as_str().unwrap_or(""), crate::filing::parse_choice(c)?)?,
+    let saved = match args["category"].as_str().and_then(crate::filing::pick) {
+        Some(c) => categorize(root, role, person, saved["path"].as_str().unwrap_or(""), Some(c))?,
         None => saved,
     };
     Ok(json!({ "saved": saved }).to_string())
