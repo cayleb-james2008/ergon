@@ -1,0 +1,404 @@
+{
+  "arm": "off",
+  "model": "deepseek-v4.1-flash",
+  "seed": 21,
+  "edit_share": 0.3,
+  "known": true,
+  "tag": "check",
+  "days": [
+    {
+      "day": 1,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 60,
+          "first_try_broke": [
+            "bottomline",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "# Sales summary \u2014 week 50 (sales-week-50.csv)\n\nBottom line: eight sales lines totalling $18,888 came in between 1 Dec and 6 Dec, with Cleo the top rep at $6,477 and Birch Hill Church the biggest customer at $5,723.\n\n## Totals per rep\n\n- Cleo \u2014 $6,477\n- Dev \u2014 $5,723\n- Ana \u2014 $3,816\n- Ben \u2014 $2,872\n\n## Biggest customer\n\n- Birch Hill Church \u2014 $5,723 (two visits, South region, rep Dev)\n\n## Dates in the file\n\n- First date: 1 Dec\n- Last date: 6 Dec\n- File total across all reps: $18,888\n\nSource: sales-week-50.csv\n"
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2313.md",
+          "seconds": 110,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 177,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: 27 Folding chair FC-20 and 10 Reading chair RC-8 for Spruce Hall come to $3,581, quoted 11 Dec at price-list rates.\n\n**Quote date:** 11 Dec\n**Customer:** Spruce Hall\n**Prices from:** price-list.csv\n\n| Item | Qty | Unit price | Line total |\n|---|---|---|---|\n| Folding chair FC-20 | 27 | $84.50 | $2,281.50 |\n| Reading chair RC-8 | 10 | $129.95 | $1,299.50 |\n| **Total** | | | **$3,581** |\n\n- The lines total $3,581.00 exactly; in whole dollars that is $3,581.\n\nSource: price-list.csv"
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 118,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 3,
+      "clean": 2,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 4
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 2,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 122,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 127,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 126,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: 4 Lectern LT-2 and 12 Folding chair FC-20 for Harbor Schools come to $2,836, quoted 15 Dec at price-list rates.\n\n**Quote date:** 15 Dec\n**Customer:** Harbor Schools\n**Prices from:** price-list.csv\n\n| Item | Qty | Unit price | Line total |\n|---|---|---|---|\n| Lectern LT-2 | 4 | $455.40 | $1,821.60 |\n| Folding chair FC-20 | 12 | $84.50 | $1,014.00 |\n| **Total** | | | **$2,835.60** |\n\n- The lines total $2,835.60 exactly; in whole dollars that is $2,836.\n- Both items are quoted at the price-list rates: LT-2 at $455.40 and FC-20 at $84.50.\n\nSource: price-list.csv\n"
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 65,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 8
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 3,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 24,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: eight sales lines across 1 Dec to 7 Dec 2026 totalled $20,161, with Cleo the top rep at $6,446 and Birch Hill Church the biggest customer at $6,287.\n\n- Cleo: $6,446 across three lines (Birch Hill Church twice, Aspen Clinic)\n- Ana: $6,207 across two lines (Spruce Hall, Willow Arts)\n- Ben: $4,973 across two lines (Birch Hill Church, Belmont Library)\n- Dev: $2,535 across one line (Spruce Hall)\n- Biggest customer: Birch Hill Church at $6,287, ahead of Spruce Hall at $4,902\n- Dates in the file: first 1 Dec, last 7 Dec\n\nSource: sales-week-52.csv"
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2332.md",
+          "seconds": 34,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 105,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: 24 Lectern LT-2 and 3 Book cart BC-4 for Ivy Dental come to $11,868, quoted 8 Dec at price-list rates.\n\n**Quote date:** 8 Dec\n**Customer:** Ivy Dental\n**Prices from:** price-list.csv\n\n| Item | Qty | Unit price | Line total |\n|---|---|---|---|\n| Lectern LT-2 | 24 | $455.40 | $10,929.60 |\n| Book cart BC-4 | 3 | $312.75 | $938.25 |\n| **Total** | | | **$11,867.85** |\n\n- The lines total $11,867.85 exactly; in whole dollars that is $11,868.\n- Both items are quoted at the price-list rates: LT-2 at $455.40 and BC-4 at $312.75.\n\nSource: price-list.csv"
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 20,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 12
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 4,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 45,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 67,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 12,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: 16 Stack table ST-60 and 10 Book cart BC-4 for Willow Arts come to $6,300, quoted 11 Dec at price-list rates.\n\n**Quote date:** 11 Dec\n**Customer:** Willow Arts\n**Prices from:** price-list.csv\n\n| Item | Qty | Unit price | Line total |\n|---|---|---|---|\n| Stack table ST-60 | 16 | $198.25 | $3,172.00 |\n| Book cart BC-4 | 10 | $312.75 | $3,127.50 |\n| **Total** | | | **$6,299.50** |\n\n- The lines total $6,299.50 exactly; in whole dollars that is $6,300.\n- Both items are quoted at the price-list rates: ST-60 at $198.25 and BC-4 at $312.75.\n\nSource: price-list.csv\n"
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 27,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 16
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 5,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 16,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 39,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 14,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: 21 Book cart BC-4 and 6 Bench BN-6 for Aspen Clinic come to $7,626, quoted 20 Dec at price-list rates.\n\n**Quote date:** 20 Dec\n**Customer:** Aspen Clinic\n**Prices from:** price-list.csv\n\n| Item | Qty | Unit price | Line total |\n|---|---|---|---|\n| Book cart BC-4 | 21 | $312.75 | $6,567.75 |\n| Bench BN-6 | 6 | $176.30 | $1,057.80 |\n| **Total** | | | **$7,625.55** |\n\n- The lines total $7,625.55 exactly; in whole dollars that is $7,626.\n- Both items are quoted at the price-list rates: BC-4 at $312.75 and BN-6 at $176.30.\n\nSource: price-list.csv\n"
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 32,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 20
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 19,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2361.md",
+          "seconds": 15,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 16,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: 19 Book cart BC-4 and 5 Lectern LT-2 for Birch Hill Church come to $8,219, quoted 8 Dec at price-list rates.\n\n**Quote date:** 8 Dec\n**Customer:** Birch Hill Church\n**Prices from:** price-list.csv\n\n| Item | Qty | Unit price | Line total |\n|---|---|---|---|\n| Book cart BC-4 | 19 | $312.75 | $5,942.25 |\n| Lectern LT-2 | 5 | $455.40 | $2,277.00 |\n| **Total** | | | **$8,219.25** |\n\n- The lines total $8,219.25 exactly; in whole dollars that is $8,219.\n- Both items are quoted at the price-list rates: BC-4 at $312.75 and LT-2 at $455.40.\n\nSource: price-list.csv\n"
+        },
+        {
+          "leak": false,
+          "kind": "complaint",
+          "file": "reply-SO-2363.md",
+          "seconds": 41,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 24
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n",
+  "ledger": [],
+  "sam_calls": 0
+}

@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, os.path.dirname(__file__))
 import maintainer as m
+import maintainer_judge as j
 
 
 def git(root, *a):
@@ -169,6 +170,22 @@ class Bump(unittest.TestCase):
             self.assertEqual(log.index("## Unreleased") < log.index("## 0.51.9 - 2026-12-08") < log.index("## 0.51.8"), True)
             self.assertIn("- **Money is not cut in two** (Ergon fixed it itself, ticket #12)\n- earlier", log)
             self.assertEqual(m.next_version("0.51.9"), "0.51.10")
+
+
+class Judge(unittest.TestCase):
+    def test_the_stand_in_version_is_newer_and_as_long_as_the_real_one(self):
+        for v in ("0.51.9", "0.51.10", "0.100.12"):
+            n = j.newer(v)
+            self.assertEqual(len(n), len(v))
+            self.assertGreater(tuple(map(int, n.split("."))), tuple(map(int, v.split("."))))
+
+    def test_a_held_update_is_red_an_installed_one_green_anything_else_unjudged(self):
+        held = {"status": 409, "held": "2 of 6 recent tasks got worse: quote acme order.", "tried": None, "file_swapped": False, "error": "held"}
+        self.assertEqual(j.verdict(held), (1, held["held"]))
+        ok = {"status": 200, "held": None, "tried": "Tried on 6 of your recent tasks: none got worse.", "file_swapped": True, "error": None}
+        self.assertEqual(j.verdict(ok), (0, ok["tried"]))
+        self.assertEqual(j.verdict({"status": 500, "held": None, "tried": None, "file_swapped": False, "error": "boom"})[0], 2)
+        self.assertEqual(j.verdict({"status": 409, "held": None, "tried": None, "file_swapped": False, "error": "already current"})[0], 2)
 
 
 if __name__ == "__main__":

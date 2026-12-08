@@ -830,11 +830,21 @@ pub fn think_first_step() {
     THINK.with(|t| t.set(2));
 }
 
-/// Whether a failed call is the service's passing trouble (overloaded, rate limited, unreachable).
+/// How `friendly_model_error` begins when the service answered with nothing.
+const NOTHING_SAID: &str = "The AI model sent back an empty answer";
+
+/// Whether a failed call is the service's passing trouble (overloaded, rate limited, unreachable, or answering nothing).
 pub fn may_pass(friendly: &str) -> bool {
-    ["The AI model service is busy", "The AI model service is having trouble", "Ergon could not reach the AI model"]
+    ["The AI model service is busy", "The AI model service is having trouble", "Ergon could not reach the AI model", NOTHING_SAID]
         .iter()
         .any(|p| friendly.starts_with(p))
+}
+
+/// How long a task waits out this failure: `patience`, but a service that keeps answering nothing is waited on for
+/// at most 45 s, since that is as often a model that cannot do the task as a busy minute.
+pub fn patience_for(cfg: &Config, friendly: &str) -> std::time::Duration {
+    let p = patience(cfg);
+    if friendly.starts_with(NOTHING_SAID) { p.min(std::time::Duration::from_secs(45)) } else { p }
 }
 
 /// How long a task waits for a service in trouble before it gives up. A model on this computer is down, not busy.
@@ -861,7 +871,14 @@ pub fn call_model_with_usage_streaming(
                     answer = Err(CANCELLED.to_string());
                     break;
                 }
+                // A model that thinks can spend all it has on thinking and say nothing; asking again with the same
+                // amount of thinking asks for the same nothing.
+                let thought = THINK.with(|t| t.get());
+                if e.starts_with(EMPTY_ANSWER) {
+                    think_next_step(false);
+                }
                 answer = ask();
+                think_next_step(thought);
             }
             _ => break,
         }

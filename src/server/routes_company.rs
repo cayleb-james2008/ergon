@@ -164,6 +164,7 @@ pub(super) fn try_route_company_work(
                 return Some(match records::edit_pending_draft(&runtime.cfg.data_dir, &id, &body) {
                     Ok(old) => {
                         crate::improve::note_edit(root_cfg, &id, &old, &body);
+                        crate::desk_learning::learn_later(&effective_cfg(state, runtime), crate::desk_learning::Moment::edit(&old, &body));
                         respond_json(stream, 200, &json!({"ok": true}))
                     }
                     Err(e) => respond_err(stream, 400, &e),
@@ -290,6 +291,15 @@ pub(super) fn try_route_company_work(
                         (updated, final_outcome)
                     } else {
                         (decision, outcome)
+                    };
+                    // A named answer reads as that answer: "No, don't send it" is never shown as a plain "Approved".
+                    let outcome = match picked.as_deref() {
+                        Some(c) if action == "approve" && decision["kind"] == "checkpoint" => {
+                            let said = format!("You chose \u{201c}{c}\u{201d}.");
+                            let _ = records::set_decision_outcome(&runtime.cfg.data_dir, &id, &said);
+                            said
+                        }
+                        _ => outcome,
                     };
                     if decision["kind"].as_str() == Some("checkpoint") {
                         if let Some(prun_id) = decision["pipeline_run_id"].as_str().filter(|s| !s.is_empty()) {

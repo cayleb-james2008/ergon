@@ -154,7 +154,7 @@ function EmailRouting({ connected }: { connected: boolean }) {
       <div className="min-w-0 flex-1">
         <p className="font-medium text-ink">Email routing</p>
         <p className="text-xs text-ink-3">
-          Check each person's connected Outlook inbox and send new mail to whoever owns it in the office desk. It only reads, and replies still wait for approval.
+          Check each person's connected Outlook inbox and send new mail to whoever owns it in the office desk. It also reads sent mail to remind people of promises they made to customers before they are due. It only reads, and replies still wait for approval.
           {!connected && " It starts working for each person once they sign in."}
           {inbox.enabled && inbox.checked_ms ? ` Last checked ${new Date(inbox.checked_ms).toLocaleTimeString()}.` : ""}
         </p>

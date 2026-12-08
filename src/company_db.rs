@@ -775,10 +775,16 @@ pub fn query_company_db(
 
     match table_norm.as_str() {
         "people" => {
+            // Whether an account is turned off is for administrators only: it is how "who was shut down?" gets its answer.
+            let off: Vec<String> = if role.is_admin() {
+                crate::auth::AuthStore::load(root_data_dir).list_users().iter().filter(|u| u.disabled).map(|u| u.person_id.clone()).collect()
+            } else {
+                Vec::new()
+            };
             let rows: Vec<Value> = people
                 .people
                 .iter()
-                .map(|p| json!({ "id": p.id, "name": p.name, "role": p.role }))
+                .map(|p| if off.contains(&p.id) { json!({ "id": p.id, "name": p.name, "role": p.role, "account": "turned off" }) } else { json!({ "id": p.id, "name": p.name, "role": p.role }) })
                 .collect();
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "people", "total": total, "limit": limit, "rows": rows }))
@@ -879,6 +885,8 @@ pub fn query_company_db(
             if table_norm == "waiting" {
                 // What needs an answer today in one look: mail not yet answered, and the jobs on hold.
                 rows.retain(|r| !matches!(r["status"].as_str(), Some("reply_sent" | "reply_denied" | "change_filed" | "change_denied")));
+                // What people told customers they would do, and have not yet done.
+                rows.extend(crate::duties::promises::open_rows(root_cfg, principal_person_id, role.is_admin()));
                 if let Ok(board) = crate::desk::board::run(root_cfg, principal_person_id, &json!({"action": "find", "status": "hold"})) {
                     for j in board["matches"].as_array().into_iter().flatten() {
                         rows.push(json!({"kind": "job on hold", "line": j["line"], "title": j["title"], "details": j["details"]}));

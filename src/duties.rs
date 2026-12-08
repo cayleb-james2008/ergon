@@ -15,7 +15,9 @@ use crate::tools::atomic_write_bytes_with_mode;
 use crate::{improve, plugin_cloud, Config, PeopleState, Person};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::RwLock;
+
+pub mod promises;
 
 const DAY_MS: u64 = 86_400_000;
 const CHECK_EVERY: u64 = 60 * 60_000;
@@ -30,8 +32,6 @@ pub const INVOICE_TARGET: &str = "prompt:invoice_followup";
 pub const QUOTE_TARGET: &str = "prompt:quote_followup";
 pub const INVOICE_PROMPT: &str = "Write a short, polite email body reminding a customer about an unpaid invoice. Use the details given.";
 pub const QUOTE_PROMPT: &str = "Write a short, friendly email body checking whether a customer has any questions about a quote we sent. Use the details given.";
-
-static LOCK: Mutex<()> = Mutex::new(());
 
 pub struct Ctx<'a> {
     pub root: &'a Config,
@@ -48,7 +48,7 @@ pub fn state(root: &Config) -> Value {
 }
 
 fn update_state(root: &Config, f: impl FnOnce(&mut Value)) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(path(root));
     let mut st = state(root);
     f(&mut st);
     if let Ok(bytes) = serde_json::to_vec_pretty(&st) {
@@ -375,6 +375,11 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
         if made > 0 {
             ran.push("followups");
         }
+    }
+
+    // Promises people made to customers in their sent mail: nudged the day before they are due, a manager told when one is missed.
+    if promises::run(ctx, now, &mut notify) > 0 {
+        ran.push("promises");
     }
 
     // The brief: once a day per person, only when there is something to say.

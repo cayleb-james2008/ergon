@@ -1291,6 +1291,20 @@ impl AuthStore {
         }
     }
 
+    /// After a restore put other files back: take the accounts and company sign-in the files now hold. Sessions are
+    /// not read from them (one that was ended on purpose must not come back); the live ones stay, except those of an
+    /// account the restore removed or turned off.
+    pub fn reload_from_disk(&self) {
+        let users = Self::load_users_file(&Self::users_path(&self.root_data_dir));
+        let mut oidc = Self::load_oidc_file(&self.root_data_dir);
+        oidc.apply_env_overrides();
+        let mut inner = self.inner.write().unwrap_or_else(|p| p.into_inner());
+        inner.sessions.retain(|_, s| users.iter().any(|u| u.id == s.user_id && !u.disabled));
+        inner.users = users;
+        inner.oidc = oidc;
+        let _ = self.persist_sessions_locked(&inner);
+    }
+
     fn load_users_file(path: &Path) -> Vec<AuthUser> {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Vec::new();
@@ -1953,7 +1967,7 @@ impl AuthStore {
         let _ = self.persist_sessions_locked(&inner);
         // A deleted account's API keys stop working with it.
         let person_id = removed.person_id.clone();
-        with_api_keys_lock(|| {
+        with_api_keys_lock(&self.root_data_dir, || {
             let mut keys = load_api_keys_unlocked(&self.root_data_dir);
             let before = keys.len();
             keys.retain(|k| k.person_id != person_id);
@@ -2775,10 +2789,8 @@ pub const VALID_API_KEY_SCOPES: [&str; 7] = [
     "admin",
 ];
 
-static API_KEYS_LOCK: Mutex<()> = Mutex::new(());
-
-fn with_api_keys_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = API_KEYS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+fn with_api_keys_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(api_keys_path(root_data_dir));
     f()
 }
 
@@ -2948,7 +2960,7 @@ pub fn create_api_key(
         expires_at_ms,
     };
 
-    with_api_keys_lock(|| {
+    with_api_keys_lock(root_data_dir, || {
         let mut keys = load_api_keys_unlocked(root_data_dir);
         keys.push(rec.clone());
         save_api_keys_unlocked(root_data_dir, &keys).map_err(|e| (500, e))?;
@@ -2957,7 +2969,7 @@ pub fn create_api_key(
 }
 
 pub fn list_api_keys(root_data_dir: &Path) -> Vec<ApiKeyRecord> {
-    with_api_keys_lock(|| load_api_keys_unlocked(root_data_dir))
+    with_api_keys_lock(root_data_dir, || load_api_keys_unlocked(root_data_dir))
 }
 
 pub fn revoke_api_key(root_data_dir: &Path, id: &str) -> Result<bool, String> {
@@ -2965,7 +2977,7 @@ pub fn revoke_api_key(root_data_dir: &Path, id: &str) -> Result<bool, String> {
     if target.is_empty() {
         return Err("key id is required".to_string());
     }
-    with_api_keys_lock(|| {
+    with_api_keys_lock(root_data_dir, || {
         let mut keys = load_api_keys_unlocked(root_data_dir);
         let before = keys.len();
         keys.retain(|k| k.id != target);
@@ -2989,7 +3001,7 @@ pub fn authenticate_api_key(
     let presented_hash = token_sha256(trimmed);
     let now = now_millis();
 
-    let matched = with_api_keys_lock(|| {
+    let matched = with_api_keys_lock(root_data_dir, || {
         let mut keys = load_api_keys_unlocked(root_data_dir);
         let idx = keys.iter().position(|k| {
             tripwire::ct_eq(k.key_sha256.as_bytes(), presented_hash.as_bytes())

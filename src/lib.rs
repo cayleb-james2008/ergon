@@ -18,6 +18,7 @@ macro_rules! lock_file {
 }
 
 pub mod agent_identity;
+pub mod app_connect;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
@@ -37,6 +38,7 @@ pub mod context_synthesis;
 pub mod contracts;
 pub mod decision_classifier;
 pub mod decision_log;
+pub mod desk_learning;
 pub mod erasure;
 pub mod delegation_audit;
 pub mod desk;
@@ -1978,12 +1980,22 @@ pub fn memory_for_prompt(memory: &str) -> String {
     )
 }
 
-fn recent_prefs(memory: &str) -> Vec<String> {
-    let mut prefs = standing_preferences(memory);
-    if prefs.len() > PREFS_IN_PROMPT {
-        prefs.drain(..prefs.len() - PREFS_IN_PROMPT);
+/// The learned preferences a prompt carries. Past 60, the newest 30 stay and the other places go to older ones that
+/// share words with the task (newest first among equals), so what a person taught is not lost to age alone.
+fn recent_prefs(memory: &str, task: Option<&str>) -> Vec<String> {
+    let prefs = standing_preferences(memory);
+    if prefs.len() <= PREFS_IN_PROMPT {
+        return prefs;
     }
-    prefs
+    let split = prefs.len() - PREFS_IN_PROMPT / 2;
+    let words = |s: &str| -> std::collections::HashSet<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4).map(String::from).collect() };
+    let want = words(task.unwrap_or(""));
+    let mut older: Vec<(usize, usize)> = prefs[..split].iter().enumerate().map(|(i, p)| (words(p).intersection(&want).count(), i)).collect();
+    older.sort_by(|a, b| b.cmp(a));
+    older.truncate(PREFS_IN_PROMPT - (prefs.len() - split));
+    let mut keep: Vec<usize> = older.into_iter().map(|(_, i)| i).chain(split..prefs.len()).collect();
+    keep.sort_unstable();
+    keep.into_iter().map(|i| prefs[i].clone()).collect()
 }
 
 pub fn active_engagement_prompt_block(
@@ -2139,7 +2151,7 @@ fn system_prompt_for_session(
     let companion_name = companion.name.clone();
     let identity_block = agent_identity::prompt_block(&companion);
     let full_memory = cfg.read_memory();
-    let prefs = recent_prefs(&full_memory);
+    let prefs = recent_prefs(&full_memory, task);
     let memory = memory_for_prompt(&full_memory);
     let prefs_block = if prefs.is_empty() {
         "(none yet — learn how this person works as you go, and record it with update_memory)".to_string()
@@ -2360,10 +2372,12 @@ fn system_prompt_for_session(
         None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
         None => "",
     };
+    // The turn after the agent asked how long a job takes by hand: only chat text carries over, so the answer is pointed out here.
+    let learn_first = format!("{learn_first}{}", thread_id.map(|t| improve::measured::answer_note(&improve::cfg_in(&root_dir), &person_id, t)).unwrap_or_default());
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|provider|patch|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"of\": \"chat|mail|files\", \"pc\": \"a PC or person, or all\", \"when\": \"tonight|now\", \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user; this is how erasing is done, so file it straight away, the checklist is where your person confirms), set how many days chat, mail copies or files are kept for everyone (retention: of chat|mail|files, days, 0 keeps all), record that data training is off in the AI provider's account, which is how Box Health's privacy check turns green (provider kind, nothing else needed), install the updates waiting on company PCs (patch: pc, when; tonight is the default; ask query_company_db table pcs first to see which PCs are behind and why), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|restore_backup|export|erase|retention|provider|patch|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"backup\": \"latest|2026-12-08\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"of\": \"chat|mail|files\", \"pc\": \"a PC or person, or all\", \"when\": \"tonight|now\", \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user, a person only, never a backup), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user; this is how erasing is done, so file it straight away, the checklist is where your person confirms), set how many days chat, mail copies or files are kept for everyone (retention: of chat|mail|files, days, 0 keeps all), record that data training is off in the AI provider's account, which is how Box Health's privacy check turns green (provider kind, nothing else needed), install the updates waiting on company PCs (patch: pc, when; tonight is the default; ask query_company_db table pcs first to see which PCs are behind and why), put the whole company back to a backup (restore_backup: backup \"latest\" for last night's, a date like 2026-12-08, a date and time like \"2026-12-08 10:40\" to pick one of several, or \"undo\" to go back to just before the last restore; when they want an older one or you do not know which exist, ask with backup \"list\" first: it files nothing and names every backup, so you never tell them there is only one without looking; everything made since is replaced and accounts made since are removed, after a safety copy is saved, so file it as soon as they ask and let them read the checklist; never run anything else to restore a backup), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
         admin_tools.push_str("- map_company {\"domain\": \"optional: how the company's own mail addresses end, e.g. acme.com\"} — administrators only. Draw the company's first picture from the mail, calendar and company files already brought in (read-only): who works there and what each does, clients and suppliers, tools in use, jobs that come round again. Call it when they ask to set up, map or get to know the company, or once the first mail and calendar are in (import_records, or a saved source of kind outlook or outlook_calendar). One card asks for their yes; nothing is sent or changed before it.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
@@ -2422,7 +2436,7 @@ fn system_prompt_for_session(
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n{batch_line}\
          - Facts from records only: say a job, quote or invoice is paid, invoiced, shipped, delivered or overdue, give a date, a past price or an invoice number, only when a record you read this run says so; otherwise say \"I found no record of it\" and do not guess from a similar record.\n\
-         - Say a length of time over a year in years (730 days is 2 years), and never print request ids, account ids or a role in brackets after a name.\n\
+         - Say a length of time over a year in years (730 days is 2 years), and never print request ids, account ids or a role in brackets after a name. Call a person by name, or they/them, unless you were told their pronouns.\n\
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
@@ -2496,7 +2510,7 @@ const BATCH_LINE: &str = "         - Steps that do not depend on each other (two
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
 /// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
-const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
+const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file; by_hand_minutes if they said how long it takes by hand) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
 const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
 
 fn is_new_recurring_work(task: &str) -> bool {
@@ -2853,6 +2867,11 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
         ("publish_website", _) => ("Publish the website?".to_string(), None),
+        // An app the agent connected from its docs: what is asked, in which app, then what it carries.
+        ("run_plugin_action", _) if text("plugin_id").starts_with(app_connect::PREFIX) && result_text.contains(" waits for a yes") => {
+            let asked = result_text.split_once("): ").map_or(result_text, |(_, rest)| rest).split(" waits for a yes").next().unwrap_or("");
+            (format!("{asked}?"), Some(ui_cards::plain_args(args.get("args").filter(|v| v.is_object()).unwrap_or(&json!({})))))
+        }
         ("run_plugin_action" | "invoke_connector", _) => {
             let inner = ["args", "payload"].iter().find_map(|k| args.get(*k).filter(|v| v.is_object()));
             let mut call = inner.unwrap_or(args).clone();
@@ -2918,8 +2937,9 @@ fn credit_writes(
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
         // The app's name, not its id: this line is read by the person.
-        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| {
-            plugin_registry::find_in_catalog(&plugin_registry::embedded_baseline(), id).map_or_else(|| id.to_string(), |p| p.name)
+        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| match id.strip_prefix(app_connect::PREFIX) {
+            Some(app) => app_connect::display_name(&cfg.data_dir, id).unwrap_or_else(|| app.to_string()),
+            None => plugin_registry::find_in_catalog(&plugin_registry::embedded_baseline(), id).map_or_else(|| id.to_string(), |p| p.name),
         }),
         _ => None,
     };
@@ -3047,7 +3067,7 @@ fn subagent_system_prompt(
             .map(|b| format!("\n\n         {b}"))
             .unwrap_or_default();
     let memory = cfg.read_memory();
-    let prefs = recent_prefs(&memory);
+    let prefs = recent_prefs(&memory, None);
     let prefs_block = if prefs.is_empty() {
         "(none yet)".to_string()
     } else {
@@ -3333,7 +3353,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             let pname = args["plugin_id"]
                 .as_str()
                 .map(|id| {
-                    id.split('-')
+                    id.strip_prefix(crate::app_connect::PREFIX).unwrap_or(id).split('-')
                         .map(|w| w.get(..1).unwrap_or("").to_uppercase() + w.get(1..).unwrap_or(""))
                         .collect::<Vec<_>>()
                         .join(" ")
@@ -3342,6 +3362,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             if id_is_bridge(args) { "Using your connected tools".to_string() } else { format!("Working in {pname}") }
         }
         "list_plugins" => "Checking which apps are connected".to_string(),
+        "connect_app" => "Learning how to use that app".to_string(),
         "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
@@ -4036,7 +4057,7 @@ fn run_loop(
                 }));
                 continue;
             }
-            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
+            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience_for(cfg, &e) => {
                 // The next step takes this line's place.
                 discard_draft(live, thread_id);
                 publish_thought_delta(
@@ -4407,7 +4428,9 @@ fn run_loop(
                         }
                         tripwire::post_tool(&tool, &args, &res);
                         // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
-                        let signal = improve::step_signal(res.is_err(), t_tool.elapsed().as_secs());
+                        // Asking for a key is the flow working, not a failure to improve on.
+                        let waits_for_key = tool == "run_plugin_action" && res.as_ref().err().is_some_and(|e| e.contains("not signed in"));
+                        let signal = improve::step_signal(res.is_err() && !waits_for_key, t_tool.elapsed().as_secs());
                         if let Some(kind) = signal {
                             improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), kind, &format!("tool:{tool}"), &ctx.person_id);
                         }
@@ -4777,7 +4800,7 @@ fn run_loop(
                 ui_cards: ui_cards_acc.clone(),
             });
         }
-        if tool == "request_checkpoint" && ok {
+        if tool == "request_checkpoint" && ok && !result_text.starts_with(tools::ALREADY_WAITING) {
             let cp_pause = tools::parse_checkpoint_tool_args(cfg, &args)?;
             let mut snap_messages: Vec<Value> = messages
                 .iter()
@@ -4860,6 +4883,13 @@ fn run_loop(
             spotlighted.push_str("\n\n");
             spotlighted.push_str(&nudge);
         }
+        // A task taught before its by-hand time was asked for: the agent asks this person once, on their next run of it.
+        if ok && live.is_some() && session_tag.is_empty() && ctx.library.lock().unwrap().get(&tool).is_some_and(|i| i.kind == "tool" && !i.builtin) {
+            if let Some(ask) = improve::measured::ask_once(&improve::cfg_in(&ctx.root_data_dir), &tool, &ctx.person_id, thread_id) {
+                spotlighted.push_str("\n\n");
+                spotlighted.push_str(&ask);
+            }
+        }
         if let Some(token_economy::Stuck::Warn(times)) = stuck {
             spotlighted.push_str(&format!("\n\nStop repeating this: it has given the same answer {times} times and will not change. Reply done now: say what you tried and what came back, and ask your person one short question or offer the next thing you can do."));
             queued.clear();
@@ -4915,7 +4945,7 @@ fn run_loop(
             } else {
                 None
             };
-            let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
+            let _ = live_runs::record_step(root, lctx.person_id, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
         if let Some(token_economy::Stuck::Stop(times)) = stuck {
             improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[tool.as_str()]);
@@ -5087,6 +5117,7 @@ pub(crate) static RUNS_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::at
 struct RunGuard {
     live: Option<(LiveRuns, String)>,
     persist_root: Option<PathBuf>,
+    person_id: String,
     run_id: String,
     finished: bool,
 }
@@ -5186,6 +5217,7 @@ impl RunGuard {
         RunGuard {
             live: stored,
             persist_root: persist_root.map(Path::to_path_buf),
+            person_id: live.map(|(_, _, pid)| pid.to_string()).unwrap_or_default(),
             run_id: run_id.to_string(),
             finished: false,
         }
@@ -5205,6 +5237,7 @@ impl RunGuard {
         if let Some(ref root) = self.persist_root {
             let _ = live_runs::record_terminal(
                 root,
+                &self.person_id,
                 &self.run_id,
                 status,
                 written_files,
@@ -6203,12 +6236,16 @@ fn run_agent_inner(
         ));
     }
     let mut rollback_events: Vec<Value> = Vec::new();
+    improve::measured::close_asks(&improve::cfg_in(&ctx.root_data_dir), &ctx.person_id, thread_id, records::now_millis().saturating_sub(run_t0.elapsed().as_millis() as u64));
     {
         let mut lib = ctx.library.lock().unwrap();
         if finished_work && !ledger.used_artifacts.is_empty() {
             for art_id in &ledger.used_artifacts {
                 if let Some(item) = lib.get(art_id) {
                     if !item.builtin && matches!(item.kind.as_str(), "skill" | "tool" | "subagent") {
+                        if item.kind == "tool" {
+                            improve::measured::ran(&improve::cfg_in(&ctx.root_data_dir), &item.id, &ctx.person_id, thread_id, run_t0.elapsed().as_secs_f64());
+                        }
                         // A routine is only as good as its steps: one that never got through fails the whole run.
                         let step_failed = item.kind == "subagent"
                             && ledger.failed_artifacts.iter().any(|(t, _)| !ledger.used_artifacts.contains(t) && item.instructions.contains(t.as_str()));
