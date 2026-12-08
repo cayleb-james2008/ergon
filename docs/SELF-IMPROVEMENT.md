@@ -82,6 +82,18 @@ Nobody has to say "make me a tool". After three more finished jobs (at most once
 
 Limits, stated plainly: it only sees jobs done through Ergon (nothing about what happens on the screen outside it); the earlier input files must still be in the workspace for the tool to be tried; at most 2 tools are built at once and each build is capped at 20 cents; one proposal per person per look. Proof: `scripts/notice_proof.py` on the real model (`evidence/notice/`), plus `tests/notices_repeated_work.rs` with a scripted model.
 
+### Ergon brings growth ideas from the company's own numbers
+
+Nobody has to ask "how could we grow?". The hourly pass looks at the company's imported tables (quotes, orders, invoices, customers) and has the model suggest what to try, at most 3 a week and never a pile. The code does the arithmetic and the checking; the model only picks.
+
+- **What the model sees:** a digest the code builds, never the rows: per table the row count, for number columns the smallest, largest, average and total, for a column of up to 15 different values the eight most common. A column with more different values (it may be names) shows only how many, and a column that looks personal (name, email, phone, address, card, password and the like) shows nothing. It also sees where the widest gaps are: for pairs of columns, the average of a number column for each value of a short column.
+- **What the model may suggest:** a goal, one number to improve, how "normal" is picked out, and 2 or more ways to try. The code then checks every idea against the real rows: the table and columns exist, normal has at least 20 rows, each way at least 5, and the best way really beats normal in the records. A figure in the model's own words that is not a whole number found in the digest sinks the idea. The best way must beat normal by at least 10%; if no idea holds up, the model is told why and gets one more try. Every figure on the card is computed by the code.
+- **The card:** Today shows "Try this? {goal}", what the number normally is and which rows that counts, what the records say about the best way, the way each was measured, and "Yes, test it" or "Not now". A yes hands the idea to the idea-test engine (the same one an employee starts by asking), one idea test at a time on the box, at most 50 cents each; the result comes back as the usual result card. A "Not now" is remembered and the idea never returns.
+- **Never a pile:** 3 new cards a week and no new look while 3 wait. An idea already offered, tested or turned down stays out for 60 days and the model is told what was tried. Asking again inside the week looks again only if the records changed.
+- **Agent-native:** `growth_loop suggest_ideas` does the same thing on request; `POST /api/growth/ideas/run` is the same for an administrator.
+
+Limits, stated plainly: a test compares past records (rows that already happened under each way), so it is a hint worth a real trial, not proof that doing it will work; the model's reasons are in its own words and only partly checkable; tables over 200,000 rows are skipped; the card goes to the first administrator's Today (the manager Company page does not list it yet); only company imports are read, not live apps. Proof: `tests/growth_ideas.rs` (scripted model, real server) and `scripts/growth_ideas_proof.py` on the real model (`evidence/growth-ideas/`).
+
 ## The signals
 
 Everything below is recorded as a plain event: what happened, to what, by whom, when. Events never contain the text of a customer's mail or document, only counts, names of things, and short reasons.

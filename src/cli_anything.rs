@@ -567,6 +567,11 @@ fn locate_binary(bin: &str) -> Option<String> {
     }
 }
 
+/// Whether a program of this name is installed on this computer.
+pub fn installed(bin: &str) -> bool {
+    locate_binary(bin).is_some()
+}
+
 fn probe_single_software(bin: &str) -> Result<Value, String> {
     if !is_safe_binary_name(bin) {
         return Err(format!(
