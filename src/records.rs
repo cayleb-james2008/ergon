@@ -1083,6 +1083,7 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
         "pending_decisions": pending_decisions,
         "pending_offers": pending_offers,
         "learned_recently": learned,
+        "learning": crate::desk_learning::stats(&cfg.data_dir),
         "quality_bars": quality_bars_summary,
         // Resolved count: a suite entry whose library item is gone
         // is a ghost and must not inflate the brief (the suite API

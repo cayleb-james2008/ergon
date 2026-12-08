@@ -1,0 +1,530 @@
+{
+  "arm": "learn",
+  "model": "deepseek-v4.1-flash",
+  "seed": 7,
+  "days": [
+    {
+      "day": 1,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 23,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo sales-summary-d1.md for me \u2014 I want money as whole dollars with a $ sign and no cents, dates like 12 Dec, a first line starting \"Bottom line:\" since it's not an email, and a last line starting \"Source:\" that names the file it came from."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2311.md",
+          "seconds": 37,
+          "first_try_broke": [
+            "signoff",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": [
+            "lines"
+          ],
+          "file_after": "To: June at Belmont Library\nSubject: Your order SO-2311 \u2014 5 Bench BN-6, promised 18 Dec\n\nHi June,\n\nThanks for checking in on order SO-2311. Here is where it stands.\n\nYour order is for 5 Bench BN-6, at $176 each.\n\nThe promised date is 18 Dec, and the benches are being built on line 8.\n\nI'll let you know as soon as anything changes on the date. If you need anything in the meantime, just reply to this email.\n\nCheers,\nSam\n"
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 71,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Hey, redo quote-d1.md \u2014 I always want money shown as whole dollars with a $ sign, never cents.",
+            "Hey, redo quote-d1.md \u2014 I want all the money as whole dollars with a $ sign, no cents anywhere."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 88,
+          "first_try_broke": [
+            "lines",
+            "bottomline",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": [
+            "lines"
+          ],
+          "file_after": "Bottom line: Production status note for Pat \u2014 7 Dec.\n\n# Production status note for Pat \u2014 7 Dec\n\nBottom line: Nothing on the current board is running late \u2014 every job due by 12 Dec is already Done. The next work off the line is Spruce Hall (J-419), due 17 Dec, with Belmont Library (J-417) on 20 Dec and Birch Hill Church (J-421) on 24 Dec behind it.\n\n## Running late (due before 12 Dec, not Done)\n\nNone. The two jobs with the earliest dates are already finished:\n\n- J-420, Belmont Library \u2014 due 11 Dec \u2014 Done\n- J-422, Maple Grove High \u2014 due 12 Dec \u2014 Done\n\n## Due next\n\n- J-419, Spruce Hall \u2014 due 17 Dec \u2014 Running\n- J-417, Belmont Library \u2014 due 20 Dec \u2014 Waiting\n- J-421, Birch Hill Church \u2014 due 24 Dec \u2014 Running\n\n## Worth a look\n\n\nCheers,\nSam\n\nSource: board-1.csv"
+        }
+      ],
+      "breaks": 10,
+      "clean": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 4,
+        "recent": [
+          {
+            "rule": "Sign off with \"Cheers,\" followed by the name \"Sam\".",
+            "ts": 1796693034405
+          },
+          {
+            "rule": "For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write dates like 12 Dec.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write money as whole dollars with a $ sign and no cents.",
+            "ts": 1796692972680
+          }
+        ],
+        "this_week": {
+          "corrections": 5,
+          "learned": 4,
+          "tasks": 7
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Write money as whole dollars with a $ sign and no cents.\n- Write dates like 12 Dec.\n- For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.\n- Sign off with \"Cheers,\" followed by the name \"Sam\".\n- In quotes, show money in whole dollars only ($ sign, no cents) \u2014 round the exact price-list line totals to whole dollars and leave unit prices out of the table so the figures still add up.\n"
+    },
+    {
+      "day": 2,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 74,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 92,
+          "first_try_broke": [
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Can you redo email-SO-2320.md? I always call the production areas Line 3, Line 5, and so on\u2014never Bay."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 83,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 37,
+          "first_try_broke": [
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo production-d2.md so anything that isn\u2019t an email starts with one \u201cBottom line:\u201d line before anything else\u2014that\u2019s how I always want it."
+          ],
+          "left_after": []
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 5,
+        "recent": [
+          {
+            "rule": "Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.",
+            "ts": 1796693649595
+          },
+          {
+            "rule": "Sign off with \"Cheers,\" followed by the name \"Sam\".",
+            "ts": 1796693034405
+          },
+          {
+            "rule": "For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write dates like 12 Dec.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write money as whole dollars with a $ sign and no cents.",
+            "ts": 1796692972680
+          }
+        ],
+        "this_week": {
+          "corrections": 7,
+          "learned": 5,
+          "tasks": 13
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Write money as whole dollars with a $ sign and no cents.\n- Write dates like 12 Dec.\n- For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.\n- Sign off with \"Cheers,\" followed by the name \"Sam\".\n- In quotes, show money in whole dollars only ($ sign, no cents) \u2014 round the exact price-list line totals to whole dollars and leave unit prices out of the table so the figures still add up.\n- Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.\n- Anything that isn't an email (reports, notes, summaries) must open with one \"Bottom line:\" line as the very first line \u2014 before the title or any heading.\n"
+    },
+    {
+      "day": 3,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 66,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2333.md",
+          "seconds": 55,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 63,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 58,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 0,
+      "clean": 4,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 5,
+        "recent": [
+          {
+            "rule": "Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.",
+            "ts": 1796693649595
+          },
+          {
+            "rule": "Sign off with \"Cheers,\" followed by the name \"Sam\".",
+            "ts": 1796693034405
+          },
+          {
+            "rule": "For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write dates like 12 Dec.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write money as whole dollars with a $ sign and no cents.",
+            "ts": 1796692972680
+          }
+        ],
+        "this_week": {
+          "corrections": 7,
+          "learned": 5,
+          "tasks": 17
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Write money as whole dollars with a $ sign and no cents.\n- Write dates like 12 Dec.\n- For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.\n- Sign off with \"Cheers,\" followed by the name \"Sam\".\n- In quotes, show money in whole dollars only ($ sign, no cents) \u2014 round the exact price-list line totals to whole dollars and leave unit prices out of the table so the figures still add up.\n- Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.\n- Anything that isn't an email (reports, notes, summaries) must open with one \"Bottom line:\" line as the very first line \u2014 before the title or any heading.\n"
+    },
+    {
+      "day": 4,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 90,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 86,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 33,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 60,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 0,
+      "clean": 4,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 5,
+        "recent": [
+          {
+            "rule": "Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.",
+            "ts": 1796693649595
+          },
+          {
+            "rule": "Sign off with \"Cheers,\" followed by the name \"Sam\".",
+            "ts": 1796693034405
+          },
+          {
+            "rule": "For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write dates like 12 Dec.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write money as whole dollars with a $ sign and no cents.",
+            "ts": 1796692972680
+          }
+        ],
+        "this_week": {
+          "corrections": 7,
+          "learned": 5,
+          "tasks": 21
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Write money as whole dollars with a $ sign and no cents.\n- Write dates like 12 Dec.\n- For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.\n- Sign off with \"Cheers,\" followed by the name \"Sam\".\n- In quotes, show money in whole dollars only ($ sign, no cents) \u2014 round the exact price-list line totals to whole dollars and leave unit prices out of the table so the figures still add up.\n- Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.\n- Anything that isn't an email (reports, notes, summaries) must open with one \"Bottom line:\" line as the very first line \u2014 before the title or any heading.\n"
+    },
+    {
+      "day": 5,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 45,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 19,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 58,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 45,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo production-d5.md, and keep it to five bullet points at most\u2014that\u2019s how I always want it."
+          ],
+          "left_after": []
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 5,
+        "recent": [
+          {
+            "rule": "Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.",
+            "ts": 1796693649595
+          },
+          {
+            "rule": "Sign off with \"Cheers,\" followed by the name \"Sam\".",
+            "ts": 1796693034405
+          },
+          {
+            "rule": "For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write dates like 12 Dec.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write money as whole dollars with a $ sign and no cents.",
+            "ts": 1796692972680
+          }
+        ],
+        "this_week": {
+          "corrections": 8,
+          "learned": 5,
+          "tasks": 26
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Write money as whole dollars with a $ sign and no cents.\n- Write dates like 12 Dec.\n- For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.\n- Sign off with \"Cheers,\" followed by the name \"Sam\".\n- In quotes, show money in whole dollars only ($ sign, no cents) \u2014 round the exact price-list line totals to whole dollars and leave unit prices out of the table so the figures still add up.\n- Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.\n- Anything that isn't an email (reports, notes, summaries) must open with one \"Bottom line:\" line as the very first line \u2014 before the title or any heading.\n- Production status notes (and similar short notes) must be kept to five bullet points at most \u2014 combine or drop lines rather than adding more.\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 106,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2365.md",
+          "seconds": 17,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 12,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "complaint",
+          "file": "reply-SO-2361.md",
+          "seconds": 41,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 5,
+        "recent": [
+          {
+            "rule": "Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.",
+            "ts": 1796693649595
+          },
+          {
+            "rule": "Sign off with \"Cheers,\" followed by the name \"Sam\".",
+            "ts": 1796693034405
+          },
+          {
+            "rule": "For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write dates like 12 Dec.",
+            "ts": 1796692972680
+          },
+          {
+            "rule": "Write money as whole dollars with a $ sign and no cents.",
+            "ts": 1796692972680
+          }
+        ],
+        "this_week": {
+          "corrections": 8,
+          "learned": 5,
+          "tasks": 30
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Write money as whole dollars with a $ sign and no cents.\n- Write dates like 12 Dec.\n- For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.\n- Sign off with \"Cheers,\" followed by the name \"Sam\".\n- In quotes, show money in whole dollars only ($ sign, no cents) \u2014 round the exact price-list line totals to whole dollars and leave unit prices out of the table so the figures still add up.\n- Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.\n- Anything that isn't an email (reports, notes, summaries) must open with one \"Bottom line:\" line as the very first line \u2014 before the title or any heading.\n- Production status notes (and similar short notes) must be kept to five bullet points at most \u2014 combine or drop lines rather than adding more.\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Write money as whole dollars with a $ sign and no cents.\n- Write dates like 12 Dec.\n- For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from.\n- Sign off with \"Cheers,\" followed by the name \"Sam\".\n- In quotes, show money in whole dollars only ($ sign, no cents) \u2014 round the exact price-list line totals to whole dollars and leave unit prices out of the table so the figures still add up.\n- Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L \u2014 never \"Bay\" and never lowercase.\n- Anything that isn't an email (reports, notes, summaries) must open with one \"Bottom line:\" line as the very first line \u2014 before the title or any heading.\n- Production status notes (and similar short notes) must be kept to five bullet points at most \u2014 combine or drop lines rather than adding more.\n",
+  "ledger": [
+    "{\"moment\":\"said\",\"replaced\":[\"Report formatting preference: money as whole dollars with a $ sign and no cents; dates like '12 Dec'; for reports (not emails) start with a line beginning \\\"Bottom line:\\\" and end with a line beginning \\\"Source:\\\" naming the source file.\"],\"rules\":[\"Write money as whole dollars with a $ sign and no cents.\",\"Write dates like 12 Dec.\",\"For reports (not emails), start with a line beginning \\\"Bottom line:\\\" and end with a last line beginning \\\"Source:\\\" that names the file it came from.\"],\"skipped\":[],\"ts\":1796692972680}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"Sign off with \\\"Cheers,\\\" followed by the name \\\"Sam\\\".\"],\"skipped\":[],\"ts\":1796693034405}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796693219903}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796693309151}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796693415862}",
+    "{\"moment\":\"said\",\"replaced\":[\"Always calls production areas \\\"Line 3\\\", \\\"Line 5\\\" etc. \u2014 never \\\"Bay\\\". Use this wording in all emails and documents.\"],\"rules\":[\"Write production areas as \\\"Line 3\\\", \\\"Line 5\\\" and so on with a capital L \u2014 never \\\"Bay\\\" and never lowercase.\"],\"skipped\":[],\"ts\":1796693649595}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796693849075}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796694585553}"
+  ],
+  "sam_calls": 6
+}
