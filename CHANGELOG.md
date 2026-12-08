@@ -4,6 +4,12 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## Unreleased
+
+### Fixed
+
+- **The first try-out of a new tool is fully cut off.** On Linux computers whose name lookups go through the system's resolver, a tool being tried out could still look names up, and so reach outside. It can no longer open any connection, including to other programs on the same computer.
+
 ## 0.51.11 - 2026-12-08
 
 ### Added
