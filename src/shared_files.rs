@@ -275,8 +275,8 @@ pub fn delete(root: &Path, role: Role, person: &str, path: &str) -> Result<Value
 
 /// The text of a file an agent is about to share, for `may_share` to judge. A long sheet of rows
 /// is the business's records, not a write-up of a test, so only the file's name counts for it.
-fn words_in(full: &Path, rel: &str, bytes: &[u8]) -> String {
-    let sheet = |t: String| if t.lines().count() > 100 { String::new() } else { t };
+fn words_in(full: &Path, rel: &str, bytes: &[u8], whole: bool) -> String {
+    let sheet = |t: String| if !whole && t.lines().count() > 100 { String::new() } else { t };
     let lower = rel.to_ascii_lowercase();
     match crate::docs::doc_kind(rel) {
         Some(kind) => {
@@ -483,7 +483,7 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
         }
         "write" => {
             let content = args["content"].as_str().ok_or("write needs args.content (use action \"save\" to file a workspace file)")?;
-            crate::growth_engine::may_share(root, &cfg.data_dir, person, &format!("{path}\n{content}"))?;
+            crate::growth_engine::may_share(root, cfg, person, &format!("{path}\n{content}"))?;
             let (roles, asked) = audience(root, path, args)?;
             let saved = write(root, role, person, path, content.as_bytes(), roles.as_ref()).and_then(|r| under_asked_category(root, role, person, args, r, asked));
             crate::filing::kick(cfg, root);
@@ -493,8 +493,9 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             let file = crate::tables::validate_workspace_rel_path(args["file"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
             let bytes = std::fs::read(cfg.workspace_dir.join(&file)).map_err(|_| format!("no workspace file \"{file}\""))?;
             let dest = if path.is_empty() { file.as_str() } else { path };
-            let words = words_in(&cfg.workspace_dir.join(&file), &file, &bytes);
-            crate::growth_engine::may_share(root, &cfg.data_dir, person, &format!("{dest}\n{words}"))?;
+            let words = words_in(&cfg.workspace_dir.join(&file), &file, &bytes, crate::growth_engine::is_private_file(&cfg.data_dir, &bytes));
+            crate::growth_engine::may_share(root, cfg, person, &format!("{dest}\n{words}"))?;
+            crate::growth_engine::hold_private_file(&cfg.data_dir, &bytes)?;
             let (roles, asked) = audience(root, dest, args)?;
             let saved = write(root, role, person, dest, &bytes, roles.as_ref()).and_then(|r| under_asked_category(root, role, person, args, r, asked));
             crate::filing::kick(cfg, root);
@@ -536,9 +537,10 @@ mod tests {
     #[test]
     fn long_rows_are_records_and_a_short_table_is_a_write_up() {
         let at = std::path::Path::new("unused");
-        let words = |rows: usize| super::words_in(at, "results.CSV", "bundle,lost\n".repeat(rows).as_bytes());
+        let words = |rows: usize| super::words_in(at, "results.CSV", "bundle,lost\n".repeat(rows).as_bytes(), false);
         assert!(words(3).contains("bundle"));
         assert_eq!(words(101), "");
-        assert!(super::words_in(at, "report.md", "bundle lost\n".repeat(101).as_bytes()).contains("bundle"), "a long report is still a write-up");
+        assert!(super::words_in(at, "report.md", "bundle lost\n".repeat(101).as_bytes(), false).contains("bundle"), "a long report is still a write-up");
+        assert!(super::words_in(at, "results.csv", "bundle,lost\n".repeat(101).as_bytes(), true).contains("bundle"), "a long sheet the agent wrote from results is read in full");
     }
 }

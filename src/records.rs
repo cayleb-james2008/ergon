@@ -799,6 +799,11 @@ pub fn resolve_decision(
         let updated = set_decision_outcome(&cfg.data_dir, id, &done).unwrap_or(decision);
         return Ok((updated, done));
     }
+    if kind == "helper_stuck" {
+        let done = crate::swarm::scheduler::settle_stuck(cfg, &infer_root_data_dir(&cfg.data_dir), &infer_person_id(&cfg.data_dir), &decision, approve);
+        let updated = set_decision_outcome(&cfg.data_dir, id, &done).unwrap_or(decision);
+        return Ok((updated, done));
+    }
     Ok((decision, outcome))
 }
 
