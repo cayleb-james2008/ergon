@@ -2,15 +2,11 @@ name: sso-proof
 
 # Company sign-in against a REAL Keycloak (Docker on the runner), the real Ergon binary and a real browser: the
 # provider's own pages and one-time code, roles from groups, an unconfirmed email refused, a leaver signed out.
-# On main and by hand it also has the real AI set it up by chat (a few cents, three repetitions). Pull requests
-# get the Keycloak half only, so a copy of this repo never reads the AI key.
+# Every night and by hand (never per push or pull request: it queued behind every change) it also has the real AI set it
+# up by chat (a few cents, three repetitions). Only this repository's own runs can read the AI key.
 on:
-  push:
-    branches: [main]
-    paths: ["src/auth.rs", "src/company_sign_in.rs", "src/it_desk.rs", "frontend/src/shell/AuthGate.tsx", "scripts/sso-proof/**", ".github/workflows/sso-proof.yml"]
-  pull_request:
-    branches: [main]
-    paths: ["src/auth.rs", "src/company_sign_in.rs", "src/it_desk.rs", "frontend/src/shell/AuthGate.tsx", "scripts/sso-proof/**", ".github/workflows/sso-proof.yml"]
+  schedule:
+    - cron: "41 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -59,7 +55,7 @@ jobs:
           KEY: ${{ secrets.OPENCODE_API_KEY }}
           OUT: ${{ github.workspace }}/evidence/company-sign-in
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ -n "$KEY" ]; then
+          if [ -n "$KEY" ]; then
             umask 077
             printf %s "$KEY" > "$RUNNER_TEMP/model-key"
             export SSO_CHAT_ARGS="--key-file $RUNNER_TEMP/model-key --reps 3"
