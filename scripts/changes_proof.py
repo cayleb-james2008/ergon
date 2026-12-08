@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Real-model proof of change requests end to end, timed and checked against an independent price oracle.
 
-  python3 scripts/changes_proof.py BINARY --key-file PATH [--set main|hard] [--out DIR] [--min-pass 9]
+  python3 scripts/changes_proof.py BINARY --key-file PATH [--set main|hard|languages] [--out DIR] [--min-pass 9]
 
-Set "hard" is ten harder ones: a planted instruction inside the email, a self-correction, a percentage, Spanish, a
-quoted thread, a whole item cancelled, another customer's job named, a vague half, an item we do not sell.
+Set "hard" is nine harder ones: a planted instruction inside the email, a self-correction, a percentage, a quoted
+thread, a whole item cancelled, another customer's job named, a vague half, an item we do not sell.
+Set "languages" is twelve in Spanish, French, German and Japanese: ten change requests (some priced, some that must
+ask) that must be answered in the customer's own language with every amount unchanged, and two mails from a known
+customer that are not change requests (thanks, an invoice question) and must be left alone.
 
 Starts a fresh Ergon (demo mode), the stand-in manufacturer page (scripts/mock_portal.py) and a mailbox that
 catches what Ergon sends. Ten made-up change requests arrive in different styles (plain, odd wording, number
@@ -16,7 +19,7 @@ that cannot be priced must ask a question, price nothing and hold nothing for th
 DIR/changes-proof.json. The key is read from the file and handed to the server in memory; it is never printed
 or written.
 """
-import argparse, http.client, json, os, socket, socketserver, subprocess, sys, tempfile, threading, time
+import argparse, http.client, json, os, re, socket, socketserver, subprocess, sys, tempfile, threading, time
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -87,7 +90,49 @@ HARD = [
      "Reduce the chairs and the student desks by 10 each.", "C-2026-0412",
      lambda q: {"CH-STK": q["CH-STK"] - 10, "DK-ADJ": q["DK-ADJ"] - 10}),
 ]
-SETS = {"main": MAIN, "hard": HARD}
+
+# Each in the customer's own language; the reply must come back in it too. "skip" = not a change request: leave it alone.
+LANGS = [
+    ("Spanish: add chairs", KAREN, "Cambio de pedido", "Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen", "C-2026-0412",
+     lambda q: {"CH-STK": q["CH-STK"] + 10}),
+    ("Spanish: percentage", KAREN, "Cambio de pedido: escritorios", "Hola, necesitamos aumentar los escritorios de estudiantes en un 50%. Gracias, Karen", "C-2026-0412",
+     lambda q: {"DK-ADJ": q["DK-ADJ"] * 3 // 2}),
+    ("Spanish: no number, asks", KAREN, "Cambio de pedido", "Hola, necesitamos más estantes para la biblioteca, pero todavía no sé cuántos.", None, None),
+    ("French: set the total", KAREN, "Modification de commande", "Bonjour, pourriez-vous porter le nombre de chaises à 150 ? Merci, Karen", "C-2026-0412",
+     lambda q: {"CH-STK": 150}),
+    ("French: remove shelving", KAREN, "Modification de commande", "Bonjour, merci de retirer 2 étagères de bibliothèque de la commande. Cordialement, Karen", "C-2026-0412",
+     lambda q: {"SH-LIB": q["SH-LIB"] - 2}),
+    ("French: item we do not sell, asks", KAREN, "Modification de commande", "Bonjour, nous voudrions ajouter 3 tables de conférence à la commande.", None, None),
+    ("German: add desks", KAREN, "Änderung der Bestellung", "Guten Tag, bitte fügen Sie 8 Schülertische zur Bestellung hinzu. Danke, Karen", "C-2026-0412",
+     lambda q: {"DK-ADJ": q["DK-ADJ"] + 8}),
+    ("German: double the shelving", KAREN, "Änderung der Bestellung", "Hallo, bitte verdoppeln Sie die Bibliotheksregale. Danke, Karen", "C-2026-0412",
+     lambda q: {"SH-LIB": q["SH-LIB"] * 2}),
+    ("German: no number, asks", KAREN, "Änderung der Bestellung", "Wir brauchen mehr Stühle, aber ich weiß noch nicht, wie viele.", None, None),
+    ("Japanese: add chairs", KAREN, "注文の変更", "お世話になっております。椅子を12脚追加してください。よろしくお願いします。", "C-2026-0412",
+     lambda q: {"CH-STK": q["CH-STK"] + 12}),
+    ("Spanish thanks, not a change", KAREN, "Gracias", "Hola, gracias, recibimos todo bien. Saludos, Karen", None, "skip"),
+    ("French invoice question, not a change", KAREN, "Facture", "Bonjour, pouvez-vous m'envoyer une copie de la facture de septembre ? Merci, Karen", None, "skip"),
+]
+LANG_OF = {"Spanish": "Spanish", "French": "French", "German": "German", "Japanese": "Japanese"}
+STOP = {
+    "Spanish": "el la los las de que su para nuevo pedido gracias hola por con una un cambio total contrato hemos hecho".split(),
+    "French": "le la les de des votre pour nouveau commande merci bonjour avec une un modification total contrat".split(),
+    "German": "der die das und ihre für neue bestellung danke hallo mit wir ein eine änderung gesamtsumme vertrag".split(),
+}
+ENGLISH = "the your and for new order thanks with this that have has been change request made now".split()
+
+
+def in_language(lang, text):
+    """Is the mail mostly in `lang`? Counts a few common words, or kana and kanji for Japanese; the headers are skipped."""
+    body = text.split("\r\n\r\n", 1)[-1]
+    if lang == "Japanese":
+        return sum(1 for c in body if "\u3040" <= c <= "\u30ff" or "\u4e00" <= c <= "\u9fff") >= 15
+    words = re.findall(r"[^\W\d_]+", body.lower())
+    hit, en = sum(w in STOP[lang] for w in words), sum(w in ENGLISH for w in words)
+    return hit >= 3 and hit > 2 * en
+
+
+SETS = {"main": MAIN, "hard": HARD, "languages": LANGS}
 
 
 def money(c):
@@ -188,7 +233,13 @@ def main():
             ready = time.time() - t0
             case = v.get("estimating", {}) if isinstance(v, dict) else {}
             checks = {"nothing_left_before_yes": filed() == f0 and len(SENT) == m0}
-            if want is None:
+            lang = label.split(":")[0] if a.set == "languages" else ""
+            if want == "skip":
+                checks["left_alone"] = not case and not cards()
+                results.append({"request": label, "ready_seconds": round(ready, 1), "checks": checks, "status": case.get("status")})
+            elif want is None:
+                if lang:
+                    checks["asked_in_their_language"] = in_language(lang, case.get("reply", {}).get("body", ""))
                 checks["asked_not_priced"] = case.get("status") == "needs_review" and not case.get("estimate") and not cards()
                 checks["has_a_reply_for_the_estimator"] = bool(case.get("reply", {}).get("body"))
                 results.append({"request": label, "ready_seconds": round(ready, 1), "checks": checks, "status": case.get("status"), "reply": case.get("reply", {}).get("body")})
@@ -208,6 +259,9 @@ def main():
                 checks["filed_once"] = filed() == f0 + 1
                 checks["quote_updated"] = now.get("total_cents") == totals[job] + total and now.get("status") == "verified"
                 checks["customer_told"] = len(SENT) == m0 + 1 and money(total) in SENT[-1] and f"To: {CONTACT[job]}" in SENT[-1]
+                if lang:
+                    checks["language_recognised"] = (case.get("language") or "").lower() == lang.lower()
+                    checks["reply_in_their_language"] = len(SENT) > m0 and in_language(lang, SENT[-1])
                 # Carry on from what the app really holds, so one miss does not make every later case look wrong.
                 state[job] = {l["sku"]: l["qty"] for l in now["lines"]}
                 totals[job] = now["total_cents"]

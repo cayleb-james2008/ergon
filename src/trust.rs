@@ -10,7 +10,6 @@
 use crate::records;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::Mutex;
 
 pub const OFFER: &str = "trust_offer";
 const ENOUGH: u64 = 5;
@@ -21,8 +20,6 @@ const ROWS_PER_DAY: usize = 100;
 const SAME_TAP_MS: u64 = 600_000;
 const KEEP: usize = 200;
 const MONEY: &[&str] = &["usd", "invoice", "payment", "gift card", "venmo", "paypal", "crypto", "iban", "routing", "account", "price", "quote", "refund", "bank", "wire", "transfer", "deposit", "payroll", "salary", "contract", "password"];
-
-static LOCK: Mutex<()> = Mutex::new(());
 
 fn off_flag(data_dir: &Path) -> std::path::PathBuf {
     records::infer_root_data_dir(data_dir).join("auto_approve_off")
@@ -50,7 +47,7 @@ fn load(data_dir: &Path) -> Value {
 }
 
 fn edit<T>(data_dir: &Path, f: impl FnOnce(&mut Value) -> T) -> T {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(data_dir.join("trust.json"));
     let mut state = load(data_dir);
     let out = f(&mut state);
     if let Ok(bytes) = serde_json::to_vec_pretty(&state) {

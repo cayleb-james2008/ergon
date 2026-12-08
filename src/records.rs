@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 /// Every records store is a JSON file maintained by load → mutate →
 /// save. The server is threaded and the same person can be reached
@@ -1212,10 +1211,8 @@ pub fn build_graph(people: &[crate::Person], root: &Config, library: &Library) -
 // Clients, Engagements, Model Pricing, Usage Ledger & Metering Summary (v0.33)
 // ---------------------------------------------------------------------------
 
-static CLIENTS_LOCK: Mutex<()> = Mutex::new(());
-
-fn with_clients_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = CLIENTS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_clients_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(clients_path(root_data_dir));
     f()
 }
 
@@ -1779,7 +1776,7 @@ fn save_clients_store_unlocked(root_data_dir: &Path, store: &ClientsStore) -> Re
 }
 
 pub fn load_clients_store(root_data_dir: &Path) -> ClientsStore {
-    with_clients_lock(|| load_clients_store_unlocked(root_data_dir))
+    with_clients_lock(root_data_dir, || load_clients_store_unlocked(root_data_dir))
 }
 
 fn mint_unique_id(desired: Option<&str>, fallback_name: &str, existing: &[&str]) -> Result<String, (u16, String)> {
@@ -1842,7 +1839,7 @@ pub fn create_client_for_person(
         None => "Net 30".to_string(),
     };
 
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         let existing: Vec<&str> = store.clients.iter().map(|c| c.id.as_str()).collect();
         let id = mint_unique_id(body["id"].as_str(), &name, &existing)?;
@@ -1921,7 +1918,7 @@ pub fn update_client(
         .get("payment_terms")
         .map(|v| clean_single_line(v.as_str().unwrap_or(""), 120));
 
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         let Some(client) = store.clients.iter_mut().find(|c| c.id == cid) else {
             return Err((404, "client not found".to_string()));
@@ -2013,7 +2010,7 @@ pub fn create_engagement(
     let period_end_ms = body["period_end_ms"].as_u64();
     let activate = body["activate"].as_bool().unwrap_or(false);
 
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         let Some(client) = store.clients.iter().find(|c| c.id == client_id).cloned() else {
             return Err((404, "client not found".to_string()));
@@ -2141,7 +2138,7 @@ pub fn update_engagement(
     let next_period_end = obj.get("period_end_ms").map(|v| v.as_u64());
     let next_archived = obj.get("archived_ms").map(|v| v.as_u64());
 
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         let Some(eng) = store.engagements.iter_mut().find(|e| e.id == eid) else {
             return Err((404, "engagement not found".to_string()));
@@ -2228,7 +2225,7 @@ pub fn switch_engagement(
     if !clear_requested && requested.is_empty() {
         return Err((400, "engagement_id is required".to_string()));
     }
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         if clear_requested && requested.is_empty() {
             store.active_engagement_by_person.remove(person_id);
