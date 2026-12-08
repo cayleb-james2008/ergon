@@ -449,11 +449,7 @@ pub(super) fn execute_resumed_run(
         store.push(
             &tid,
             "step",
-            &format!(
-                "Resuming interrupted task (attempt {}, {} prior step(s) preserved).",
-                claimed.resume_count,
-                claimed.steps.len()
-            ),
+            "Picking up where I left off.",
         );
         (tid, hist)
     };
