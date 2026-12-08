@@ -986,6 +986,9 @@ fn experiment_snapshot(root: &Path, ids: &[String]) -> Vec<GrowthExperiment> {
         .collect()
 }
 
+/// The most a batch of idea tests spends when nobody named a cap.
+const DEFAULT_BUDGET_USD: f64 = 1.0;
+
 /// A batch that has been checked and written down but not run yet.
 pub struct Batch {
     pub id: String,
@@ -998,6 +1001,8 @@ pub struct Batch {
     metric: String,
     how: String,
     budget_usd: f64,
+    /// What the data holds (`measure::profile`), so each idea's run goes straight to naming its rows.
+    seen: String,
     /// The chat that asked, so the card shows there; empty for a batch started outside any chat.
     pub thread: String,
 }
@@ -1024,8 +1029,10 @@ pub fn prepare_batch(
     if !(2..=8).contains(&ideas.len()) {
         return Err("give between 2 and 8 ideas to test".to_string());
     }
-    if !budget_usd.is_finite() || budget_usd <= 0.0 {
-        return Err("a spend cap in dollars (budget_usd) is required".to_string());
+    // Nobody says "spend at most $1" when asking for a test, so the cap is still there when they don't.
+    let budget_usd = if budget_usd == 0.0 { DEFAULT_BUDGET_USD } else { budget_usd };
+    if !budget_usd.is_finite() || budget_usd < 0.0 {
+        return Err("the spend cap (budget_usd) must be a number of dollars above zero".to_string());
     }
     let goal = check_clean("goal", goal)?;
     let metric = check_clean("metric_name", metric_name)?;
@@ -1033,11 +1040,16 @@ pub fn prepare_batch(
     if !measure.is_object() {
         return Err("run_experiments needs \"measure\": where the number lives, e.g. {\"path\": \"orders.csv\", \"fn\": \"avg\", \"col\": \"Total\"}, and \"baseline_where\" for the normal rows".to_string());
     }
+    let role = crate::auth::resolve_person_role(root, &ctx.person_id);
+    // Sent with just the file, this is the look at the data: no separate lookup is needed before the test.
+    let seen = crate::measure::profile(cfg, root, role, measure)?;
+    if measure["col"].as_str().is_none() && measure["fn"].as_str() != Some("count") {
+        return Err(format!("Not started: measure needs \"col\", the column to average or total, and \"where\" for the rows that count (completed ones, say). Here is the data:\n{seen}\nCall run_experiments again with every idea as worded, the measure, and \"baseline_where\" for the normal rows (the ones with none of the ideas)."));
+    }
     if !baseline_where.is_array() {
         return Err("send \"baseline_where\": the filters that pick the normal rows, the ones with none of these ideas ([] if every row is normal)".to_string());
     }
-    let role = crate::auth::resolve_person_role(root, &ctx.person_id);
-    let base = crate::measure::measure(cfg, root, role, measure, baseline_where).map_err(|e| format!("could not work out the starting number: {e}"))?;
+    let base = crate::measure::measure(cfg, root, role, measure, baseline_where).map_err(|e| format!("could not work out the starting number: {e}. The data:\n{seen}"))?;
     crate::measure::agrees(stated_before, &base)?;
     let batch_id = format!("batch-{}-{}", now_millis(), EXP_SEQ.fetch_add(1, Ordering::SeqCst));
 
@@ -1059,7 +1071,7 @@ pub fn prepare_batch(
         save_experiments(root, &all)?;
     }
     let how = crate::measure::in_words(measure);
-    Ok(Batch { id: batch_id, experiment_ids: ids, metric_before: base.value, baseline_rows: base.rows, ideas, goal, metric, how, budget_usd, thread: String::new() })
+    Ok(Batch { id: batch_id, experiment_ids: ids, metric_before: base.value, baseline_rows: base.rows, ideas, goal, metric, how, budget_usd, seen, thread: String::new() })
 }
 
 /// Note which rows an idea's number came from.
@@ -1079,7 +1091,7 @@ pub fn note_rows(root_data_dir: &Path, experiment_id: &str, pick: &Value, rows: 
 /// measuring less than half the best lift is stopped. The best positive lift becomes one approval card
 /// ("growth_winner"); nothing reaches the company playbook until the person says yes.
 pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Result<Value, String> {
-    let Batch { id: batch_id, experiment_ids: ids, metric_before, baseline_rows, ideas, goal, metric, how, budget_usd, thread } = batch;
+    let Batch { id: batch_id, experiment_ids: ids, metric_before, baseline_rows, ideas, goal, metric, how, budget_usd, seen, thread } = batch;
     let root = &ctx.root_data_dir;
     let per_cap = budget_usd / ideas.len() as f64;
 
@@ -1093,8 +1105,9 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
             let (store, tid, stop, live) = (&store, &threads[i], stops[i].clone(), &live);
             let task = format!(
                 "Growth experiment {id} (goal: {goal}). Test this idea: {idea}\n\
-                 The number is {metric}: {how}. Normally it is {metric_before} (Ergon worked that out). Look at that data, find the rows that belong to this idea, \
-                 then call growth_loop record_experiment_result with experiment_id \"{id}\", where: [{{\"col\": ..., \"value\": ...}}] naming only what makes a row this idea's (no other conditions: every idea must be counted alike), \
+                 The number is {metric}: {how}. Normally it is {metric_before} (Ergon worked that out). The data, so you need no lookup:\n{seen}\n\
+                 Find the rows that belong to this idea, \
+                 then at once call growth_loop record_experiment_result with experiment_id \"{id}\", where: [{{\"col\": ..., \"value\": ...}}] naming only what makes a row this idea's (no other conditions: every idea must be counted alike), \
                  verdict \"running\" and promote_to_playbook false, and finish. Ergon works out the number; do not send one. \
                  If no rows belong to this idea, finish and say so. Stay inside your budget of {cap}.",
                 idea = ideas[i],

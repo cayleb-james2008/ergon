@@ -170,6 +170,19 @@ fn serve_model() -> (u16, Model) {
                     } else {
                         json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership. Past weeks: IDEA-B shorter signup form gave 10.5, IDEA-C weekly email nudge gave 10.1", "metric_name": "weekly signups", "measure": measure, "baseline_where": [], "budget_usd": 0.18, "ideas": IDEAS}})
                     }
+                } else if body.contains("Test two ways to lift order value") {
+                    let run = |measure: Value| json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "bigger orders", "metric_name": "order value", "ideas": ["SRC-A1 coupon", "SRC-B2 flyer"], "measure": measure, "baseline_where": [{"col": "promo", "value": "none"}]}});
+                    if body.contains("Tested 2 ideas") {
+                        json!({"done": true, "summary": "Tested both."})
+                    } else if body.contains("Here is the data") {
+                        run(json!({"path": "orders.csv", "fn": "avg", "col": "total"}))
+                    } else if body.contains("no test was run") {
+                        run(json!({"path": "orders.csv"}))
+                    } else if body.contains("LOOK-MARK") {
+                        json!({"done": true, "summary": "By hand: the SRC-A1 coupon is best."})
+                    } else {
+                        json!({"tool": "query_table", "args": {"path": "orders.csv", "limit": 3, "note": "LOOK-MARK"}})
+                    }
                 } else if body.contains("What is being tried here") {
                     if body.contains("list_bottlenecks\\\"") {
                         json!({"done": true, "summary": "Listed."})
@@ -403,7 +416,7 @@ fn a_batch_started_over_http_reads_imported_company_data() {
     });
     std::thread::sleep(Duration::from_millis(200));
 
-    let ask = json!({"goal": "bigger orders", "metric_name": "order value", "ideas": ["SRC-A1 coupon", "SRC-B2 flyer"], "budget_usd": 0.5,
+    let ask = json!({"goal": "bigger orders", "metric_name": "order value", "ideas": ["SRC-A1 coupon", "SRC-B2 flyer"],
         "measure": {"source": "orders-2026", "fn": "avg", "col": "total"}, "baseline_where": [{"col": "promo", "value": "none"}]});
     let refused = |change: (&str, Value), why: &str| {
         let mut bad = ask.clone();
@@ -413,6 +426,8 @@ fn a_batch_started_over_http_reads_imported_company_data() {
     };
     refused(("metric_before", json!(140)), "the data says 100");
     refused(("measure", Value::Null), "needs \\\"measure\\\"");
+    // Sent with just the data's name, the answer is a look at the data, not a bare refusal.
+    refused(("measure", json!({"source": "orders-2026"})), "- promo: none (2), src-a1 (2), SRC-B2 (2)");
     // Without saying which rows are normal, "normal" would include the ideas' own rows.
     refused(("baseline_where", Value::Null), "baseline_where");
     refused(("measure", json!({"source": "../../auth", "fn": "count"})), "source must be");
@@ -435,8 +450,51 @@ fn a_batch_started_over_http_reads_imported_company_data() {
     // Started over the web, in no chat: Today shows it.
     assert_eq!(card["thread_id"], "");
     let summary = card["summary"].as_str().unwrap();
-    for needle in ["best, +50.0%", "-10.0%", "2 rows where promo is SRC-A1", "1 row where promo is SRC-B2"] {
+    for needle in ["best, +50.0%", "-10.0%", "2 rows where promo is SRC-A1", "1 row where promo is SRC-B2", "of your $1.0000 cap"] {
         assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_idea_test_finished_by_hand_is_sent_back_and_ends_in_the_one_card() {
+    std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
+    let root = std::env::temp_dir().join(format!("ergon-growth-hand-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let data = root.join("data");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    std::fs::write(data.join("memory.md"), "# Memory\n\n").unwrap();
+    std::fs::write(data.join("workspace/orders.csv"), "promo,total\nnone,$90.00\nNONE,\"$110.00\"\nsrc-a1,150\nSRC-A1 ,150\nSRC-B2,90\nSRC-B2,\n").unwrap();
+    let (model_port, model) = serve_model();
+    let cfg = Config {
+        data_dir: data.clone(),
+        workspace_dir: data.join("workspace"),
+        memory_path: data.join("memory.md"),
+        model_base_url: format!("http://127.0.0.1:{model_port}/v1"),
+        model_id: "growth-stub".into(),
+        api_key: Some("test-key".into()),
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let _ = ergon_rs::serve(listener, cfg);
+    });
+    std::thread::sleep(Duration::from_millis(200));
+
+    // No spend cap named and no columns known: the model looks at the data, then answers by hand.
+    let ask = json!({"message": "Our orders.csv has promo and total. Test two ways to lift order value: the SRC-A1 coupon and the SRC-B2 flyer", "thread_id": "main"});
+    let (st, b) = http(app, "POST", "/api/chat", Some(&ask.to_string()));
+    assert_eq!(st, 200, "{b}");
+    let (_, b) = http(app, "GET", "/api/decisions", None);
+    let cards: Vec<Value> = serde_json::from_str::<Value>(&b).unwrap()["decisions"].as_array().unwrap().iter().filter(|d| d["kind"].as_str().is_some_and(|k| k.starts_with("growth"))).cloned().collect();
+    assert_eq!(cards.len(), 1, "one card, not a table written by hand: {b}");
+    let summary = cards[0]["summary"].as_str().unwrap();
+    for needle in ["Tested 2 ideas", "2 rows where promo is SRC-A1", "1 row where promo is SRC-B2", "of your $1.0000 cap"] {
+        assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
+    }
+    let seen = model.seen.lock().unwrap().join("\n");
+    assert!(seen.contains("no test was run") && seen.contains("Here is the data"), "the run was sent back once, and the first try showed the data");
+    // Each idea's own run was handed the data and had no need to look it up.
+    assert!(seen.contains("The data, so you need no lookup") && seen.contains("- promo: none (2)"));
     let _ = std::fs::remove_dir_all(&root);
 }

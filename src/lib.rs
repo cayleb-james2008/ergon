@@ -2377,6 +2377,7 @@ fn system_prompt_for_session(
         Some(false) => " This chat already handed recurring work to you: if this message changes how it is done, fix that tool with improve_library_item (add a test for the change) and run it again; do not build a second tool or just edit the file.",
         Some(true) => LEARN_BUILD,
         None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
+        None if task.is_some_and(is_idea_test) && !growth_engine::in_batch() => IDEA_FIRST,
         None => "",
     };
     // The turn after the agent asked how long a job takes by hand: only chat text carries over, so the answer is pointed out here.
@@ -2512,6 +2513,18 @@ fn system_prompt_for_session(
 /// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
 const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file; by_hand_minutes if they said how long it takes by hand) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
 const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
+
+const IDEA_FIRST: &str = " This request asks you to test or compare ideas: if there is data to measure them on, call growth_loop run_experiments as your first step with every idea as worded (send measure {\"path\": the file} alone and the answer shows you the columns); do not work any idea's number out by hand, Ergon does the numbers and posts the one card.";
+const IDEA_RETRY: &str = "Your person asked you to test ideas, and no test was run. Do not answer with your own table: call growth_loop run_experiments now with every idea as worded. Send measure {\"path\": the file} alone if you have not seen the columns yet, and Ergon shows them. Ergon works every number out and posts the one card with each idea's rule and row count. If there is no data to measure them on, say what is missing.";
+
+/// "Test four ways to raise X", "which of these works best": a request to compare ideas, not to do one of them.
+fn is_idea_test(task: &str) -> bool {
+    let t = task.to_lowercase();
+    let word = |w: &str| t.split(|c: char| !c.is_alphanumeric()).any(|x| x == w);
+    let compare = ["test", "try", "compare", "experiment", "trial"].iter().any(|w| word(w)) || t.contains("which of these") || t.contains("which one works");
+    let ideas = ["ideas", "ways", "options", "approaches", "promos", "promo", "promotions", "variants", "versions"].iter().any(|w| word(w)) || t.contains("which of these") || t.contains("which promo");
+    compare && ideas && !t.starts_with("growth experiment")
+}
 
 fn is_new_recurring_work(task: &str) -> bool {
     let t = task.to_lowercase();
@@ -3922,6 +3935,8 @@ fn run_loop(
     // Looks the model asked for together in one reply: they run one after another with no model call between.
     let mut queued: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
     let mut claim_checked = false;
+    // Idea tests: whether one ran, and whether a run that finished without one has been sent back already.
+    let (mut ran_batch, mut idea_checked) = (false, false);
     let mut last_tool = String::new();
     let mut lookups = 0usize;
     let mut reads = 0usize;
@@ -4172,6 +4187,19 @@ fn run_loop(
                     discard_draft(live, thread_id);
                     continue;
                 }
+            }
+            // Asked to test ideas and about to finish with none run: the test is what ends in the one card, so one more chance.
+            if !ran_batch
+                && !idea_checked
+                && !growth_engine::in_batch()
+                && is_idea_test(task)
+                && steps.iter().any(|s| ["query_table", "query_company_db", "read_file", "clean_dataset"].iter().any(|t| s.strip_prefix("Tool: ") == Some(t)))
+            {
+                idea_checked = true;
+                messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
+                messages.push(json!({ "role": "user", "content": IDEA_RETRY }));
+                discard_draft(live, thread_id);
+                continue;
             }
             if !missing.is_empty() && !claim_checked {
                 claim_checked = true;
@@ -4457,6 +4485,7 @@ fn run_loop(
                     dynamic_skills.insert(rest.split(':').next().unwrap_or(rest).to_string());
                 }
             }
+            ran_batch |= tool == "growth_loop" && args["action"].as_str() == Some("run_experiments");
             if tool == "swarm" {
                 if let Some(id) = args["profile"].as_str().filter(|_| ok) {
                     if !ledger.used_artifacts.iter().any(|a| a == id) {
@@ -6379,6 +6408,11 @@ mod v010_hardening_tests {
         assert!(is_new_recurring_work("Enter these slips into the Receiving Log and remember how, so you can do it for me next time"));
         assert!(!is_new_recurring_work("do you remember how much we paid them?"));
         assert!(!is_new_recurring_work("summarize sales.xlsx"));
+        assert!(is_idea_test("Our export is orders-2026.xlsx. Test four ways to raise average order value: free shipping code, bundle code, loyalty points, a postcard mailing"));
+        assert!(is_idea_test("Which promo gets people to spend more? Try free shipping, the bundle deal and loyalty points"));
+        assert!(is_idea_test("Which of these actually raises our average order? Test all four, spend no more than 30 cents"));
+        assert!(!is_idea_test("Growth experiment exp-1 (goal: more). Test this idea: a flyer. Other ideas are tested alongside."));
+        assert!(!is_idea_test("summarize sales.xlsx") && !is_idea_test("Try the new invoice template") && !is_idea_test("Send Pat my ideas for the party"));
         assert!(!is_new_recurring_work("total the hours in this week's sheet"));
     }
 
