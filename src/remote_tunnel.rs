@@ -32,9 +32,6 @@ const MAX_WS_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_LEASE_TTL_MS: u64 = 120_000;
 
 static RPC_SEQ: AtomicU64 = AtomicU64::new(1);
-static OUTBOX_LOCK: Mutex<()> = Mutex::new(());
-static NODE_AUDIT_LOCK: Mutex<()> = Mutex::new(());
-static HUB_IDENTITY_LOCK: Mutex<()> = Mutex::new(());
 static WS_NONCE_CACHE: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 
 // ---------------------------------------------------------------------------
@@ -409,8 +406,8 @@ impl HubIdentity {
 }
 
 pub fn load_or_init_hub_identity(root_data_dir: &Path) -> Result<HubIdentity, String> {
-    let _guard = HUB_IDENTITY_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = HubIdentity::path(root_data_dir);
+    lock_file!(path);
     if let Ok(text) = std::fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             if let Some(id) = HubIdentity::from_json(&v) {
@@ -800,7 +797,7 @@ pub fn enqueue_outbox(
     target: &str,
     payload: Value,
 ) -> Result<OutboxEntry, String> {
-    let _g = OUTBOX_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(outbox_path(data_dir));
     let mut entries = load_outbox_unlocked(data_dir);
     let now = now_millis();
     let seq = RPC_SEQ.fetch_add(1, Ordering::SeqCst);
@@ -818,12 +815,12 @@ pub fn enqueue_outbox(
 }
 
 pub fn list_outbox(data_dir: &Path) -> Vec<OutboxEntry> {
-    let _g = OUTBOX_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(outbox_path(data_dir));
     load_outbox_unlocked(data_dir)
 }
 
 pub fn ack_outbox(data_dir: &Path, id: &str) -> Result<bool, String> {
-    let _g = OUTBOX_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(outbox_path(data_dir));
     let mut entries = load_outbox_unlocked(data_dir);
     let before = entries.len();
     entries.retain(|e| e.id != id);
@@ -942,7 +939,7 @@ pub fn append_node_audit(
     before_snapshot_ref: Option<&str>,
     after_snapshot_ref: Option<&str>,
 ) -> Result<u64, String> {
-    let _g = NODE_AUDIT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(node_audit_path(data_dir));
     let mut entries = load_node_audit_unlocked(data_dir);
     let (seq, prev_hash) = match entries.last() {
         Some(last) => (last.seq + 1, last.hash.clone()),
@@ -974,7 +971,7 @@ pub fn append_node_audit(
 }
 
 pub fn verify_node_audit_chain(data_dir: &Path) -> (bool, usize) {
-    let _g = NODE_AUDIT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(node_audit_path(data_dir));
     let entries = load_node_audit_unlocked(data_dir);
     for (i, e) in entries.iter().enumerate() {
         if e.hash != e.compute_hash() {
@@ -1148,7 +1145,7 @@ pub fn get_node_lease(node_id: &str) -> Option<NodeWriteLease> {
 fn is_mutating_rpc_method(method: &str) -> bool {
     match method {
         "screen.capture" | "a11y.tree" | "fs.read" | "fs.find" | "fs.list" | "fs.dirs" | "diag.bundle" | "session.status"
-        | "list_windows" | "ticket.sync" | "exec.stop" => false,
+        | "list_windows" | "ticket.sync" | "exec.stop" | "inventory.scan" => false,
         // Any command can change the machine; a caller's `read_only` flag
         // proves nothing about what the command does.
         _ => true,
@@ -1751,6 +1748,14 @@ pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
                                 Err(e) => json!({ "jsonrpc": "2.0", "id": rpc_id, "error": { "code": -32000, "message": e } }),
                             }
                         }
+                        "inventory.report" => {
+                            crate::pc_inventory::on_report(&root_data_dir, &node, &msg["params"]);
+                            json!({ "jsonrpc": "2.0", "id": rpc_id, "result": { "ok": true } })
+                        }
+                        "patch.report" => {
+                            crate::pc_inventory::on_patch_report(&root_data_dir, &node.id, &msg["params"]);
+                            json!({ "jsonrpc": "2.0", "id": rpc_id, "result": { "ok": true } })
+                        }
                         "audit.append" => {
                             let p = &msg["params"];
                             let _ = desktop_control::record_audit_entry(
@@ -2287,6 +2292,8 @@ pub fn connect_and_serve_node_once(
 
     let sim_state = Arc::new(Mutex::new(desktop_driver::sim::VirtualDesktop::default()));
     let (out_tx, out_rx) = mpsc::channel::<Value>();
+    // This PC tells the box what is on it now, and again every few hours, until the connection ends.
+    let _reporting = crate::pc_inventory::spawn_reporter(stop_flag.clone(), out_tx.clone());
     let mut last_hb_sent = std::time::Instant::now();
 
     while !stop_flag.load(Ordering::Acquire) {
@@ -2386,18 +2393,16 @@ pub fn connect_and_serve_node_once(
                     let w_sim = sim_state.clone();
                     let w_tx = out_tx.clone();
                     std::thread::spawn(move || {
-                        let mut sim_guard = w_sim.lock().unwrap_or_else(|p| p.into_inner());
-                        let (res, _) = handle_node_rpc_request(
-                            &w_dir,
-                            &w_ident,
-                            &method,
-                            &w_params,
-                            &w_meta,
-                            &w_tracker,
-                            &mut sim_guard,
-                            None,
-                        );
-                        drop(sim_guard);
+                        // Looking at the PC and patching it do not touch the simulated desktop and may take minutes.
+                        let res = if crate::pc_inventory::is_node_method(&method) {
+                            let res = crate::pc_inventory::node_rpc(&method, &w_params, w_tx.clone());
+                            let (actor, role) = (w_meta["actor_id"].as_str().unwrap_or("hub"), w_meta["actor_role"].as_str().unwrap_or("admin"));
+                            let _ = append_node_audit(&w_dir, actor, role, w_meta["ticket_id"].as_str(), &method, res.is_ok(), None, None);
+                            res
+                        } else {
+                            let mut sim_guard = w_sim.lock().unwrap_or_else(|p| p.into_inner());
+                            handle_node_rpc_request(&w_dir, &w_ident, &method, &w_params, &w_meta, &w_tracker, &mut sim_guard, None).0
+                        };
                         let reply = match res {
                             Ok(val) => json!({ "jsonrpc": "2.0", "id": rpc_id, "result": val }),
                             Err(err) => json!({

@@ -112,11 +112,24 @@ impl Desk {
         let root = std::env::temp_dir().join(format!("ergon-changes-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let model = serve_with(|req| {
-            let content = if req.contains("instead of") {
+            let v: Value = serde_json::from_str(req).unwrap_or(Value::Null);
+            let (system, user) = (v["messages"][0]["content"].as_str().unwrap_or(""), v["messages"][1]["content"].as_str().unwrap_or(""));
+            let content = if system.starts_with("Translate this business email into Spanish") {
+                // A faithful translation: the words change, every figure stays.
+                json!({"email": format!("TRADUCIDO\n{user}")})
+            } else if system.starts_with("Translate this business email") {
+                json!({"email": "Ola, feito."}) // loses every amount: must not be used
+            } else if user.contains("Cambio de pedido") {
+                json!({"change_request": true, "language": "Spanish", "changes": [{"sku": "CH-STK", "op": "add", "qty": 10}], "question": ""})
+            } else if user.contains("recibimos todo") {
+                json!({"change_request": false, "language": "Spanish", "changes": [], "question": ""})
+            } else if user.contains("adicionem") {
+                json!({"change_request": true, "language": "Portuguese", "changes": [{"sku": "CH-STK", "op": "add", "qty": 10}], "question": ""})
+            } else if user.contains("instead of") {
                 json!({"changes": [{"sku": "CH-STK", "op": "set", "qty": 150}], "question": ""})
-            } else if req.contains("50%") {
+            } else if user.contains("50%") {
                 json!({"changes": [{"sku": "DK-ADJ", "op": "set", "qty": 45}], "question": ""})
-            } else if req.contains("40 chairs") {
+            } else if user.contains("40 chairs") {
                 json!({"changes": [], "question": "Do you want 40 more chairs, or 40 chairs in total?"})
             } else {
                 json!({"changes": [{"sku": "NOT-A-SKU", "op": "add", "qty": 5}], "question": ""})
@@ -333,4 +346,40 @@ fn saving_the_desk_setup_again_keeps_the_manufacturer_connection() {
     // A connection that does not exist is refused, and nothing is saved.
     assert_eq!(http(d.app, "POST", "/api/desk/setup", &json!({"estimator": "dana-whitfield", "manufacturer_connector": "nope"})).0, 400);
     assert_eq!(id(&d), before);
+}
+
+#[test]
+fn a_request_in_another_language_is_read_and_answered_in_it_with_every_figure_kept() {
+    let d = Desk::new("spanish");
+    let v = d.request(KAREN, "Cambio de pedido", "Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen");
+    assert_eq!((v["status"].clone(), v["estimate"]["lines"][0]["to"].clone()), (json!("change_held"), json!(130)), "{v}");
+    let card = &d.pending("change_packet")[0];
+    let steps: Vec<&str> = card["steps"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap()).collect();
+    assert!(steps[0].starts_with("They wrote (Spanish):") && steps[3].contains("in Spanish"), "{steps:?}");
+    assert!(card["payload"]["body"].as_str().unwrap().starts_with("TRADUCIDO"));
+    d.answer(card, true);
+    let sent = d.mail.lock().unwrap().join("\n");
+    assert!(sent.contains("TRADUCIDO") && sent.contains("$21,080.00") && sent.contains("C-2026-0412"), "{sent}");
+    assert_eq!(d.filed().len(), 1);
+}
+
+#[test]
+fn a_translation_that_loses_a_figure_is_not_used_and_the_card_says_so() {
+    let d = Desk::new("portuguese");
+    let v = d.request(KAREN, "Pedido", "Por favor adicionem 10 cadeiras ao pedido.");
+    assert_eq!(v["status"], "change_held", "{v}");
+    let card = &d.pending("change_packet")[0];
+    let steps: Vec<&str> = card["steps"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap()).collect();
+    assert!(steps[3].contains("in English: the Portuguese version could not be checked"), "{steps:?}");
+    assert!(card["payload"]["body"].as_str().unwrap().contains("Thanks for the change request"));
+}
+
+#[test]
+fn a_known_customers_other_mail_is_left_alone_in_any_language() {
+    let d = Desk::new("thanks");
+    assert!(d.request(KAREN, "Gracias", "Gracias, recibimos todo.").is_null());
+    // The model could not make sense of it either: still ordinary mail, no case, no card.
+    assert!(d.request(KAREN, "Delivery", "Where is my delivery?").is_null());
+    assert!(d.pending("change_packet").is_empty() && d.pending("connector_delivery").is_empty());
+    assert_eq!(http(d.app, "GET", "/api/desk/estimates", &Value::Null).1["cases"].as_array().unwrap().len(), 0);
 }

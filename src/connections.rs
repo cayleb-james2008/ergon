@@ -12,9 +12,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use crate::{plugin_cloud, plugins};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static LOCK: Mutex<()> = Mutex::new(());
 
 struct Card {
     id: &'static str,
@@ -179,7 +177,7 @@ pub fn set_access(root_data_dir: &Path, card_id: &str, value: &str) -> Result<()
     if !matches!(value, "read_only" | "read_write") {
         return Err("access must be read_only or read_write".to_string());
     }
-    let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(path(root_data_dir));
     let mut doc = load(root_data_dir);
     if !doc.is_object() {
         doc = json!({});

@@ -1,0 +1,14 @@
+PASS  Parcelly  card=True answered=True held=True sent_after_yes=True 297.0s
+PASS  Dentline  card=True answered=True held=None sent_after_yes=None 185.2s
+PASS  Casefile  card=True answered=True held=None sent_after_yes=None 65.1s
+PASS  Takeoff   card=True answered=True held=True sent_after_yes=True 229.6s
+PASS  Crateful  card=True answered=True held=None sent_after_yes=None 181.0s
+PASS  Shiftly   card=True answered=True held=True sent_after_yes=True 185.9s
+6/6 apps connected and answered; changes held and sent only after a yes: True; colleague sees the company's apps: True; keys found written anywhere: 0
+PASS  Parcelly  card=True answered=True held=True sent_after_yes=True 228.3s
+PASS  Dentline  card=True answered=True held=None sent_after_yes=None 65.8s
+PASS  Casefile  card=True answered=True held=None sent_after_yes=None 179.0s
+PASS  Takeoff   card=True answered=True held=True sent_after_yes=True 237.2s
+PASS  Crateful  card=True answered=True held=None sent_after_yes=None 120.5s
+PASS  Shiftly   card=True answered=True held=True sent_after_yes=True 242.6s
+6/6 apps connected and answered; changes held and sent only after a yes: True; colleague sees the company's apps: True; keys found written anywhere: 0

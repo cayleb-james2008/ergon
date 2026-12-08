@@ -7,9 +7,7 @@ use crate::records::now_millis;
 use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static LOCK: Mutex<()> = Mutex::new(());
 const STEP_MS: u64 = 30_000;
 const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -64,7 +62,7 @@ fn read(root: &Path) -> Value {
 }
 
 fn edit<T>(root: &Path, f: impl FnOnce(&mut Value) -> T) -> T {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(path(root));
     let mut v = read(root);
     let out = f(&mut v);
     if let Ok(b) = serde_json::to_vec_pretty(&v) {

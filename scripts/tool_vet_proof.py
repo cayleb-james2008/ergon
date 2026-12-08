@@ -106,7 +106,12 @@ class Company:
 
     def ask(self, who, text):
         t0 = time.time()
-        st, js = who.req("POST", "/api/chat", {"message": text})
+        try:
+            st, js = who.req("POST", "/api/chat", {"message": text}, timeout=720)
+        except Exception as e:  # a hung ask must not end the whole proof
+            tail = open(self.log, errors="replace").read()[-1500:] if os.path.exists(self.log) else ""
+            print(f"  ! ask did not finish ({type(e).__name__}); box log tail:\n{tail}", flush=True)
+            return {"http": 0, "seconds": round(time.time() - t0), "steps": [], "said": f"(no answer: {type(e).__name__})", "called": False}
         msgs = js.get("messages", []) if isinstance(js, dict) else []
         last = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1)
         steps = [str(m.get("content", ""))[:400] for m in msgs[last + 1:] if m.get("role") == "step"]

@@ -166,6 +166,31 @@ await step("a page that got half of an update says so and loads again by itself"
   }
 });
 
+// The skyline on Today is on by default and can be turned off in Settings.
+await step("Today shows the skyline by default; Settings turns it off and back on", async () => {
+  await reset();
+  const { ctx, p } = await open(1440, 900, "light");
+  try {
+    await p.goto(CHAT());
+    await waitChat(p);
+    await place(p, "Today");
+    await p.locator("#today-view h1").waitFor({ timeout: 10000 });
+    const byDefault = await p.locator("#today-view canvas").count();
+    await openSettings(p);
+    await p.getByTestId("skyline-toggle").uncheck();
+    await p.keyboard.press("Escape");
+    await p.waitForTimeout(500);
+    const hidden = await p.locator("#today-view canvas").count();
+    await openSettings(p);
+    await p.getByTestId("skyline-toggle").check();
+    await p.keyboard.press("Escape");
+    await p.locator("#today-view canvas").waitFor({ timeout: 8000 });
+    return { pass: byDefault === 1 && hidden === 0, detail: `default=${byDefault} hidden=${hidden}` };
+  } finally {
+    await ctx.close();
+  }
+});
+
 // 2. Chat spine: boot, composer, a real run through the stub model, and the reply actions.
 await reset();
 {
