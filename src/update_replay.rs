@@ -28,6 +28,10 @@ const WORKERS: usize = 2;
 /// A task is tried this many times on the new build before it counts against it: a real regression fails every time, an AI that
 /// merely does a task differently each time does not.
 const NEW_TRIES: usize = 3;
+/// A task the new build fails every time counts against it only when the running build does it fine twice in at most three
+/// tries: one lucky try on a task the AI does only now and then must not hold a clean version back.
+const OLD_TRIES: usize = 3;
+const OLD_PASSES: usize = 2;
 const DEADLINE: Duration = Duration::from_secs(10 * 60);
 const ONE_TASK: Duration = Duration::from_secs(240);
 const START_WITHIN: Duration = Duration::from_secs(90);
@@ -160,12 +164,19 @@ pub struct Run {
     pub cost: Cost,
 }
 
-/// What one try took: model calls, tokens, milliseconds.
+/// What one try took: model calls, tokens, and the milliseconds the build spent itself, which leaves out the wait for the AI
+/// (how busy the shared AI line is says nothing about the build).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cost {
     pub calls: u64,
     pub tokens: u64,
     pub ms: u64,
+}
+
+/// The cost of one chat turn from the thread it ended with, and how long the turn took in all.
+fn cost_of(thread: &Value, wall_ms: u64) -> Cost {
+    let n = |k: &str| thread["usage"][k].as_u64().unwrap_or(0);
+    Cost { calls: n("calls"), tokens: n("total_tokens").max(n("prompt_tokens") + n("completion_tokens")), ms: wall_ms.saturating_sub(n("latency_ms")) }
 }
 
 /// Numbers that carry meaning: money and counts of three digits or more, with a decimal part or not. Small counts
@@ -341,8 +352,7 @@ impl Replica {
         };
         let started = records::now_millis();
         let thread = self.post("/api/chat", cookie.as_deref(), &json!({"message": case.task}), ONE_TASK)?;
-        let n = |k: &str| thread["usage"][k].as_u64().unwrap_or(0);
-        let cost = Cost { calls: n("calls"), tokens: n("total_tokens").max(n("prompt_tokens") + n("completion_tokens")), ms: records::now_millis().saturating_sub(started) };
+        let cost = cost_of(&thread, records::now_millis().saturating_sub(started));
         self.spent.0.fetch_add(cost.calls, Ordering::Relaxed);
         self.spent.1.fetch_add(cost.tokens, Ordering::Relaxed);
         let reply = thread["messages"].as_array().into_iter().flatten().rev().find(|m| m["role"] == "assistant").and_then(|m| m["content"].as_str()).unwrap_or("").to_string();
@@ -372,7 +382,17 @@ enum Verdict {
     Stuck(String),
 }
 
-/// A task is tried up to three times on the new build; one that fails every time is tried on the running build.
+/// Whether the running build does a task fine often enough to blame the new build for failing it: `OLD_PASSES` passes within
+/// `OLD_TRIES` tries, stopping as soon as that is settled either way.
+fn old_does_it(mut passes: impl FnMut() -> bool) -> bool {
+    let (mut ok, mut failed) = (0, 0);
+    while ok < OLD_PASSES && failed <= OLD_TRIES - OLD_PASSES {
+        if passes() { ok += 1 } else { failed += 1 }
+    }
+    ok >= OLD_PASSES
+}
+
+/// A task is tried up to three times on the new build; one that fails every time is tried on the running build too.
 fn judge(case: &Case, new: &Replica, old: &OnceLock<Result<Replica, String>>, start_old: &dyn Fn() -> Result<Replica, String>) -> Verdict {
     let mut why = "did not finish";
     for _ in 0..NEW_TRIES {
@@ -386,25 +406,26 @@ fn judge(case: &Case, new: &Replica, old: &OnceLock<Result<Replica, String>>, st
     }
     match old.get_or_init(start_old) {
         Err(e) => Verdict::Stuck(e.clone()),
-        Ok(c) if c.run(case).is_ok_and(|r| why_worse(case, &r).is_none()) => Verdict::Worse(why),
+        Ok(c) if old_does_it(|| c.run(case).is_ok_and(|r| why_worse(case, &r).is_none())) => Verdict::Worse(why),
         Ok(_) => Verdict::Same,
     }
 }
 
-/// `pairs` is (new, old) per task. More is clear only when the sums, the typical task and a floor all agree, so one
-/// slow or chatty try (a busy AI, a long answer) cannot hold a version back. Returns how many times as much.
+/// `pairs` is (new, old) per task. More is clear only when the sums, at least a third of the tasks one by one (a fault in
+/// saving touches only the tasks that save) and a floor all agree, so one slow or chatty try (a busy AI, a long answer)
+/// cannot hold a version back. Returns how many times as much.
 fn clearly_more(pairs: &[(f64, f64)], ratio: f64, floor: f64) -> Option<f64> {
     let (new, old) = pairs.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
     if pairs.len() < COST_MIN || old <= 0.0 {
         return None;
     }
-    let mut each: Vec<f64> = pairs.iter().map(|(n, o)| n / o.max(1.0)).collect();
-    each.sort_by(f64::total_cmp);
-    (new / old >= ratio && new - old >= floor && each[(each.len() - 1) / 2] >= ratio).then_some(new / old)
+    let up = pairs.iter().filter(|(n, o)| n / o.max(1.0) >= ratio).count();
+    (new / old >= ratio && new - old >= floor && up * 3 >= pairs.len()).then_some(new / old)
 }
 
-/// What the tasks the new build did fine cost there, against the same tasks on the running build. `None` when there was
-/// no time or too few to compare: a version is never held for that.
+/// What the tasks the new build did fine cost there, against the same tasks on the running build. With fewer than `COST_MIN`
+/// comparable tasks (no time, the running build failing them) it says how many there were and holds nothing; `None` when it
+/// could not be tried at all.
 fn compare_cost(fine: &[(usize, Cost)], cases: &[Case], old: &OnceLock<Result<Replica, String>>, start_old: &dyn Fn() -> Result<Replica, String>) -> Option<CostCheck> {
     let sample: Vec<&(usize, Cost)> = fine.iter().take(COST_SAMPLE).collect();
     if sample.len() < COST_MIN {
@@ -430,9 +451,6 @@ fn compare_cost(fine: &[(usize, Cost)], cases: &[Case], old: &OnceLock<Result<Re
         }
     });
     let pairs = pairs.into_inner().unwrap_or_else(|e| e.into_inner());
-    if pairs.len() < COST_MIN {
-        return None;
-    }
     let each = |f: fn(&Cost) -> u64| pairs.iter().map(|(n, o)| (f(n) as f64, f(o) as f64)).collect::<Vec<_>>();
     let (steps, tokens, time) = (each(|c| c.calls), each(|c| c.tokens), each(|c| c.ms));
     let sum = |v: &[(f64, f64)]| {
@@ -441,7 +459,7 @@ fn compare_cost(fine: &[(usize, Cost)], cases: &[Case], old: &OnceLock<Result<Re
     };
     let why = clearly_more(&steps, 1.5, 8.0).map(|x| format!("needed about {x:.1}× as many steps as"))
         .or_else(|| clearly_more(&tokens, 1.5, 40_000.0).map(|x| format!("used about {x:.1}× as much AI as")))
-        .or_else(|| clearly_more(&time, 2.5, 60_000.0).map(|x| format!("took about {x:.1}× as long as")));
+        .or_else(|| clearly_more(&time, 2.5, 60_000.0).map(|x| format!("spent about {x:.1}× as long working (not counting the wait for the AI) as")));
     Some(CostCheck { pairs: pairs.len(), steps: sum(&steps), tokens: sum(&tokens), time: sum(&time), why })
 }
 
@@ -641,14 +659,18 @@ mod tests {
     }
 
     #[test]
-    fn more_cost_is_clear_only_when_the_sum_the_typical_task_and_the_floor_agree() {
+    fn more_cost_is_clear_only_when_the_sum_a_third_of_the_tasks_and_the_floor_agree() {
         let pairs = |v: &[(u64, u64)]| v.iter().map(|(n, o)| (*n as f64, *o as f64)).collect::<Vec<_>>();
         // Twice the steps on every task.
         assert!(clearly_more(&pairs(&[(10, 5), (8, 4), (12, 6), (10, 5)]), 1.5, 8.0).is_some_and(|x| (x - 2.0).abs() < 1e-9));
         // A bit more everywhere (1.2x) is noise, not a regression.
         assert_eq!(clearly_more(&pairs(&[(6, 5), (5, 4), (7, 6), (6, 5)]), 1.5, 8.0), None);
-        // One task that went badly (a busy AI) moves the sum but not the typical task.
+        // One task that went badly (a busy AI) moves the sum but is not a third of the tasks.
         assert_eq!(clearly_more(&pairs(&[(40, 5), (4, 4), (6, 6), (5, 5)]), 1.5, 8.0), None);
+        // A fault in saving: the tasks that save need far more, the others are untouched, so the typical task looks fine.
+        assert!(clearly_more(&pairs(&[(20, 5), (18, 6), (5, 5), (6, 6), (5, 5), (4, 4)]), 1.5, 8.0).is_some_and(|x| (x - 58.0 / 31.0).abs() < 1e-9));
+        // One very chatty try among six moves the sum a long way and is still one task of six.
+        assert_eq!(clearly_more(&pairs(&[(30, 5), (5, 5), (5, 5), (5, 5), (5, 5), (5, 5)]), 1.5, 8.0), None);
         // Twice as much, but of very little: under the floor.
         assert_eq!(clearly_more(&pairs(&[(2, 1), (2, 1), (2, 1), (2, 1)]), 1.5, 8.0), None);
         // Too few to say, or nothing measured on the running build (a stand-in AI reports no tokens).
@@ -656,6 +678,31 @@ mod tests {
         assert_eq!(clearly_more(&pairs(&[(9, 0), (9, 0), (9, 0), (9, 0)]), 1.5, 8.0), None);
         // Cheaper is never a problem.
         assert_eq!(clearly_more(&pairs(&[(5, 10), (4, 8), (6, 12), (5, 10)]), 1.5, 8.0), None);
+    }
+
+    #[test]
+    fn the_running_build_has_to_do_a_task_twice_in_three_tries_before_the_new_one_is_blamed() {
+        let tries = |seq: &[bool]| {
+            let mut it = seq.iter().copied();
+            let mut n = 0;
+            let verdict = old_does_it(|| { n += 1; it.next().unwrap() });
+            (verdict, n)
+        };
+        assert_eq!(tries(&[true, true]), (true, 2));
+        assert_eq!(tries(&[true, false, true]), (true, 3));
+        assert_eq!(tries(&[false, true, true]), (true, 3));
+        assert_eq!(tries(&[false, false]), (false, 2), "two misses settle it");
+        assert_eq!(tries(&[true, false, false]), (false, 3), "one lucky try is not enough");
+    }
+
+    #[test]
+    fn a_try_costs_the_time_the_build_spent_not_the_wait_for_the_ai() {
+        let thread = json!({"usage": {"calls": 6, "total_tokens": 9000, "prompt_tokens": 8000, "completion_tokens": 500, "latency_ms": 70_000}});
+        assert_eq!(cost_of(&thread, 75_000), Cost { calls: 6, tokens: 9000, ms: 5_000 });
+        // No usage at all (a stand-in AI): everything counts as the build's own time.
+        assert_eq!(cost_of(&json!({}), 1_200), Cost { calls: 0, tokens: 0, ms: 1_200 });
+        // Calls that overlap can add up to more than the turn took.
+        assert_eq!(cost_of(&json!({"usage": {"latency_ms": 9_000}}), 4_000).ms, 0);
     }
 
     #[test]

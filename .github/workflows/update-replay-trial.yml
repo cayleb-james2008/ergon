@@ -64,14 +64,23 @@ jobs:
           cargo build --locked --bin ergon
           cp target/debug/ergon "$RUNNER_TEMP/writes" && strip "$RUNNER_TEMP/writes"
           git checkout src/tools.rs
+      - name: Build the same version with a planted slowness (every tool call waits 6 seconds, same answers, same steps)
+        run: |
+          test "$(grep -c 'pub fn execute_tool_full(' src/tools.rs)" = 1
+          perl -0pi -e 's/(pub fn execute_tool_full\(\n    cfg: &Config,\n    ctx: &ToolCtx,\n    name: &str,\n    args: &Value,\n\) -> Result<String, String> \{\n)/$1    std::thread::sleep(std::time::Duration::from_secs(6));\n/' src/tools.rs
+          git diff --stat src/tools.rs
+          grep -c 'from_secs(6)' src/tools.rs
+          cargo build --locked --bin ergon
+          cp target/debug/ergon "$RUNNER_TEMP/slow" && strip "$RUNNER_TEMP/slow"
+          git checkout src/tools.rs
       - name: Try them on a company made with the real AI
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/update_replay_proof.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --clean-reps 4 \
-            --good "$RUNNER_TEMP/good" --regressed padded="$RUNNER_TEMP/padded" --regressed writes="$RUNNER_TEMP/writes" --out proof.json | tee proof.txt
+          python3 scripts/update_replay_proof.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --clean-reps 3 \
+            --good "$RUNNER_TEMP/good" --regressed padded="$RUNNER_TEMP/padded" --regressed writes="$RUNNER_TEMP/writes" --regressed slow="$RUNNER_TEMP/slow" --out proof.json | tee proof.txt
       - name: Show the result
         if: always()
         run: |
