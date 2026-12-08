@@ -302,7 +302,8 @@ pub fn verify(draft: &Value, ev: &Evidence) -> Value {
         let (name, mut email) = (text(p, "name"), text(p, "email").to_lowercase());
         if !email.is_empty() && !raw.contains(&email) { email.clear(); }
         let outsider = !email.is_empty() && !ev.domain.is_empty() && !email.ends_with(&format!("@{}", ev.domain));
-        if name.is_empty() || !grounded(&hay, &name, 2) || outsider || !seen.insert(words(&name)) { dropped += 1; continue; }
+        // A name with neither an address nor a role is someone mentioned in a note, not a coworker.
+        if name.is_empty() || !grounded(&hay, &name, 2) || outsider || (email.is_empty() && text(p, "role").is_empty()) || !seen.insert(words(&name)) { dropped += 1; continue; }
         people.push(json!({"name": name, "email": email, "role": clip(&text(p, "role"), 60), "evidence": known(p)}));
     }
     for p in list("partners").iter().take(100) {
@@ -501,7 +502,7 @@ mod tests {
         let e = ev("m1 Ana Brandt <ana@acme.example> signs: Ana Brandt / Office manager. m2 Sam Cole <sam@elm.example> of Elm Dental asks about the crown. QuickBooks invoice reminder. Brandt Ana", &[("m1", 100), ("m2", 101), ("m3", 102)]);
         let draft = json!({
             "people": [{"name": "Ana Brandt", "email": "ana@acme.example", "role": "Office manager", "evidence": ["m1", "m99"]},
-                       {"name": "Ana Okafor", "role": "Billing"}, {"name": "Sam Cole", "email": "sam@elm.example"}, {"name": "ana brandt"}],
+                       {"name": "Ana Okafor", "role": "Billing"}, {"name": "Sam Cole", "email": "sam@elm.example"}, {"name": "ana brandt"}, {"name": "Brandt"}],
             "partners": [{"name": "Elm Dental", "kind": "client"}, {"name": "Moon Dental", "kind": "client"}],
             "tools": [{"name": "QuickBooks"}, {"name": "Salesforce"}],
             "tasks": [{"what": "Send the invoice reminder", "who": "Ana Brandt", "every": "weekly", "evidence": ["m1", "m2"]},
@@ -513,7 +514,7 @@ mod tests {
         assert_eq!(v["tools"][0]["name"], "QuickBooks");
         assert_eq!(v["tasks"].as_array().unwrap().len(), 1);
         assert_eq!((v["tasks"][0]["who"].as_str(), v["tasks"][0]["every"].as_str()), (Some("Ana Brandt"), Some("irregular")));
-        assert_eq!(v["dropped"], 7);
+        assert_eq!(v["dropped"], 8, "a name with no address and no role ('Brandt' in a note) is no coworker");
     }
 
     #[test]
