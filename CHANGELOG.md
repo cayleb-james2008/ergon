@@ -6,6 +6,9 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Added
+- **Every PC updates itself in rings, and stops when one goes wrong.** The administrator's own PCs and any PCs they name go first; the rest are told only after a first-ring PC has run the new version cleanly for six hours, then ten at a time. If any PC puts the version back by itself, nobody else is told: one card and one phone alert say which PC went back, and only a plain "update everyone anyway" goes past it. Each PC updates itself through its own Ergon, so the signature check, the kept old build and the swap-back are the existing ones. Ask in plain words ("make Ray's PC and mine update first", "pause updates", "which PCs are behind and why?"); no new screen (a line in Box Health). Proof: `tests/update_rings.rs` (a box and five real PCs).
+
 ### Fixed
 - **A plain request to test ideas gets to the one card faster.** The first step can start the test at once (given only the file it hands back the columns and what is in them), every idea's helper gets that data instead of looking it up again, the spending cap is optional ($1.00 unless you say), and asks worded "test four ways to…" or "which promo…" are recognised as idea tests. On the real AI, twelve plain asks in three wordings, today's main against this, same box: 6 of 12 ended in the one card with each idea's rule and row count before (the others had no card), 12 of 12 after; a run took a median 88 s instead of 199 s and the AI was called 19 times instead of 29 (`evidence/growth-idea-test-reliable-real-model.md`). In 3 of the 12 the agent counted cancelled orders too; the card names the rows it used.
 - **Computer use keeps working after Ergon is set up again on the same computer.** The computer was listed twice and your agent tried the old entry, saying it was not connected. The new setup now takes the old one's place.

@@ -364,6 +364,20 @@ What this does and does not show. The three kinds of costly build we planted wer
 
 **Not proven yet:** the Windows service-restart path of the build with these fixes, and a held build on a company with many people (the check runs each person's tasks as that person on the copy, but only 2 at a time).
 
+## Every PC updates in rings
+
+A version that passed the box's own check still meets real PCs, so it goes out a few at a time and stops by itself when one goes wrong. The box only decides *which version, to which PC, and when*; each PC updates itself through its own Ergon, so the signature check, the kept copy of the old build, the trial start and the swap-back after a bad start are the ones above, not a second copy of them.
+
+- **Rings.** The first ring is the administrator's own PCs plus any PCs the administrator names ("make Ray's PC and mine take new versions first", one card). Everyone else is the last ring. With nobody named, everyone is one ring and still goes in batches.
+- **Soak.** The last ring is told only after at least one first-ring PC has run the version cleanly for six hours (running, service up, no trial left, nothing staged). Then ten PCs at a time (the next ten when the last ten are through their trial). A PC that cannot be reached is left for later and told again after three hours.
+- **Red stops it.** If any PC puts a version back by itself, that version is stopped for every PC not yet told: one card ("Update 0.52.1 stopped") and one phone alert say which PC went back and that nobody else has been told. A newer version starts fresh. The only way past a stop is a plain "update everyone to 0.52.1 anyway" (a card), and "pause updates" holds everything until "resume".
+- **Where it shows.** Nothing new to learn: the IT desk's "Updates and patching" line in Box Health says how many PCs run the newest version and which wait and why; admins can ask "which PCs are behind and why?" (admin-only `pc_updates` table); the asks are `request_it_change` kind `rings`.
+- **The PC agent keeps up.** The node agent that connects a PC to the box is part of the same program; when its PC's Ergon has moved on it starts itself again as the new build (on Linux in place, on Windows by exiting so the task scheduler starts it).
+
+Code: `src/update_rings.rs` (both sides), the `update.install` / `update.report` calls in `src/remote_tunnel.rs`. Tests: `tests/update_rings.rs` runs a box and five PCs as real separate processes (each PC: its own Ergon and its own node agent, a service-manager stand-in, the real tunnel, GitHub stood in for): pilots named by an admin and refused for a member; the first ring updates, the rest wait through the soak, then go two at a time; every node agent restarts itself as the new build; a build that dies after its first start is swapped back on both first-ring PCs, one card and one alert, the rest untouched; "go anyway" tells the rest; a pause holds a good version and resuming releases it.
+
+**Not proven yet:** a Windows run (ring one updates, a red stop, a bad build swaps back; planned on a lab VM), a real-model run of the plain-words asks, and fleets of hundreds (the soak and batch sizes are set for a company of tens). **Known limits:** a person can still press Update on their own PC; GitHub allows 60 anonymous looks an hour per address, which many PCs behind one address can use up; a PC whose own Ergon asks for a sign-in on its own address cannot be updated by the box; a build that dies before it reaches the swap-back check cannot put itself back; there is no evening-only window yet.
+
 ## What is deliberately not built
 
 - A box's own agent editing the code it runs on. Only the maintainer (above) changes Ergon's code, in CI, for small fixes outside the safety areas; anything larger waits for a person.
