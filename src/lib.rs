@@ -2414,6 +2414,7 @@ fn system_prompt_for_session(
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
+    let verify_note = if tools::write_echo() { " (a file you just saved is shown back to you from disk: do not read it again, check what it shows against the ask)" } else { "" };
     let batch_line = if std::env::var("ERGON_BATCH_HINT").is_ok_and(|v| v == "1") { BATCH_LINE } else { "" };
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
@@ -2434,7 +2435,7 @@ fn system_prompt_for_session(
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
          - Recall First: Check memory_recall and browse_library before reinventing solutions; save verified discoveries with update_memory (scope \"company\" to help colleagues, otherwise for this person).\n\
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via browse_library (item_id) -> improve_library_item with regression tests.\n\
-         - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
+         - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly{verify_note} (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
@@ -2442,6 +2443,7 @@ fn system_prompt_for_session(
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
             batch_line = batch_line,
+            verify_note = verify_note,
             engagement_block = engagement_block,
             lessons_block = lessons_block,
             hindsight_block = hindsight_block,
@@ -2490,7 +2492,7 @@ fn system_prompt_for_session(
 }
 
 /// Tells the model it may ask for several independent steps in one reply (the loop runs them in order, one model call).
-const BATCH_LINE: &str = "         - Steps that do not depend on each other (two files to read, a lookup and a price list): ask for them in ONE reply, {\"calls\": [{\"tool\": \"read_file\", \"args\": {...}}, {\"tool\": \"query_table\", \"args\": {...}}]}. They run in order and every result comes back together, so you answer after one more look instead of one per step. Ask for the next steps together whenever you already know them.\n";
+const BATCH_LINE: &str = "         - Steps that do not depend on each other (two files to read, a lookup and a price list): ask for them in ONE reply, {\"calls\": [{\"tool\": \"read_file\", \"args\": {...}}, {\"tool\": \"query_table\", \"args\": {...}}]}. They run in order and every result comes back together, so you answer after one more look instead of one per step. Ask for the next steps together whenever you already know them. A card and the end go together too: {\"calls\": [{\"tool\": \"emit_ui_card\", \"args\": {...}}, {\"done\": true, \"summary\": \"...\"}]}.\n";
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
 /// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
@@ -4083,7 +4085,7 @@ fn run_loop(
             }
         }
         if let Some(list) = reply.get_mut("calls").and_then(|c| c.as_array_mut()) {
-            for c in list.iter_mut().filter(|c| c.get("args").is_none()) {
+            for c in list.iter_mut().filter(|c| c.get("args").is_none() && c["done"].as_bool() != Some(true)) {
                 if let Some(o) = c.as_object_mut() {
                     let tool = o.remove("tool");
                     let rest = Value::Object(std::mem::take(o));
@@ -4093,7 +4095,7 @@ fn run_loop(
         }
         if let Some(calls) = reply["calls"].as_array() {
             // All the calls run, in order, one step each with every usual guard; a failed step drops the rest.
-            let mut all = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| !t.is_empty())).take(6).cloned();
+            let mut all = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| !t.is_empty()) || c["done"].as_bool() == Some(true)).take(6).cloned();
             if let Some(first) = all.next() {
                 queued.extend(all);
                 reply = first;

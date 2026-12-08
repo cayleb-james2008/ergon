@@ -986,6 +986,18 @@ pub(crate) fn strip_server_keys(args: &mut Value) {
     }
 }
 
+/// A saved file shows itself back (read from disk, not repeated from what was sent), so checking it costs no step.
+pub fn write_echo() -> bool {
+    std::env::var("ERGON_WRITE_ECHO").is_ok_and(|v| v == "1")
+}
+
+fn echo_head(path: &Path) -> String {
+    const SHOWN: usize = 1500;
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let head: String = text.chars().take(SHOWN).collect();
+    if text.chars().count() > SHOWN { format!("{head}\n…(read_file shows the rest)") } else { head }
+}
+
 pub fn execute_tool(cfg: &Config, name: &str, args: &Value) -> Result<String, String> {
     let root_dir = records::infer_root_data_dir(&cfg.data_dir);
     let person_id = records::infer_person_id(&cfg.data_dir);
@@ -1097,7 +1109,8 @@ fn execute_tool_with_scope(
             let full = sandbox_path(&cfg.workspace_dir, rel)?;
             let _ = file_history::record_revision(&cfg.data_dir, &cfg.workspace_dir, rel, "write_file");
             atomic_write_bytes(&full, content.as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;
-            Ok(format!("wrote {rel} ({} bytes){}", content.len(), crate::tables::check_sums(content)))
+            let on_disk = if write_echo() { format!("\nOn disk it reads:\n{}", echo_head(&full)) } else { String::new() };
+            Ok(format!("wrote {rel} ({} bytes){}{on_disk}", content.len(), crate::tables::check_sums(content)))
         }
         "edit_cells" => {
             let rel = args["path"].as_str().ok_or("edit_cells needs args.path")?;
