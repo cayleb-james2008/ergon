@@ -387,6 +387,8 @@ fn a_batch_started_over_http_reads_imported_company_data() {
     };
     refused(("metric_before", json!(140)), "the data says 100");
     refused(("measure", Value::Null), "needs \\\"measure\\\"");
+    // Without saying which rows are normal, "normal" would include the ideas' own rows.
+    refused(("baseline_where", Value::Null), "baseline_where");
     refused(("measure", json!({"source": "../../auth", "fn": "count"})), "source must be");
     refused(("ideas", json!(["only one"])), "between 2 and 8");
     assert!(!data.join("company/growth_experiments.json").exists(), "a refused start left experiments behind");
