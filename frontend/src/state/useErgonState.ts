@@ -206,6 +206,7 @@ export function useErgonState() {
   const [attachments, setAttachments] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const finishedRuns = useRef(new Set<string>());
   const [runStartedMs, setRunStartedMs] = useState<number>(0);
 
   // Live streaming thoughts & tool activity
@@ -687,6 +688,7 @@ export function useErgonState() {
 
     const handleRunFinished = (ev: MessageEvent) => {
       const d = parseData(ev);
+      if (typeof d?.run_id === "string") finishedRuns.current.add(d.run_id);
       if (d && elsewhere(d)) return;
       setBusy(false);
       setActiveRunId(null);
@@ -1227,6 +1229,17 @@ export function useErgonState() {
     threadIdRef.current = id;
     setThreadId(id);
     setMessages(savedChatMessages(r.data.messages ?? []));
+    // The spinner and Stop belong to one chat: show this chat's own run, if it has one, and never the last one's.
+    setBusy(false);
+    setActiveRunId(null);
+    setThoughts([]);
+    const s = await call<{ runs?: { thread_id?: string; run_id: string; started_ms: number }[] }>("/api/runs/status");
+    const live = s.ok ? s.data.runs?.find((x) => x.thread_id === id && !finishedRuns.current.has(x.run_id)) : undefined;
+    if (live && threadIdRef.current === id) {
+      setBusy(true);
+      setActiveRunId(live.run_id);
+      setRunStartedMs(live.started_ms);
+    }
   }, []);
   const newChat = useCallback(async () => {
     const r = await call<{ id?: string }>("/api/threads", { method: "POST", body: {} });
