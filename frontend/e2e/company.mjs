@@ -16,7 +16,7 @@ const freePort = () =>
     });
   });
 
-export async function company(name, modelScript = "workday-model.mjs") {
+export async function company(name, modelScript = "workday-model.mjs", serverEnv = {}) {
   const RUN = path.join(OUT, `run-${name}`);
   const SHOTS = path.join(OUT, name);
   for (const d of [RUN, SHOTS]) fs.rmSync(d, { recursive: true, force: true });
@@ -39,6 +39,7 @@ export async function company(name, modelScript = "workday-model.mjs") {
     ERGON_BACKUP_TICK_MS: "500",
     ERGON_MODEL_BASE_URL: real ? process.env.E2E_MODEL_BASE_URL || "https://opencode.ai/inference/go/openai/v1" : `http://127.0.0.1:${modelPort}`,
     ERGON_MODEL_ID: real ? process.env.E2E_MODEL_ID || "deepseek-v4.1-flash" : "hy4-flash",
+    ...serverEnv,
     ...(real ? { ERGON_MODEL_API_KEY: fs.readFileSync(real, "utf8").trim() } : {}),
   });
   let browser;
@@ -61,7 +62,7 @@ export async function company(name, modelScript = "workday-model.mjs") {
       if (r === true || r === undefined) ok(n, true);
       else ok(n, !!r.pass, r.detail || "");
     } catch (e) {
-      ok(n, false, "threw: " + String(e && e.message ? e.message : e).split("\n").slice(0, 4).join(" | "));
+      ok(n, false, "threw: " + String(e && e.message ? e.message : e).split("\n").slice(0, 12).join(" | "));
       for (const [i, pg] of [...live].entries()) await pg.screenshot({ path: `${SHOTS}/FAILED-${checks.length}-${i}.png` }).catch(() => {});
     }
   };

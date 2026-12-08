@@ -513,6 +513,11 @@ fn plan_restore(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     })
 }
 
+/// What a step Ergon does not do is called: something the person must do, or something left as it is.
+pub fn later_label(id: &str) -> &'static str {
+    if matches!(id, "outside" | "connect_apps" | "ai_key" | "first_signin" | "waiting") { "Still to do" } else { "Left as it is" }
+}
+
 /// "2 years" for whole years, else "90 days".
 fn span(days: u64) -> String {
     if days >= 365 && days % 365 == 0 { format!("{} year{}", days / 365, if days == 365 { "" } else { "s" }) } else { format!("{days} days") }
@@ -920,8 +925,7 @@ fn finish(ctx: &Ctx, mut entry: Value, plan: &Plan, done: Done, extra: Value) ->
     }
     // Only what the person must do is a to-do; the rest is what was left as it is.
     for s in plan.steps.iter().filter(|s| s.later) {
-        let todo = matches!(s.id, "outside" | "connect_apps" | "ai_key" | "first_signin" | "waiting");
-        lines.push(format!("{}: {}", if todo { "Still to do" } else { "Left as it is" }, s.text));
+        lines.push(format!("{}: {}", later_label(s.id), s.text));
     }
     Ok(lines.join("\n"))
 }

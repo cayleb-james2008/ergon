@@ -47,7 +47,7 @@ const Scene = memo(function Scene({ brain, visible, lit, sel, onSel }: { brain: 
         return (
           <g key={n.id} data-node={n.id} transform={`translate(${n.x} ${n.y})`} className="cursor-pointer" onClick={() => onSel(n.id)}>
             <circle r={n.r + 6} fill="transparent" />
-            <circle r={n.r} fill={n.thing ? "var(--surface)" : c} fillOpacity={n.old ? 0.3 : 1} stroke={c} strokeWidth={n.thing ? 2 : 1.5} strokeDasharray={n.old ? "3 2" : undefined} opacity={dim(n.id) * (0.6 + 0.4 * Math.min(1, n.deg / 6))} />
+            <circle r={n.r} fill={n.thing ? "var(--surface)" : c} fillOpacity={n.old ? 0.3 : 1} stroke={n.flag ? "var(--pill-warn-fg)" : c} strokeWidth={n.flag ? 3.5 : n.thing ? 2 : 1.5} strokeDasharray={n.old ? "3 2" : undefined} opacity={dim(n.id) * (0.6 + 0.4 * Math.min(1, n.deg / 6))} />
             {n.id === sel && <circle r={n.r + 4} fill="none" stroke="var(--ink)" strokeWidth={2} />}
           </g>
         );
@@ -159,13 +159,40 @@ function Rows({ brain, nodes, onSel }: { brain: Brain; nodes: GNode[]; onSel: (i
             <span className="mt-1.5"><Dot color={colorOf(brain, n)} ring={n.thing} /></span>
             <span className="min-w-0 flex-1">
               <span className="line-clamp-2 text-sm text-ink">{n.label}</span>
-              <span className="text-xs text-ink-2">{kindWord(brain, n.kind)}{n.old ? " · replaced" : ""}</span>
+              <span className="text-xs text-ink-2">{kindWord(brain, n.kind)}{n.old ? " · replaced" : ""}{n.flag ? " · waiting on an answer" : ""}</span>
             </span>
           </button>
         </li>
       ))}
       {nodes.length > 80 && <li className="px-3 py-2 text-xs text-ink-2">Showing 80 of {nodes.length}. Search to narrow it down.</li>}
     </ul>
+  );
+}
+
+/** What the nightly check took out, one click behind the list, each with a way back. */
+function Tidied({ brain, onChanged }: { brain: Brain; onChanged: () => Promise<void> }) {
+  if (brain.mode !== "company" || !brain.canWrite || !brain.tidied.length) return null;
+  const putBack = async (id: string) => {
+    const r = await call(`/api/company/memory/${encodeURIComponent(id)}/restore`, { method: "POST" });
+    if (!r.ok) return void toast.error(r.error || "Could not put that back.");
+    toast.success("Put back.");
+    await onChanged();
+  };
+  return (
+    <details className="border-t border-hairline px-3 py-2.5" data-testid="brain-tidied">
+      <summary className="cursor-pointer text-sm text-ink-2">Tidied by Ergon ({brain.tidied.length})</summary>
+      <ul className="mt-2 flex flex-col gap-2.5">
+        {brain.tidied.map((t) => (
+          <li key={t.id} className="flex items-start gap-2">
+            <span className="min-w-0 flex-1">
+              <span className="line-clamp-3 text-sm text-ink">{t.content}</span>
+              <span className="text-xs text-ink-2">{t.note}</span>
+            </span>
+            <Button size="sm" variant="outline" onClick={() => void putBack(t.id)}>Put back</Button>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -230,7 +257,8 @@ function Detail({ brain, n, onSel, onChanged }: { brain: Brain; n: GNode; onSel:
       </Button>
       <div className="flex items-center gap-2 text-xs text-ink-2"><Dot color={colorOf(brain, n)} ring={thing} />{kindWord(brain, n.kind)}</div>
       <p className={cn("break-words text-ink", thing ? "text-base font-medium" : "text-sm")}>{n.text ?? n.label}</p>
-      {n.facts.length > 0 && <ul className="flex flex-col gap-0.5 text-xs text-ink-2">{n.facts.map((f) => <li key={f}>{f}</li>)}</ul>}
+      {n.flag && n.facts[0] && <p role="status" className="rounded-lg border border-hairline bg-board p-2.5 text-sm text-ink" data-testid="brain-flag">{n.facts[0]}</p>}
+      {n.facts.length > 0 && <ul className="flex flex-col gap-0.5 text-xs text-ink-2">{n.facts.slice(n.flag ? 1 : 0).map((f) => <li key={f}>{f}</li>)}</ul>}
       {manage && (sure ? (
         <div className="flex flex-col gap-2 rounded-lg border border-hairline p-2.5 text-sm text-ink">
           {brain.mode === "agent" ? "Your agent will forget this for good." : "This goes away for everyone who can see it."}
@@ -370,7 +398,7 @@ export function BrainView({ agentName }: { agentName: string }) {
             {adding ? <EntryForm brain={brain} onDone={(id) => { setAdding(false); if (id) { void load(mode).then(() => setSel(id)); } }} />
               : picked ? <Detail key={picked.id} brain={brain} n={picked} onSel={setSel} onChanged={() => load(mode)} />
               : list.length === 0 ? <p className="p-3 text-sm text-ink-2">Nothing matches “{query}”.</p>
-              : <Rows brain={brain} nodes={list} onSel={setSel} />}
+              : <><Rows brain={brain} nodes={list} onSel={setSel} /><Tidied brain={brain} onChanged={() => load(mode)} /></>}
           </div>
         </div>
       )}

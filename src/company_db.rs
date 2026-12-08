@@ -52,6 +52,12 @@ pub struct CompanyMemoryEntry {
     pub author_person_id: String,
     pub created_ms: u64,
     pub updated_ms: u64,
+    /// How the note got here ("typed", "agent", "app", "import: <name>"); empty for notes from before this was kept.
+    pub source: String,
+    /// When someone, or a second note, last said it still holds; 0 = never.
+    pub confirmed_ms: u64,
+    /// What the memory keeper and the people it asked did to this note, newest last.
+    pub trail: Vec<String>,
 }
 
 impl CompanyMemoryEntry {
@@ -64,6 +70,9 @@ impl CompanyMemoryEntry {
             "author_person_id": self.author_person_id,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
+            "source": self.source,
+            "confirmed_ms": self.confirmed_ms,
+            "trail": self.trail,
         })
     }
 
@@ -98,6 +107,9 @@ impl CompanyMemoryEntry {
             author_person_id,
             created_ms,
             updated_ms,
+            source: v["source"].as_str().unwrap_or("").to_string(),
+            confirmed_ms: v["confirmed_ms"].as_u64().unwrap_or(0),
+            trail: v["trail"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         })
     }
 }
@@ -292,6 +304,19 @@ pub fn add_company_memory(
     scope: &str,
     content: &str,
 ) -> Result<CompanyMemoryEntry, (u16, String)> {
+    add_company_memory_from(root_data_dir, role, author_person_id, category, scope, content, "")
+}
+
+/// Like `add_company_memory`, and says how the note got here (shown in the Agent brain).
+pub fn add_company_memory_from(
+    root_data_dir: &Path,
+    role: Role,
+    author_person_id: &str,
+    category: &str,
+    scope: &str,
+    content: &str,
+    source: &str,
+) -> Result<CompanyMemoryEntry, (u16, String)> {
     if !role.can_manage_clients() {
         return Err((
             403,
@@ -326,6 +351,9 @@ pub fn add_company_memory(
             author_person_id: author.to_string(),
             created_ms: now,
             updated_ms: now,
+            source: source.to_string(),
+            confirmed_ms: 0,
+            trail: Vec::new(),
         };
         entries.push(entry.clone());
         save_company_memory_unlocked(root_data_dir, &entries)?;
@@ -391,6 +419,19 @@ pub fn delete_company_memory(
         }
         save_company_memory_unlocked(root_data_dir, &entries)?;
         Ok(true)
+    })
+}
+
+/// Change the whole list in one locked read-write, for the memory keeper (no role check: the caller has made it).
+pub fn edit_all_company_memory<T>(
+    root_data_dir: &Path,
+    f: impl FnOnce(&mut Vec<CompanyMemoryEntry>) -> T,
+) -> Result<T, (u16, String)> {
+    with_company_lock(root_data_dir, || {
+        let mut entries = load_company_memory_unlocked(root_data_dir, true);
+        let out = f(&mut entries);
+        save_company_memory_unlocked(root_data_dir, &entries)?;
+        Ok(out)
     })
 }
 

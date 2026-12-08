@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
+import { ApprovalGroup, bundle } from "@/cards/ApprovalGroup";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { ToolFrame } from "@/views/ToolFrame";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
@@ -40,6 +41,8 @@ export type Decision = {
   choices?: string[];
   /** A new company app: its draft page, shown on the card before the yes. */
   preview_url?: string;
+  /** Plain rows for one web app share a group and are answered with one tap. */
+  group?: string | null;
 };
 type Offer = { id: string; title: string; detail: string };
 type Done = {
@@ -237,7 +240,9 @@ export function Today({
   const notes = data.pending_decisions.filter(isNote);
   // Asked in your own chat, answered in your own chat: Today keeps only background, scheduled and company items.
   const asks = data.pending_decisions.filter((d) => !isNote(d) && !(d.thread_id && d.thread_id === "main") && !((d.snoozed_until ?? 0) > Date.now()));
-  const needs = asks.length + data.pending_offers.length;
+  // Rows for one web app are one card, so they are one thing that needs you.
+  const cards = bundle(asks, (d) => d.group);
+  const needs = cards.length + data.pending_offers.length;
   const working = tasks.filter((t) => t.status === "running");
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
@@ -329,7 +334,9 @@ export function Today({
             )}
             <Section icon={Inbox} title="Needs your yes" count={needs}>
               {brief && needs === 0 && <Empty icon={CheckCheck} title="You're all caught up" description={`When ${agentName} needs a yes from you, it waits here.`} />}
-              {asks.map(card)}
+              {cards.map((g) =>
+                g.length > 1 ? <ApprovalGroup key={g[0]!.group} rows={g.map((d) => ({ id: d.id, summary: d.summary, state: "waiting" }))} onDone={load} /> : card(g[0]!),
+              )}
               {data.pending_offers.map((o) => {
                 const path = `/api/offers/${encodeURIComponent(o.id)}`;
                 return (
