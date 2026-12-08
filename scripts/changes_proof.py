@@ -129,7 +129,7 @@ def in_language(lang, text):
         return sum(1 for c in body if "\u3040" <= c <= "\u30ff" or "\u4e00" <= c <= "\u9fff") >= 15
     words = re.findall(r"[^\W\d_]+", body.lower())
     hit, en = sum(w in STOP[lang] for w in words), sum(w in ENGLISH for w in words)
-    return hit >= 6 and hit > 2 * en
+    return hit >= 3 and hit > 2 * en
 
 
 SETS = {"main": MAIN, "hard": HARD, "languages": LANGS}

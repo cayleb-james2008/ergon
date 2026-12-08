@@ -29,7 +29,7 @@
     },
     {
       "request": "odd wording: down to",
-      "ready_seconds": 2.7,
+      "ready_seconds": 2.0,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -52,7 +52,7 @@
     },
     {
       "request": "double the shelving",
-      "ready_seconds": 2.1,
+      "ready_seconds": 1.9,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -75,7 +75,7 @@
     },
     {
       "request": "half the chairs",
-      "ready_seconds": 2.6,
+      "ready_seconds": 2.2,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -98,7 +98,7 @@
     },
     {
       "request": "website form, job number in the text",
-      "ready_seconds": 2.0,
+      "ready_seconds": 1.9,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -122,7 +122,7 @@
     },
     {
       "request": "number in words",
-      "ready_seconds": 1.8,
+      "ready_seconds": 1.9,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -145,7 +145,7 @@
     },
     {
       "request": "two items, informal",
-      "ready_seconds": 2.5,
+      "ready_seconds": 2.1,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -168,25 +168,25 @@
     },
     {
       "request": "no number: asks",
-      "ready_seconds": 3.0,
+      "ready_seconds": 2.3,
       "checks": {
         "nothing_left_before_yes": true,
         "asked_not_priced": true,
         "has_a_reply_for_the_estimator": true
       },
       "status": "needs_review",
-      "reply": "Hi there,\n\nThanks for reaching out. How many additional DK-ADJ desks would you like to add?\n\nDana Whitfield\nEstimating\n[EST-0008]\n"
+      "reply": "Hi there,\n\nThanks for reaching out. How many more DK-ADJ desks do you need?\n\nDana Whitfield\nEstimating\n[EST-0008]\n"
     },
     {
       "request": "date only: asks, prices nothing",
-      "ready_seconds": 3.9,
+      "ready_seconds": 8.3,
       "checks": {
         "nothing_left_before_yes": true,
         "asked_not_priced": true,
         "has_a_reply_for_the_estimator": true
       },
       "status": "needs_review",
-      "reply": "Hi there,\n\nThanks for reaching out. Just to confirm \u2014 you only need the delivery date moved, with no changes to the item quantities?\n\nDana Whitfield\nEstimating\n[EST-0009]\n"
+      "reply": "Hi there,\n\nThanks for reaching out. Do you need any changes to the items in your order?\n\nDana Whitfield\nEstimating\n[EST-0009]\n"
     },
     {
       "request": "unknown sender, no job number: asks",
