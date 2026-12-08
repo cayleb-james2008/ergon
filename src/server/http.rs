@@ -745,7 +745,7 @@ pub(super) fn settled_line(decision: &Value, outcome: &str) -> String {
 
 /// How a settled approval card reads: a yes that delivered nothing is not shown as plain "Approved".
 pub(super) fn card_end<'a>(status: &'a str, outcome: &str) -> &'a str {
-    if status == "approved" && (outcome.starts_with("Not sent") || outcome.starts_with("Not done")) { "failed" } else { status }
+    if status == "approved" && (outcome.starts_with("Not sent") || outcome.starts_with("Not done") || outcome.starts_with("Approved, but")) { "failed" } else { status }
 }
 
 /// Whether a Host header names this machine (DNS-rebinding guard).

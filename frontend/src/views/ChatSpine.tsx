@@ -125,7 +125,9 @@ function firstSentence(text: string): string {
 function stepsHead(text: string): string {
   const lines = text.split("\n");
   const ticks = lines.filter((l) => l.startsWith("✓")).length;
-  return ticks >= 2 && /^Done[.,]/.test(lines[0] ?? "") ? `${lines[0]} ${ticks} steps finished.` : "";
+  // What the person still has to do stays in view; only the ticks fold.
+  const todo = lines.filter((l) => l.startsWith("Still to do"));
+  return ticks >= 2 && /^Done[.,]/.test(lines[0] ?? "") ? [`${lines[0]} ${ticks} steps finished.`, ...todo].join("\n") : "";
 }
 
 /** An answer that has a summary card keeps its first sentence up front; the rest is one tap away, never cut. */

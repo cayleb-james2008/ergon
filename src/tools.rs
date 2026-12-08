@@ -3033,7 +3033,7 @@ pub fn execute_tool_full(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or("")))
+                .map(|s| format!("- {}{}", if s["later"] == true { format!("{}: ", it_desk::later_label(s["id"].as_str().unwrap_or(""))) } else { String::new() }, s["text"].as_str().unwrap_or("")))
                 .collect();
             Ok(format!(
                 "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on their Today list. Checklist they see:\n{}",
