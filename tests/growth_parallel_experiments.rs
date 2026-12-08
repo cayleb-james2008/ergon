@@ -120,10 +120,40 @@ fn serve_model() -> (u16, Model) {
                         json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow club visits", "metric_name": "visits", "metric_before": 10, "budget_usd": 0.01, "ideas": ["QUICK-E posters", "QUICK-F flyers"]}})
                     }
                 } else if body.contains("Test these 4 ideas") {
-                    if body.contains("Tested 4 ideas") {
-                        json!({"done": true, "summary": "Tested all four."})
+                    // Real models write the whole table down as a "lesson" before anyone has said yes.
+                    let note = |marker: &str, text: &str| json!({"tool": "record_lesson", "args": {"cue": "more weekly signups", "lesson": format!("{marker} {text}")}});
+                    if body.contains("Note down what failed") {
+                        if !body.contains("LATE-NOTE") {
+                            note("LATE-NOTE", "IDEA-C weekly email nudge did nothing")
+                        } else if !body.contains("PLAIN-NOTE") {
+                            note("PLAIN-NOTE", "invoices go out on Fridays")
+                        } else {
+                            json!({"done": true, "summary": "Noted."})
+                        }
+                    } else if body.contains("Tested 4 ideas") {
+                        if !body.contains("LOSER-NOTE") {
+                            note("LOSER-NOTE", "IDEA-B shorter signup form only gave 10.5 against 10; skip it")
+                        } else if !body.contains("MEMO-NOTE") {
+                            json!({"tool": "write_company_memory", "args": {"content": "MEMO-NOTE IDEA-B shorter signup form gave 10.5 signups"}})
+                        } else if !body.contains("PLAY-NOTE") {
+                            json!({"tool": "growth_loop", "args": {"action": "share_breakthrough", "title": "PLAY-NOTE the nudge", "summary": "IDEA-C weekly email nudge gave 10.1", "prompt_template": "send it"}})
+                        } else if !body.contains("GOAL-NOTE") {
+                            json!({"tool": "growth_loop", "args": {"action": "create_bottleneck", "title": "GOAL-NOTE the shorter signup form barely moved", "north_star_metric": "signups"}})
+                        } else if !body.contains("SOLO-NOTE") {
+                            json!({"tool": "growth_loop", "args": {"action": "create_experiment", "title": "SOLO-NOTE", "hypothesis": "IDEA-C weekly email nudge, again"}})
+                        } else if !body.contains("SIDE-NOTE") {
+                            json!({"tool": "record_lesson", "args": {"cue": "printer trouble", "lesson": "SIDE-NOTE tray two of the printer jams"}})
+                        } else {
+                            json!({"done": true, "summary": "Tested all four."})
+                        }
                     } else {
                         json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership. Past weeks: IDEA-B shorter signup form gave 10.5, IDEA-C weekly email nudge gave 10.1", "metric_name": "weekly signups", "metric_before": 10, "budget_usd": 0.18, "ideas": IDEAS}})
+                    }
+                } else if body.contains("What is being tried here") {
+                    if body.contains("list_bottlenecks\\\"") {
+                        json!({"done": true, "summary": "Listed."})
+                    } else {
+                        json!({"tool": "growth_loop", "args": {"action": "list_bottlenecks"}})
                     }
                 } else if body.contains("What growth playbooks") {
                     if body.contains("recommendations") {
@@ -239,6 +269,26 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     }
     println!("CARD SHOWN TO THE EMPLOYEE:\n{summary}");
 
+    // Until the yes the numbers are Alice's alone: not in company lessons or memory, not on Bob's growth page,
+    // not in anything Bob's agent is told or can look up.
+    let company_text = || ["company/experience_library.json", "company/company_memory.json"].iter().map(|f| std::fs::read_to_string(data.join(f)).unwrap_or_default()).collect::<String>();
+    let everything = || ["experience_library.json", "company_memory.json", "breakthroughs.json", "growth_bottlenecks.json"].iter().map(|f| std::fs::read_to_string(data.join("company").join(f)).unwrap_or_default()).collect::<String>();
+    for held in ["LOSER-NOTE", "MEMO-NOTE", "PLAY-NOTE", "GOAL-NOTE", "SOLO-NOTE"] {
+        assert!(model.seen.lock().unwrap().iter().any(|r| r.contains(held)), "the agent never tried {held}");
+        assert!(!everything().contains(held), "a result was shared before the yes ({held}): {}", everything());
+    }
+    assert!(company_text().contains("SIDE-NOTE"), "an unrelated lesson was held back while the card waited");
+    let (_, b) = http(app, "GET", "/api/growth/overview", None);
+    assert!(b.contains("IDEA-B"), "Alice sees her own test: {b}");
+    switch(&bob);
+    let (_, b) = http(app, "GET", "/api/growth/overview", None);
+    assert!(!b.contains("IDEA-"), "Bob's growth page shows Alice's unapproved test: {b}");
+    let bob_from = model.seen.lock().unwrap().len();
+    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "What is being tried here", "thread_id": "main"}).to_string()));
+    assert_eq!(st, 200, "{b}");
+    assert!(model.seen.lock().unwrap()[bob_from..].iter().all(|r| !r.contains("IDEA-")), "Bob's agent was shown Alice's unapproved test");
+    switch(&alice);
+
     // One yes puts the winner in the company playbook.
     let id = cards[0]["id"].as_str().unwrap();
     let (st, b) = http(app, "POST", &format!("/api/decisions/{id}/approve"), Some("{}"));
@@ -247,6 +297,16 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     let shared = std::fs::read_to_string(data.join("company").join("breakthroughs.json")).unwrap_or_default();
     assert!(shared.contains("IDEA-A referral credit"), "{shared}");
     assert!(!shared.contains("IDEA-B shorter") , "losers must not be shared");
+
+    // After the yes only the winner is shared: the losers stay out for good, other lessons go through.
+    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Note down what failed", "thread_id": "main"}).to_string()));
+    assert_eq!(st, 200, "{b}");
+    assert!(company_text().contains("PLAIN-NOTE"), "an unrelated lesson was held back too");
+    assert!(!company_text().contains("LATE-NOTE"), "a losing idea was shared after the yes: {}", company_text());
+    switch(&bob);
+    let (_, b) = http(app, "GET", "/api/growth/overview", None);
+    assert!(b.contains("IDEA-A") && !b.contains("IDEA-B") && !b.contains("IDEA-C"), "Bob should see only the winner: {b}");
+    switch(&alice);
 
     // A run that passes its share while it still has looks lined up just stops: no budget card to answer.
     let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Try two quick ideas", "thread_id": "main"}).to_string()));
