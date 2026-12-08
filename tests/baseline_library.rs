@@ -266,3 +266,16 @@ fn a_coworker_is_pointed_at_the_tool_a_colleague_taught() {
     assert!(!unrelated.contains("MAY ALREADY DO THIS TASK"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_tool_that_could_not_read_a_file_says_so_in_its_result() {
+    let (root, cfg) = config("unread");
+    std::fs::write(cfg.workspace_dir.join("a.csv"), "x").unwrap();
+    // The script swallows the read error, the way a model's script often does.
+    let src = r#"pub fn main() { let a = host_workspace_read("a.csv"); let b = host_workspace_read("missing.csv"); `${a.len()} ${b.len() > 0}` }"#;
+    let out = skills::run_library_skill(&cfg, src, &[]).unwrap();
+    assert!(out.starts_with("1 true") && out.contains("Could not read: missing.csv"), "{out}");
+    let fine = skills::run_library_skill(&cfg, r#"pub fn main() { host_workspace_read("a.csv") }"#, &[]).unwrap();
+    assert_eq!(fine, "x");
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -290,11 +290,11 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
                 Ok(full) => match crate::docs::doc_kind(base) {
                     Some(kind) => crate::docs::extract(&full, kind, sheet)
                         .map(|e| e.text)
-                        .unwrap_or_else(|e| format!("error: read {path}: {e}")),
+                        .unwrap_or_else(|e| unread(path, format!("error: read {path}: {e}"))),
                     None => std::fs::read_to_string(&full)
-                        .unwrap_or_else(|e| format!("error: read {path}: {e}")),
+                        .unwrap_or_else(|e| unread(path, format!("error: read {path}: {e}"))),
                 },
-                Err(e) => format!("error: {e}"),
+                Err(e) => unread(path, format!("error: {e}")),
             }
         })
         .build()
@@ -558,7 +558,34 @@ where
     run_script_with(cfg, script, args, true)
 }
 
+thread_local! {
+    /// Files a running script asked to read and could not: its result must say so, whatever the script does with the error text.
+    static UNREAD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn unread(path: &str, said: String) -> String {
+    UNREAD.with(|u| u.borrow_mut().push(path.to_string()));
+    said
+}
+
 fn run_script_with<A>(cfg: &Config, script: &str, args: A, trusted: bool) -> Result<String, String>
+where
+    A: rune::runtime::Args + rune::runtime::GuardedArgs,
+{
+    let outer = UNREAD.with(|u| std::mem::take(&mut *u.borrow_mut()));
+    let out = run_script_inner(cfg, script, args, trusted);
+    let missed = UNREAD.with(|u| std::mem::replace(&mut *u.borrow_mut(), outer));
+    match out {
+        Ok(text) if !missed.is_empty() && !trusted => {
+            let mut names = missed;
+            names.dedup();
+            Ok(format!("{text}\n\nCould not read: {}. The result above does not include them.", names.join(", ")))
+        }
+        other => other,
+    }
+}
+
+fn run_script_inner<A>(cfg: &Config, script: &str, args: A, trusted: bool) -> Result<String, String>
 where
     A: rune::runtime::Args + rune::runtime::GuardedArgs,
 {
