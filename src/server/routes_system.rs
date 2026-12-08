@@ -105,6 +105,11 @@ pub(super) fn try_route_system(
             serve_page(stream, state, req, person, ui::index_html(), auth_enforced)
         }
         ("GET" | "HEAD", path) if path.starts_with("/chunks/") => serve_chunk(stream, req, path),
+        ("GET" | "HEAD", path) if crate::phone::asset(path).is_some() => {
+            let (mime, bytes) = crate::phone::asset(path).unwrap_or(("text/plain", b""));
+            let cache = if mime == "image/png" { "public, max-age=86400" } else { "no-cache" };
+            respond_bytes_inner(stream, 200, mime, bytes, &[("Cache-Control", cache.to_string())], req.method == "HEAD")
+        }
         ("GET" | "HEAD", "/api/health") => {
             let mode = if cfg!(feature = "management")
                 && std::env::var("ERGON_MODE").ok().as_deref() == Some("manager")
@@ -274,6 +279,18 @@ pub(super) fn try_route_system(
                     respond_h(stream, 200, "application/json", &body, &[("Set-Cookie", cookie)])
                 }
                 Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        // One scan: a link that signs this person's own phone in. It works once, for ten minutes. A company-account (SSO)
+        // person gets no token, so the phone just opens Ergon and they sign in with their company account there.
+        ("POST", "/api/auth/phone-link") => {
+            let Some(p) = principal.filter(|p| !p.is_break_glass && p.api_key_scopes.is_none()) else {
+                return Some(respond_err(stream, 401, "sign in with your own account first"));
+            };
+            let sso = state.auth.find_by_id(&p.user_id).is_some_and(|u| u.oidc_sub.is_some());
+            match if sso { Ok((String::new(), 0)) } else { state.auth.mint_invite(&p.user_id, 10 * 60_000) } {
+                Ok((token, expires_at_ms)) => respond_json(stream, 200, &json!({"token": (!sso).then_some(token), "expires_at_ms": expires_at_ms, "public_url": state.public_url})),
+                Err(e) => respond_err(stream, 500, &e),
             }
         }
         ("POST", "/api/auth/logout") => {
@@ -730,11 +747,12 @@ pub(super) fn try_route_system(
                 }
                 let scheme = if tls_enabled { "https" } else { "http" };
                 buf.extend_from_slice(br#"],"network_urls":["#);
-                for (i, ip) in state.local_ips.iter().enumerate() {
+                // The company's own address first (a phone anywhere can use it), then this computer's addresses on its network.
+                let urls = state.public_url.iter().cloned().chain(state.local_ips.iter().map(|ip| format!("{scheme}://{ip}:{}", state.listen_port)));
+                for (i, u) in urls.enumerate() {
                     if i > 0 {
                         buf.push(b',');
                     }
-                    let u = format!("{scheme}://{ip}:{}", state.listen_port);
                     search::write_json_str(buf, &u);
                 }
                 buf.extend_from_slice(b"]}");
