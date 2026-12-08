@@ -1359,6 +1359,7 @@ pub(super) fn settle_it_change(
     crate::improve::note_card(&state.cfg, decision, &person.id, approve);
     if let Some(outcome) = crate::it_duties::settle(&state.cfg, decision, approve)
         .or_else(|| crate::desk::orders::settle(&state.cfg, decision, approve))
+        .or_else(|| crate::desk::estimating::settle_packet(&state.cfg, &runtime.cfg, decision, approve))
         .or_else(|| crate::site::settle(&runtime.cfg, decision, approve))
         .or_else(|| crate::box_api::settle(decision, approve))
         .or_else(|| crate::tool_vet::settle(&crate::tool_vet::Company::load(&state.cfg), decision, approve))

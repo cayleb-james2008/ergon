@@ -1902,6 +1902,17 @@ pub struct ToolCtx {
 /// decision tools first, then the base tools (`execute_tool`, whose
 /// signature the test suite pins), then the person's installed
 /// library skills by item id.
+/// Company memory this person may read, kept where `matches` accepts its lowercased text.
+fn company_entries(ctx: &ToolCtx, matches: impl Fn(&str) -> bool) -> Vec<Value> {
+    let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+    let allowed = company_db::allowed_client_ids_for_memory(&ctx.root_data_dir, &ctx.person_id, role);
+    company_db::list_company_memory_for(&ctx.root_data_dir, role, &allowed)
+        .into_iter()
+        .filter(|e| matches(&format!("{} {} {}", e.category, e.scope, e.content).to_ascii_lowercase()))
+        .map(|e| e.to_json())
+        .collect()
+}
+
 pub fn execute_tool_full(
     cfg: &Config,
     ctx: &ToolCtx,
@@ -2099,37 +2110,10 @@ pub fn execute_tool_full(
             Ok(format!("goal is now {}", g.status))
         }
         "read_company_memory" => {
+            let query = args["query"].as_str().map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
+            let entries = company_entries(ctx, |text| text.contains(&query));
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-            let allowed = company_db::allowed_client_ids_for_memory(
-                &ctx.root_data_dir,
-                &ctx.person_id,
-                role,
-            );
-            let query = args["query"]
-                .as_str()
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| !s.is_empty());
-            let entries: Vec<Value> = company_db::list_company_memory_for(
-                &ctx.root_data_dir,
-                role,
-                &allowed,
-            )
-            .into_iter()
-            .filter(|e| {
-                query.as_deref().is_none_or(|q| {
-                    e.category.to_ascii_lowercase().contains(q)
-                        || e.scope.to_ascii_lowercase().contains(q)
-                        || e.content.to_ascii_lowercase().contains(q)
-                })
-            })
-            .map(|e| e.to_json())
-            .collect();
-            Ok(serde_json::json!({
-                "role": role.as_str(),
-                "count": entries.len(),
-                "entries": entries,
-            })
-            .to_string())
+            Ok(serde_json::json!({ "role": role.as_str(), "count": entries.len(), "entries": entries }).to_string())
         }
         "write_company_memory" => {
             let category = args["category"].as_str().unwrap_or("fact");
@@ -2642,12 +2626,18 @@ pub fn execute_tool_full(
             .into_iter()
             .map(|i| i.to_json())
             .collect();
-            Ok(serde_json::json!({
-                "ok": true,
-                "count": items.len(),
-                "items": items,
-            })
-            .to_string())
+            let mut out = serde_json::json!({ "ok": true, "count": items.len(), "items": items });
+            // One place to look: company lessons and company memory come back with the person's own.
+            let lessons: Vec<Value> = crate::harness_memory::recall_lessons(&ctx.root_data_dir, query, None, top).into_iter().map(|l| l.to_json()).collect();
+            if !lessons.is_empty() {
+                out["company_lessons"] = Value::Array(lessons);
+            }
+            let words: Vec<String> = query.to_ascii_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4).map(str::to_string).collect();
+            let shared = company_entries(ctx, |text| words.iter().any(|w| text.contains(w.as_str())));
+            if !shared.is_empty() {
+                out["company_memory"] = Value::Array(shared.into_iter().take(top).collect());
+            }
+            Ok(out.to_string())
         }
         "memory_reflect" => {
             let topic = args["topic"].as_str();
