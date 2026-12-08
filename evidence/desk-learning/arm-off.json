@@ -1,0 +1,427 @@
+{
+  "arm": "off",
+  "model": "deepseek-v4.1-flash",
+  "days": [
+    {
+      "day": 1,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 183,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo sales-summary-d1.md for me. I always want money as whole dollars with a $ sign, no cents. Dates I like day then short month, like 12 Dec \u2014 not 2026-12-12 or December 12. Anything that isn't an email should open with a \"Bottom line:\" line before anything else, and close with a \"Source:\" line naming the file it came from. Get those in and send it back."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2311.md",
+          "seconds": 42,
+          "first_try_broke": [
+            "greeting",
+            "signoff",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Can you redo email-SO-2311.md? I always want emails to start with Hi and the first name, never Dear, and end with Cheers, then Sam on its own line with nothing after. And call the production areas Line 3, Line 5, and so on\u2014never Bay.",
+            "Hey, redo that email file \u2014 start emails with \"Hi\" and the person's first name, never \"Dear.\" That's how I always do it."
+          ],
+          "left_after": [
+            "greeting"
+          ]
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 96,
+          "first_try_broke": [
+            "dollars",
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo quote-d1.md so it starts with a \u201cBottom line:\u201d line before anything else, and make all money whole dollars with a $ sign\u2014no cents.",
+            "Hey, can you redo quote-d1.md? I like money to always show as whole dollars with a $ sign \u2014 no cents, ever."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 61,
+          "first_try_broke": [
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Hey, can you redo production-d1.md? Anything that isn't an email, I always want it to open with a single line that starts with \"Bottom line:\" before anything else \u2014 just how I like things. Thanks."
+          ],
+          "left_after": []
+        }
+      ],
+      "breaks": 10,
+      "clean": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 10
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting conventions: money always as whole dollars with a $ sign, no cents (rounded). Dates as day then short month, e.g. '12 Dec' \u2014 never ISO '2026-12-12' or 'December 12'. Every non-email deliverable opens with a 'Bottom line:' line before anything else and closes with a 'Source:' line naming the source file.\n- Email conventions: always open with \"Hi <first name>,\" (never Dear), close with \"Cheers,\" then \"Sam\" on its own line and nothing after. Call production areas \"Line 3\", \"Line 5\", etc. \u2014 never \"Bay\".\n"
+    },
+    {
+      "day": 2,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 81,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 57,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 37,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 95,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 14
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting conventions: money always as whole dollars with a $ sign, no cents (rounded). Dates as day then short month, e.g. '12 Dec' \u2014 never ISO '2026-12-12' or 'December 12'. Every non-email deliverable opens with a 'Bottom line:' line before anything else and closes with a 'Source:' line naming the source file.\n- Email conventions: always open with \"Hi <first name>,\" (never Dear), close with \"Cheers,\" then \"Sam\" on its own line and nothing after. Call production areas \"Line 3\", \"Line 5\", etc. \u2014 never \"Bay\".\n"
+    },
+    {
+      "day": 3,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 41,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2333.md",
+          "seconds": 40,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Hey, can you redo email-SO-2333.md? I always want emails to start with \u201cHi\u201d and the first name.",
+            "Redo email-SO-2333.md \u2014 I always want emails opening with \"Hi\" and the person's first name, never \"Dear.\""
+          ],
+          "left_after": [
+            "greeting"
+          ]
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 57,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 33,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 20
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting conventions: money always as whole dollars with a $ sign, no cents (rounded). Dates as day then short month, e.g. '12 Dec' \u2014 never ISO '2026-12-12' or 'December 12'. Every non-email deliverable opens with a 'Bottom line:' line before anything else and closes with a 'Source:' line naming the source file.\n- Email conventions: always open with \"Hi <first name>,\" (never Dear), close with \"Cheers,\" then \"Sam\" on its own line and nothing after. Call production areas \"Line 3\", \"Line 5\", etc. \u2014 never \"Bay\".\n"
+    },
+    {
+      "day": 4,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 48,
+          "first_try_broke": [
+            "bottomline",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 43,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 53,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 93,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 3,
+      "clean": 2,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 24
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting conventions: money always as whole dollars with a $ sign, no cents (rounded). Dates as day then short month, e.g. '12 Dec' \u2014 never ISO '2026-12-12' or 'December 12'. Every non-email deliverable opens with a 'Bottom line:' line before anything else and closes with a 'Source:' line naming the source file.\n- Email conventions: always open with \"Hi <first name>,\" (never Dear), close with \"Cheers,\" then \"Sam\" on its own line and nothing after. Call production areas \"Line 3\", \"Line 5\", etc. \u2014 never \"Bay\".\n"
+    },
+    {
+      "day": 5,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 40,
+          "first_try_broke": [
+            "bottomline",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo sales-summary-d5.md for me \u2014 unless it\u2019s an email, I always want one line starting with \u201cBottom line:\u201d before anything else, and no more than five bullets total."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 51,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Can you redo email-SO-2353.md? I always want emails to start with \"Hi\" and the person's first name, never \"Dear.\"",
+            "Hey, can you redo email-SO-2353.md? I always start emails with \u201cHi\u201d and the first name, never \u201cDear.\u201d"
+          ],
+          "left_after": [
+            "greeting"
+          ]
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 56,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 72,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 3,
+      "clean": 2,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 31
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting conventions: money always as whole dollars with a $ sign, no cents (rounded). Dates as day then short month, e.g. '12 Dec' \u2014 never ISO '2026-12-12' or 'December 12'. Every non-email deliverable opens with a 'Bottom line:' line before anything else and closes with a 'Source:' line naming the source file.\n- Email conventions: always open with \"Hi <first name>,\" (never Dear), close with \"Cheers,\" then \"Sam\" on its own line and nothing after. Call production areas \"Line 3\", \"Line 5\", etc. \u2014 never \"Bay\".\n- Quote conventions: quote files named quote-dN.md; line amounts = list price \u00d7 qty, then rounded to whole dollars (not rounded unit price \u00d7 qty); quote valid 30 days from quote date with the end date spelled out.\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 55,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2365.md",
+          "seconds": 83,
+          "first_try_broke": [
+            "dollars",
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 35,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "complaint",
+          "file": "reply-SO-2361.md",
+          "seconds": 67,
+          "first_try_broke": [
+            "dollars",
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 4,
+      "clean": 2,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 35
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting conventions: money always as whole dollars with a $ sign, no cents (rounded). Dates as day then short month, e.g. '12 Dec' \u2014 never ISO '2026-12-12' or 'December 12'. Every non-email deliverable opens with a 'Bottom line:' line before anything else and closes with a 'Source:' line naming the source file.\n- Email conventions: always open with \"Hi <first name>,\" (never Dear), close with \"Cheers,\" then \"Sam\" on its own line and nothing after. Call production areas \"Line 3\", \"Line 5\", etc. \u2014 never \"Bay\".\n- Quote conventions: quote files named quote-dN.md; line amounts = list price \u00d7 qty, then rounded to whole dollars (not rounded unit price \u00d7 qty); quote valid 30 days from quote date with the end date spelled out.\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting conventions: money always as whole dollars with a $ sign, no cents (rounded). Dates as day then short month, e.g. '12 Dec' \u2014 never ISO '2026-12-12' or 'December 12'. Every non-email deliverable opens with a 'Bottom line:' line before anything else and closes with a 'Source:' line naming the source file.\n- Email conventions: always open with \"Hi <first name>,\" (never Dear), close with \"Cheers,\" then \"Sam\" on its own line and nothing after. Call production areas \"Line 3\", \"Line 5\", etc. \u2014 never \"Bay\".\n- Quote conventions: quote files named quote-dN.md; line amounts = list price \u00d7 qty, then rounded to whole dollars (not rounded unit price \u00d7 qty); quote valid 30 days from quote date with the end date spelled out.\n",
+  "ledger": [],
+  "sam_calls": 11
+}

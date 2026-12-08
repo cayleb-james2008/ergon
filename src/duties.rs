@@ -17,6 +17,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
+pub mod promises;
+
 const DAY_MS: u64 = 86_400_000;
 /// A morning brief never pings anyone before this hour, on the server's clock.
 const BRIEF_FROM_HOUR: i64 = 6;
@@ -392,6 +394,10 @@ fn follow_ups(ctx: &Ctx, now: u64, everyone: &[Person], notify: &mut impl FnMut(
 /// The brief: once a day per person, only when there is something to say.
 fn briefs(ctx: &Ctx, now: u64, everyone: &[Person], notify: &mut impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
     let mut ran = Vec::new();
+    // Promises people made to customers in their sent mail: nudged the day before they are due, a manager told when one is missed.
+    if promises::run(ctx, now, &mut *notify) > 0 {
+        ran.push("promises");
+    }
     let invoices = overdue_invoices(ctx.root, everyone, now);
     let quotes = quiet_quotes(ctx.root, now);
     let today = records::date_string_local(now);

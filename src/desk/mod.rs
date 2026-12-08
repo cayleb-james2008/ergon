@@ -124,9 +124,13 @@ pub fn inbound(root: &Config, mail: &Mail) -> Result<Value, String> {
         let cfg = read(&desk_dir(root).join("estimating").join("config.json"), Value::Null);
         let book = read(&desk_dir(root).join("estimating").join("price_book.json"), Value::Null);
         let (found, unclear) = estimating::parse_changes(&book, &format!("{} . {}", mail.subject, mail.body));
-        let reads_like_change = !found.is_empty() || !unclear.is_empty() || estimating::says_change(mail);
+        // A customer with a job may write in any language: for them the model decides whether it is a change request.
+        let reads_like_change = !found.is_empty() || !unclear.is_empty() || estimating::says_change(mail) || estimating::knows_customer(root, mail);
         if s(&entry, "owner") == s(&cfg, "estimator") && reads_like_change {
-            out["estimating"] = estimating::handle_request(root, &est, s(&cfg, "default_mode"), mail)?;
+            let case = estimating::handle_request(root, &est, s(&cfg, "default_mode"), mail)?;
+            if !case.is_null() {
+                out["estimating"] = case;
+            }
         }
     }
     Ok(out)

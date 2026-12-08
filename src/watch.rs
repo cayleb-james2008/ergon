@@ -108,14 +108,32 @@ fn size(b: u64) -> String {
     if b >= 1_000_000_000 { format!("{:.1} GB", gb(b)) } else if b >= 1_000_000 { format!("{} MB", b / 1_000_000) } else { "under 1 MB".into() }
 }
 
+/// Why a restore failed, in words an administrator can act on. The reason as Ergon saw it stays in the record and the log.
+pub(crate) fn plain_restore_failure(error: &str) -> String {
+    let e = error.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
+    let kept = if has(&["untouched", "staging", "staged", "cannot read backup archive"]) { " Nothing was changed." } else { "" };
+    if has(&["permission denied", "os error 13"]) {
+        format!("Ergon is not allowed to write in its own data folder, so it cannot put a backup back.{kept} Whoever looks after this server needs to give Ergon's user write access to that folder.")
+    } else if has(&["no space left", "os error 28", "disk full"]) {
+        format!("The disk is too full to put the backup back (a restore needs room for a second copy).{kept} Free some space and ask again.")
+    } else if has(&["failed verification", "mismatch", "sha-256", "corrupt", "not a valid"]) {
+        format!("That backup file is damaged, so it cannot be restored.{kept} Take a new backup and restore from that one, or pick an older one.")
+    } else if has(&["not found", "does not exist"]) {
+        "That backup is not on this server any more.".to_string()
+    } else {
+        format!("The restore did not finish.{kept} Reason: {error}")
+    }
+}
+
 fn restore_check(data_dir: &Path, now: u64) -> Value {
     let r: Value = std::fs::read(restore_cache(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let Some(ms) = r["ms"].as_u64() else {
         return check("restore", "Restore test", "warn", "Not yet", "No backup has been test-restored yet. The weekly restore drill runs on its own once a backup exists.");
     };
     if r["ok"] != true {
-        let who = if r["asked"] == true { "The last restore that was asked for failed" } else { "The newest backup would not restore" };
-        return check("restore", "Restore test", "bad", "Failed", format!("{who}: {}", r["error"].as_str().unwrap_or("unknown error")));
+        let who = if r["asked"] == true { "The last restore that was asked for failed." } else { "The newest backup would not restore." };
+        return check("restore", "Restore test", "bad", "Failed", format!("{who} {}", plain_restore_failure(r["error"].as_str().unwrap_or("unknown error"))));
     }
     if r["v"] != DRILL_V {
         return check("restore", "Restore test", "warn", "Not yet", "The last restore test is from an older version of Ergon and did not run a real restore. The new one runs within minutes.");
@@ -690,7 +708,7 @@ mod tests {
         note_restore(&d, "ergon-backup-x.zip", Err("create staging directory: Permission denied (os error 13)"));
         let r = collect(&inputs(&d), t);
         assert_eq!(status(&r, "restore"), "bad", "{r}");
-        assert!(r.to_string().contains("The last restore that was asked for failed: create staging directory: Permission denied"), "{r}");
+        assert!(r.to_string().contains("The last restore that was asked for failed. Ergon is not allowed to write in its own data folder"), "{r}");
         run_restore_test(&d, t + 3_600_000);
         assert_eq!(status(&collect(&inputs(&d), t + 3_600_000), "restore"), "bad");
         // A day later the drill runs again and, finding restores work, clears it.
@@ -703,6 +721,35 @@ mod tests {
         let line = line["checks"].as_array().unwrap().iter().find(|c| c["id"] == "restore").unwrap().clone();
         assert_eq!(line["status"], "ok");
         assert!(line["detail"].as_str().unwrap().starts_with("A restore that was asked for put back all 7 files"), "{line}");
+    }
+
+    #[test]
+    fn a_failed_restore_is_said_in_plain_words_with_the_reason_kept_in_the_record() {
+        let d = tmp("plain");
+        std::fs::write(d.join("hello.txt"), "hi").unwrap();
+        backup::run_backup_with_config(&d, &backup::BackupConfig { enabled: true, ..Default::default() }, None).unwrap();
+        let line = |error: &str| {
+            note_restore(&d, "x.zip", Err(error));
+            let r = collect(&inputs(&d), now());
+            let c = r["checks"].as_array().unwrap().iter().find(|c| c["id"] == "restore").unwrap().clone();
+            assert_eq!(c["status"], "bad");
+            c["detail"].as_str().unwrap().to_string()
+        };
+        let damaged = line("backup archive failed verification (target untouched): '.tripwire/key': local header mismatch");
+        assert!(damaged.contains("damaged") && damaged.contains("Nothing was changed") && !damaged.contains("tripwire") && !damaged.contains("header"), "{damaged}");
+        let denied = line("create staging directory: Permission denied (os error 13)");
+        assert!(denied.contains("not allowed to write") && denied.contains("Nothing was changed") && !denied.contains("os error"), "{denied}");
+        let full = line("write staged file 'a.bin': No space left on device (os error 28)");
+        assert!(full.contains("disk is too full") && !full.contains("os error"), "{full}");
+        let odd = line("swap into '/data': something unexpected");
+        assert!(odd.contains("did not finish") && odd.contains("something unexpected") && !odd.contains("Nothing was changed"), "{odd}");
+        assert!(odd.starts_with("The last restore that was asked for failed."), "{odd}");
+        // The newest backup failing the weekly drill is worded for that.
+        std::fs::write(restore_cache(&d), json!({"name": "x.zip", "ms": now(), "ok": false, "v": DRILL_V, "error": "backup archive failed verification (target untouched): x"}).to_string()).unwrap();
+        let drill = collect(&inputs(&d), now())["checks"].as_array().unwrap().iter().find(|c| c["id"] == "restore").unwrap()["detail"].as_str().unwrap().to_string();
+        assert!(drill.starts_with("The newest backup would not restore.") && drill.contains("damaged"), "{drill}");
+        let kept: Value = serde_json::from_slice(&std::fs::read(restore_cache(&d)).unwrap()).unwrap();
+        assert!(kept["error"].as_str().unwrap().contains("failed verification"), "the reason as Ergon saw it stays in the record");
     }
 
     #[test]

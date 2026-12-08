@@ -1128,6 +1128,7 @@ pub(super) fn start_backup_scheduler_thread(state: &Arc<AppState>) {
 }
 
 pub(super) fn reload_state_after_restore(state: &AppState) {
+    state.auth.reload_from_disk();
     let people = PeopleState::load(&state.cfg);
     {
         let mut p_lock = state.people.write().unwrap_or_else(|p| p.into_inner());
