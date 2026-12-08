@@ -207,6 +207,16 @@ try {
     return { pass: n === 1 && !falseEmpty && byCategory && boxes === 1 && emptyHeading === 0, detail: `${n} group(s), false empty ${falseEmpty}, by category ${byCategory}, "nothing found" lines ${boxes}, empty headings ${emptyHeading}` };
   });
 
+  await step("a file kept to some roles says so, and its saver reads it as theirs", async () => {
+    // How an agent leaves a new file until its person says who sees it: kept to admins, and the saver.
+    const sent = await p.evaluate(async () => (await fetch("/api/company/files", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "supplier-sheet.csv", content: btoa("supplier,price\nAcme,4"), encoding: "base64", roles: ["admin"] }) })).status);
+    const box = p.getByRole("searchbox", { name: "Search the library" });
+    await box.fill("supplier-sheet");
+    await p.getByText("You and admin", { exact: true }).waitFor({ timeout: 8000 });
+    await box.fill("");
+    return { pass: sent === 201, detail: `saved ${sent}` };
+  });
+
   await step("a phone shows the same groups, and the picker is reachable", async () => {
     const { ctx: pc, p: ph } = await open({ phone: true });
     await ph.goto(BASE);
