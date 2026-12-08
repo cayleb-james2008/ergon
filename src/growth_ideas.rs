@@ -27,6 +27,9 @@ const MIN_TRY_ROWS: usize = 5;
 const MIN_GAIN: f64 = 0.10;
 const MAX_TABLES: usize = 6;
 const MAX_COLUMNS: usize = 14;
+/// Pairs of columns shown per table (the ones with the widest gaps), and values shown for each.
+const MAX_CROSSES: usize = 12;
+const MAX_CROSS_VALUES: usize = 8;
 /// A column with more different values than this is not a list of choices, so its values are not shown.
 const MAX_CHOICES: usize = 15;
 // shortcut: a table over this many rows is not looked at; sample it instead if a company's records are bigger.
@@ -84,9 +87,58 @@ fn round(n: f64) -> f64 {
 
 // ---------- what the model sees ----------
 
+fn is_personal(column: &str) -> bool {
+    PERSONAL.iter().any(|p| column.to_lowercase().contains(p))
+}
+
+/// A value written the same whatever its capitals, spaces or marks.
+fn plain(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Where the gaps are: the average of a number column for each value of a short column, for the pairs whose
+/// averages differ most. This is what lets the model point at a real difference instead of guessing at one.
+fn crosses(columns: &[String], rows: &[Vec<String>]) -> Vec<Value> {
+    let (mut groups, mut measures) = (Vec::new(), Vec::new());
+    for (i, name) in columns.iter().enumerate().take(MAX_COLUMNS).filter(|(_, n)| !is_personal(n)) {
+        let texts: Vec<&str> = rows.iter().map(|r| r.get(i).map(|c| c.trim()).unwrap_or("")).collect();
+        let filled = texts.iter().filter(|t| !t.is_empty()).count();
+        let nums: Vec<Option<f64>> = texts.iter().map(|t| crate::import::number(t)).collect();
+        let distinct = texts.iter().filter(|t| !t.is_empty()).map(|t| plain(t)).collect::<HashSet<_>>().len();
+        if (2..=MAX_CROSS_VALUES).contains(&distinct) {
+            groups.push((i, texts.iter().map(|t| t.to_string()).collect::<Vec<_>>()));
+        }
+        // A column whose values are nearly all different is an id, not a figure to average.
+        if filled >= MIN_ROWS && nums.iter().flatten().count() * 5 >= filled * 4 && distinct >= 2 && distinct * 10 < filled * 9 {
+            measures.push((i, nums));
+        }
+    }
+    let mut found: Vec<(f64, Value)> = Vec::new();
+    for (g, labels) in &groups {
+        for (m, nums) in measures.iter().filter(|(m, _)| m != g) {
+            let mut by: HashMap<String, (String, usize, f64)> = HashMap::new();
+            for (label, n) in labels.iter().zip(nums).filter_map(|(l, n)| n.map(|n| (l, n))).filter(|(l, _)| !l.is_empty()) {
+                let e = by.entry(plain(label)).or_insert_with(|| (label.chars().take(40).collect(), 0, 0.0));
+                (e.1, e.2) = (e.1 + 1, e.2 + n);
+            }
+            let mut values: Vec<(String, usize, f64)> = by.into_values().filter(|v| v.1 >= MIN_TRY_ROWS).map(|(l, n, sum)| (l, n, round(sum / n as f64))).collect();
+            values.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            values.truncate(MAX_CROSS_VALUES);
+            let (lo, hi) = values.iter().fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v.2), h.max(v.2)));
+            let mean = nums.iter().flatten().sum::<f64>() / nums.iter().flatten().count().max(1) as f64;
+            if values.len() >= 2 && mean.abs() > 1e-9 {
+                let (by_col, of_col) = (columns[*g].as_str(), columns[*m].as_str());
+                found.push(((hi - lo) / mean.abs(), json!({"by": by_col, "average_of": of_col, "values": values.iter().map(|(l, n, a)| json!({"value": l, "rows": n, "average": a})).collect::<Vec<_>>()})));
+            }
+        }
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.into_iter().take(MAX_CROSSES).map(|f| f.1).collect()
+}
+
 /// One column in a few figures: a number column's range and average, or a short column's commonest values.
 fn profile(name: &str, cells: &[&str]) -> Value {
-    if PERSONAL.iter().any(|p| name.to_lowercase().contains(p)) {
+    if is_personal(name) {
         return json!({"column": name, "kind": "personal, values not shown"});
     }
     let filled: Vec<&str> = cells.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).collect();
@@ -98,7 +150,7 @@ fn profile(name: &str, cells: &[&str]) -> Value {
     }
     let mut seen: HashMap<String, (String, usize)> = HashMap::new();
     for c in &filled {
-        let e = seen.entry(c.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()).or_insert_with(|| (c.chars().take(40).collect(), 0));
+        let e = seen.entry(plain(c)).or_insert_with(|| (c.chars().take(40).collect(), 0));
         e.1 += 1;
     }
     // Categories are shown, people and one-off texts are not: a column of many different values may be names.
@@ -129,7 +181,7 @@ fn tables(cfg: &Config, root: &Path) -> Vec<Value> {
                 .take(MAX_COLUMNS)
                 .map(|(i, c)| profile(c, &rows.iter().map(|r| r.get(i).map(String::as_str).unwrap_or("")).collect::<Vec<_>>()))
                 .collect();
-            Some(json!({"table": source, "rows": rows.len(), "columns": cols}))
+            Some(json!({"table": source, "rows": rows.len(), "columns": cols, "cross": crosses(&columns, &rows)}))
         })
         .collect()
 }
@@ -147,6 +199,7 @@ fn system_prompt(slots: usize) -> String {
         "You look at a company's own numbers once a week and suggest up to {slots} growth ideas worth testing. \"tables\" holds what the company's records say, worked out by code.\n\
          Rules:\n\
          - Use only the tables and columns you are given. Ergon works every figure out itself from the rows. Write no figure of your own: any number in your words must appear in \"tables\".\n\
+         - \"cross\" shows where the gaps are: for a pair of columns, the average of a number column for each value of a short column. Build ideas on the widest gaps there: normal is one value (or the rows none of the ways touch) and the ways are the values that do better.\n\
          - Look for money left on the table: quotes that are slow or lost, customers who go quiet, thin margins, work that takes long, no-shows. Never repeat anything in \"already_tried\".\n\
          - Each way is something the company could do differently (call before the visit, send a text first), not only a name for a group of rows. \"why\" gives the reason in one sentence and does not repeat the starting figure.\n\
          - An idea says what to improve and 2 or 3 ways to try, each a way of working that rows in one table already single out. Shape: \
@@ -393,6 +446,17 @@ mod tests {
         let who: Vec<String> = (0..30u8).map(|n| format!("Mr {}{}", (b'a' + n / 6) as char, (b'a' + n % 6) as char)).collect();
         let p = profile("customer", &who.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!((p["kind"].as_str(), p["distinct"].as_u64(), p.get("top")), (Some("text"), Some(30), None), "{p}");
+    }
+
+    #[test]
+    fn the_widest_gap_between_two_columns_is_shown_and_an_id_is_not_averaged() {
+        let columns: Vec<String> = ["quote_id", "channel", "days_to_pay"].map(String::from).to_vec();
+        let rows: Vec<Vec<String>> = (0..40).map(|n| vec![format!("Q{}", 1000 + n), if n % 2 == 0 { "web" } else { "Phone" }.into(), if n % 2 == 0 { "20" } else { "40" }.into()]).collect();
+        let found = crosses(&columns, &rows);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0]["by"].as_str(), found[0]["average_of"].as_str()), (Some("channel"), Some("days_to_pay")));
+        let values: Vec<(String, f64)> = found[0]["values"].as_array().unwrap().iter().map(|v| (v["value"].as_str().unwrap().to_string(), v["average"].as_f64().unwrap())).collect();
+        assert_eq!(values, [("Phone".to_string(), 40.0), ("web".to_string(), 20.0)]);
     }
 
     #[test]

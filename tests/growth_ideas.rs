@@ -180,7 +180,7 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
     assert_eq!(steps, ["Call after sending: 21.5 over 40 rows where follow up is call", "Text after sending: 32 over 40 rows where follow up is text"]);
     // What the model was shown: figures from the data, and nothing about a person.
     let asked = seen.lock().unwrap()[0].clone();
-    assert!(asked.contains("days_to_pay") && asked.contains("follow_up") && asked.contains("\\\"rows\\\":120"), "{asked}");
+    assert!(asked.contains("average_of") && asked.contains("days_to_pay") && asked.contains("follow_up") && asked.contains("\\\"rows\\\":120"), "{asked}");
     assert!(!asked.contains("555-0199") && asked.contains("personal, values not shown"), "a personal column's values went to the model");
     assert!(json_of(app, "/api/notifications", &cookie)["notifications"].as_array().unwrap().iter().filter(|n| n["title"].as_str().is_some_and(|t| t.starts_with("Try this?"))).count() == 3, "the phone is told once per card");
 
