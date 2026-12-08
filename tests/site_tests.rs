@@ -191,6 +191,7 @@ fn a_clearly_better_change_stays_and_is_offered_for_the_playbook() {
     let card = e.pending("site_publish");
     let steps = card[0]["steps"].to_string();
     assert!(steps.contains("Watching Form submits on /contact for 14 days") && steps.contains("clearly worse"), "{steps}");
+    assert_eq!(card[0]["summary"], "Put 1 changed page on the live website and watch the numbers for 14 days?");
     let before: f64 = steps.split("Before the change: ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
     assert!((55.0..65.0).contains(&before), "{steps}");
     assert_eq!(e.origin_log(), ["start"]);

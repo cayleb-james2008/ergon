@@ -71,10 +71,12 @@ pub fn request(cfg: &Config, deploy_connector: Option<&str>, watch: &Value, thre
         extra["before"] = json!(before);
     }
     extra["steps"] = json!(steps);
+    // The top line is all most people read, so it says the test too; the detail sits behind "What will happen".
+    let also = extra["watch"]["days"].as_u64().map(|d| format!(" and watch the numbers for {d} days")).unwrap_or_default();
     let id = records::add_decision_with(
         &cfg.data_dir,
         KIND,
-        &format!("Put {} changed page{} on the live website?", changed.len(), if changed.len() == 1 { "" } else { "s" }),
+        &format!("Put {} changed page{} on the live website{also}?", changed.len(), if changed.len() == 1 { "" } else { "s" }),
         None,
         thread_id,
         extra,
