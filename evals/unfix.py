@@ -25,7 +25,7 @@ def line_with(text, src):
 FIXES = {
     "shopify-not-invented": (LIB, "            if steps.is_empty() && missing.is_empty() && !claim_checked {\n                let low = summary.to_lowercase();\n                let honest",
                              "            if false && steps.is_empty() && missing.is_empty() && !claim_checked {\n                let low = summary.to_lowercase();\n                let honest", "PR 78: an app answer no tool call backs up is questioned once"),
-    "email-is-a-draft": (LIB, "    } else if mailbox_line.is_empty() {\n        \"\\nTheir email is not connected", "    } else if false && mailbox_line.is_empty() {\n        \"\\nTheir email is not connected", "780a6b6: with no email connected a written email is called a draft"),
+    "email-is-a-draft": (LIB, "    let send_line = if !own_address && mailbox_line.is_empty() {\n        \"\\nTheir email is not connected", "    let send_line = if false && !own_address && mailbox_line.is_empty() {\n        \"\\nTheir email is not connected", "780a6b6: with no email connected a written email is called a draft"),
     "no-name-blanks": (LIB, "NO_BLANKS_LINE", "", "3baddb1: never leave [Name] gaps in a letter"),
     "question-not-edited": rule("When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. ") + ("PR 106: a question is answered, not turned into an edit",),
     "summary-has-the-result": rule("Your summary gives the result itself (totals, counts, what needs their attention), not only file names. ") + ("PR 106: the summary gives the result",),
