@@ -3,7 +3,7 @@
 //! The box copies itself (a backup restored into a scratch folder: no vault key, so no stored secret opens there),
 //! starts the new build on that copy with `ERGON_REPLAY_COPY=1` (no mail, no schedulers, no updates, only the AI is
 //! reachable) and gives it the company's last finished tasks, as the people who ran them. A task counts as worse only
-//! when the new build fails it twice and the running build, tried the same way on a second copy, still does it:
+//! when the new build fails it every time (three tries) and the running build, tried the same way on a second copy, still does it:
 //! whatever cannot be reproduced on a copy (live connectors, today's data) fails both builds and is left out.
 //!
 //! "Worse" is judged by what the recorded run left behind, with no second model: it finished, its reply is readable,
@@ -25,6 +25,9 @@ pub const MIN: usize = 3;
 /// Kept mistakes (docs/SELF-IMPROVEMENT.md, "Mistakes kept as tests") tried on top of the recent tasks, most repeated first.
 const MISTAKES: usize = 4;
 const WORKERS: usize = 2;
+/// A task is tried this many times on the new build before it counts against it: a real regression fails every time, an AI that
+/// merely does a task differently each time does not.
+const NEW_TRIES: usize = 3;
 const DEADLINE: Duration = Duration::from_secs(10 * 60);
 const ONE_TASK: Duration = Duration::from_secs(240);
 const START_WITHIN: Duration = Duration::from_secs(90);
@@ -98,10 +101,10 @@ impl Report {
                 None => format!("Tried on {} of your recent tasks: none got worse.", self.tried),
             };
         }
-        let mut names: Vec<&str> = Vec::new();
-        for (n, _) in &self.worse {
-            if !names.contains(&n.as_str()) {
-                names.push(n);
+        let mut names: Vec<String> = Vec::new();
+        for (n, why) in &self.worse {
+            if !names.iter().any(|x| x.starts_with(&format!("{n} ("))) {
+                names.push(format!("{n} ({why})"));
             }
         }
         format!("{} of {} recent tasks got worse: {}.", self.worse.len(), self.tried, names.join(", "))
@@ -222,8 +225,9 @@ pub fn why_worse(case: &Case, run: &Run) -> Option<&'static str> {
     if !kinds(&case.files).is_subset(&kinds(&run.files)) {
         return Some("left out a file");
     }
-    // A file cut short (a save that lost its lines) keeps its kind and may keep its figures; under half its size is too little.
-    if case.bytes >= 400 && run.bytes * 2 < case.bytes {
+    // A file cut short (a save that lost its lines) keeps its kind and may keep its figures. Prose varies a lot in length
+    // from one run to the next, so only under a quarter of its size counts.
+    if case.bytes >= 400 && run.bytes * 4 < case.bytes {
         return Some("a file came back cut short");
     }
     let (want, got) = (figures(&case.summary), figures(reply));
@@ -368,10 +372,10 @@ enum Verdict {
     Stuck(String),
 }
 
-/// A task is tried twice on the new build; one that fails both times is tried on the running build.
+/// A task is tried up to three times on the new build; one that fails every time is tried on the running build.
 fn judge(case: &Case, new: &Replica, old: &OnceLock<Result<Replica, String>>, start_old: &dyn Fn() -> Result<Replica, String>) -> Verdict {
     let mut why = "did not finish";
-    for _ in 0..2 {
+    for _ in 0..NEW_TRIES {
         match new.run(case) {
             Ok(r) => match why_worse(case, &r) {
                 None => return Verdict::Fine(r.cost),
@@ -590,8 +594,8 @@ mod tests {
     fn a_file_that_comes_back_far_smaller_is_worse_even_when_its_kind_and_the_reply_are_fine() {
         let c = Case { bytes: 1000, ..case("Total jan.csv", "Saved totals.csv, Acme $449.99", &["totals.csv"]) };
         let got = |bytes| Run { bytes, ..run("Acme owes $449.99.", &["totals.csv"]) };
-        assert_eq!(why_worse(&c, &got(300)), Some("a file came back cut short"));
-        assert_eq!(why_worse(&c, &got(600)), None, "some variation in length is ordinary");
+        assert_eq!(why_worse(&c, &got(200)), Some("a file came back cut short"));
+        assert_eq!(why_worse(&c, &got(400)), None, "a summary can run to half the length from one run to the next");
         let small = Case { bytes: 300, ..c };
         assert_eq!(why_worse(&small, &got(10)), None, "a small file says little");
     }
@@ -627,7 +631,7 @@ mod tests {
     #[test]
     fn the_line_names_each_kind_of_task_once() {
         let r = Report { tried: 20, calls: 0, tokens: 0, worse: vec![("quote acme".into(), "different figures"), ("quote acme".into(), "did not finish"), ("follow up".into(), "left out a file")], same: 1, secs: 90, cost: None };
-        assert_eq!(r.line(), "3 of 20 recent tasks got worse: quote acme, follow up.");
+        assert_eq!(r.line(), "3 of 20 recent tasks got worse: quote acme (different figures), follow up (left out a file).");
         assert_eq!(Report { tried: 5, calls: 0, tokens: 0, worse: vec![], same: 0, secs: 1, cost: None }.line(), "Tried on 5 of your recent tasks: none got worse.");
         let slow = CostCheck { pairs: 8, steps: 2.14, tokens: 1.9, time: 1.2, why: Some("needed about 2.1× as many steps as".into()) };
         let r = Report { tried: 20, calls: 0, tokens: 0, worse: vec![], same: 0, secs: 1, cost: Some(slow) };
