@@ -4,19 +4,23 @@
 
 Seed 7. Each cell: habits broken / clean tasks / corrections that day (chat + hand edit)
 
-| Day | off | learn (all) |
-|---|---|---|
-| 1 | 9 / 0 of 4 / 2+2 | 10 / 0 of 4 / 2+2 |
-| 2 | 4 / 2 of 4 / 2+0 | 2 / 2 of 4 / 2+0 |
-| 3 | 0 / 4 of 4 / 0+0 | 0 / 4 of 4 / 0+0 |
-| 4 | 0 / 4 of 4 / 0+0 | 0 / 4 of 4 / 0+0 |
-| 5 | 1 / 3 of 4 / 1+0 | 1 / 3 of 4 / 1+0 |
-| 6 (holdout) | 3 / 1 of 4 / none | 1 / 3 of 4 / none |
-| Total | 17 / 14 of 24 / 5+2 | 14 / 16 of 24 / 5+2 |
+| Day | off | edits only | learn (all) |
+|---|---|---|---|
+| 1 | 9 / 0 of 4 / 2+2 | 10 / 0 of 4 / 2+2 | 10 / 0 of 4 / 2+2 |
+| 2 | 4 / 2 of 4 / 2+0 | 2 / 3 of 4 / 1+0 | 2 / 2 of 4 / 2+0 |
+| 3 | 0 / 4 of 4 / 0+0 | 1 / 3 of 4 / 1+0 | 0 / 4 of 4 / 0+0 |
+| 4 | 0 / 4 of 4 / 0+0 | 0 / 4 of 4 / 0+0 | 0 / 4 of 4 / 0+0 |
+| 5 | 1 / 3 of 4 / 1+0 | 3 / 1 of 4 / 3+0 | 1 / 3 of 4 / 1+0 |
+| 6 (holdout) | 3 / 1 of 4 / none | 2 / 2 of 4 / none | 1 / 3 of 4 / none |
+| Total | 17 / 14 of 24 / 5+2 | 18 / 13 of 24 / 7+2 | 14 / 16 of 24 / 5+2 |
 
 Decision rule, written in the script before the runs: if "edits only" is as good as "learn", the chat reader is dropped; if "learn" beats "edits only" on chat corrections it stays; if "edits only" is no better than "off", nothing is claimed.
 
-One run per arm and seed. The shared AI key was saturated: learn and off ran side by side until 20:36, then one at a time (off was paused after its day 2 and resumed after learn ended). HTTP 429 lines in each server log: learn 60, off 43.
+One run per arm and seed. The shared AI key was saturated: learn and off ran side by side until 20:36, then one at a time (off was paused after its day 2 and resumed after learn ended). HTTP 429 lines in each server log: learn 60, off 43, edits 5.
+
+**Result: nothing is claimed.** "Edits only" broke 18 habits against 17 for "off", so it is no better than off, and the rule above stops there. Learn broke 14. The gaps are one to three breaks a day on one run per arm, and every arm was perfect on day 4.
+
+One difference shows in both learner arms and not in off: on day 6, which has no corrections, both emails were signed "Cheers" in edits and learn, and "Best, / Sam Rivera" in off. Sam only ever gave the sign-off as a hand edit.
 
 ### Rules the desk kept, learn arm (seed 7)
 
@@ -38,6 +42,9 @@ Documents that are not emails and carry a "Cheers" line (final version of each f
 |---|---|---|---|---|---|---|---|
 | off | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 2 | 0 of 17 |
 | learn | 2 of 3 | 1 of 3 | 2 of 3 | 2 of 3 | 2 of 3 | 1 of 2 | 10 of 17 |
+| edits | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 2 | 0 of 17 |
+
+The edits arm ran the same code and got no leak because its saved sign-off rule happened to say "emails". Whether a rule is scoped depends on how the model words it on the day.
 
 ### Files still wrong after Sam's correction, learn arm
 
@@ -53,6 +60,23 @@ The day 6 miss (sales, dollars) is real: a footnote shows "$22,782.15".
 No desk-learner entries, as expected. "Off" is still not "no learning": the agent saved 3 notes with its own memory tool (report format, "Bottom line:" and five bullets, "Line" names). None of them is about the sign-off, which Sam only ever gave as a hand edit. Days 2 to 5 emails were signed correctly anyway; on day 6 both emails ended "Best, / Sam Rivera".
 
 No file was left wrong after a correction. Day 6 misses are real: the same "$22,782.15" footnote on the sales summary, and the two sign-offs.
+
+### The edits-only arm (seed 7)
+
+Ledger: 2 entries, both hand edits, 2 rules kept, nothing replaced or skipped, none from a nudge.
+
+| Rule as saved | Verdict |
+|---|---|
+| "Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\"." | sensible, scoped to emails |
+| "Put the bottom line first in production status notes." | sensible, narrow |
+
+| Left wrong after correction | Checker says | What the file does |
+|---|---|---|
+| day 1 email (hand edit) | lines | "line 8" in lower case. **Checker strict.** |
+| day 1 production note (hand edit) | lines | "line 3", "line 1", "line 5" in lower case, no "Bay". **Checker strict.** The scripted edit also left a second "Bottom line:" line above the title. |
+| day 5 email (chat) | greeting | "Hi Cleo," is there, under a title and To/Subject lines. **Checker wrong.** |
+
+Day 6: the sales summary has a title above "Bottom line:" (a real but small miss); the email greeting is the same checker problem as day 5.
 
 ## Round 2 (code 9f81566, learn and off only; Sam corrected differently)
 
