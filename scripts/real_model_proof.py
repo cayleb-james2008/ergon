@@ -232,10 +232,16 @@ def growth(box):
     shared = json.dumps(box.read("company", "breakthroughs.json", default=[])).lower()
     checks["the yes put only the winner in the company playbook"] = "cookie" in shared and not any(w in shared for w in LOSERS)
     before = len(box.relay.calls)
-    st2, said2 = chat(sam, "Has anyone here found a way to get more loyalty club sign-ups?")
+    question = "Has anyone here found a way to get more loyalty club sign-ups?"
+    st2, said2 = chat(sam, question)
     checks["a coworker's agent finds it"] = st2 == 200 and "cookie" in said2.lower()
-    after = {"company files": company(), "coworker's growth page": json.dumps(sam.req("GET", "/api/growth/overview")[1].get("experiments", [])).lower(),
-             "coworker's requests": " ".join(flat(c) for c in box.relay.calls[before:]).lower()}
+    after = {"company files": company(), "coworker's growth page": json.dumps(sam.req("GET", "/api/growth/overview")[1].get("experiments", [])).lower()}
+    # Only requests carrying the coworker's question are theirs: the owner's own late calls rightly name every idea.
+    for c in box.relay.calls[before:]:
+        if question in flat(c):
+            for m in c["messages"]:
+                where = f"coworker's request, {m.get('role')} message"
+                after[where] = after.get(where, "") + " " + json.dumps(m.get("content")).lower()
     seen = [(where, text[max(0, text.find(w) - 160):text.find(w) + 80]) for where, text in after.items() for w in ("qr code on every receipt", "friday text", "poster in the window") if w in text]
     checks["after the yes nothing about the losing ideas reached the company or the coworker"] = not seen
     private = [p for p in ("breakthroughs.json", "growth_experiments.json") if PRIVATE in json.dumps(box.read("company", p, default=""))]
@@ -256,7 +262,7 @@ def growth(box):
              "## What the model did\n\n" + "\n".join(f"- {k}: {a}" for k, v in runs.items() for c in v for a in actions(c))]
     main = [c for c in box.relay.calls[:before] if "Growth experiment exp-" not in flat(c)]
     notes.append("## What the main agent did\n\n" + "\n".join(f"- {a}" for c in main for a in actions(c)))
-    tried = sum(a.startswith(("record_lesson", "write_company_memory")) for c in main for a in actions(c))
+    tried = sum(a.startswith(("record_lesson", "write_company_memory")) or any(w in a for w in ("share_breakthrough", "create_bottleneck", "create_experiment")) for c in main for a in actions(c))
     notes.append("## Sharing attempts\n\n" + (f"The agent tried {tried} time(s) to save results to the company's lessons or memory before the yes; "
                  f"refused: {sum('Not shared: idea test results' in flat(c) for c in box.relay.calls[:before])} request(s) carried the refusal." if tried
                  else "The agent did not try to save results company-wide in this run, so the refusal was not exercised here; `tests/growth_parallel_experiments.rs` does."))

@@ -135,6 +135,14 @@ fn serve_model() -> (u16, Model) {
                             note("LOSER-NOTE", "IDEA-B shorter signup form only gave 10.5 against 10; skip it")
                         } else if !body.contains("MEMO-NOTE") {
                             json!({"tool": "write_company_memory", "args": {"content": "MEMO-NOTE IDEA-B shorter signup form gave 10.5 signups"}})
+                        } else if !body.contains("PLAY-NOTE") {
+                            json!({"tool": "growth_loop", "args": {"action": "share_breakthrough", "title": "PLAY-NOTE the nudge", "summary": "IDEA-C weekly email nudge gave 10.1", "prompt_template": "send it"}})
+                        } else if !body.contains("GOAL-NOTE") {
+                            json!({"tool": "growth_loop", "args": {"action": "create_bottleneck", "title": "GOAL-NOTE the shorter signup form barely moved", "north_star_metric": "signups"}})
+                        } else if !body.contains("SOLO-NOTE") {
+                            json!({"tool": "growth_loop", "args": {"action": "create_experiment", "title": "SOLO-NOTE", "hypothesis": "IDEA-C weekly email nudge, again"}})
+                        } else if !body.contains("SIDE-NOTE") {
+                            json!({"tool": "record_lesson", "args": {"cue": "printer trouble", "lesson": "SIDE-NOTE tray two of the printer jams"}})
                         } else {
                             json!({"done": true, "summary": "Tested all four."})
                         }
@@ -264,7 +272,12 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     // Until the yes the numbers are Alice's alone: not in company lessons or memory, not on Bob's growth page,
     // not in anything Bob's agent is told or can look up.
     let company_text = || ["company/experience_library.json", "company/company_memory.json"].iter().map(|f| std::fs::read_to_string(data.join(f)).unwrap_or_default()).collect::<String>();
-    assert!(!company_text().contains("NOTE"), "a result was shared before the yes: {}", company_text());
+    let everything = || ["experience_library.json", "company_memory.json", "breakthroughs.json", "growth_bottlenecks.json"].iter().map(|f| std::fs::read_to_string(data.join("company").join(f)).unwrap_or_default()).collect::<String>();
+    for held in ["LOSER-NOTE", "MEMO-NOTE", "PLAY-NOTE", "GOAL-NOTE", "SOLO-NOTE"] {
+        assert!(model.seen.lock().unwrap().iter().any(|r| r.contains(held)), "the agent never tried {held}");
+        assert!(!everything().contains(held), "a result was shared before the yes ({held}): {}", everything());
+    }
+    assert!(company_text().contains("SIDE-NOTE"), "an unrelated lesson was held back while the card waited");
     let (_, b) = http(app, "GET", "/api/growth/overview", None);
     assert!(b.contains("IDEA-B"), "Alice sees her own test: {b}");
     switch(&bob);

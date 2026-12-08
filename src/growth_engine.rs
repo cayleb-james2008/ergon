@@ -87,7 +87,7 @@ impl GrowthBottleneck {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct GrowthExperiment {
     pub id: String,
     pub bottleneck_id: String,
@@ -560,6 +560,8 @@ pub fn record_experiment_outcome(
 
     let _g = exp_lock();
     let mut list = load_experiments(root_data_dir);
+    // The goal is in a winner's summary so a colleague asking in those words finds it.
+    let short = list.iter().find(|e| e.id == experiment_id.trim()).map(|e| shareable_goal(e, &list)).unwrap_or_default();
     let exp = list
         .iter_mut()
         .find(|e| e.id == experiment_id.trim())
@@ -586,9 +588,6 @@ pub fn record_experiment_outcome(
     }
 
     if promote_to_playbook && norm_verdict == "winner" {
-        // The goal is in the summary so a colleague asking in those words finds it. Only its first sentence:
-        // a model may pack the other ideas' numbers, or anything else, into the rest.
-        let short = first_sentence(&exp.goal);
         let aim = if short.is_empty() { String::new() } else { format!(" for \"{short}\"") };
         let summary = format!(
             "Verified {} experiment{aim} lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
@@ -908,10 +907,23 @@ mod tests {
 pub fn experiments_for(root_data_dir: &Path, person_id: &str) -> Vec<GrowthExperiment> {
     let mut all = load_experiments(root_data_dir);
     all.retain(|e| e.batch_id.is_none() || e.created_by == person_id || e.verdict == "winner");
+    let whole = load_experiments(root_data_dir);
     for e in all.iter_mut().filter(|e| e.created_by != person_id) {
-        e.goal = first_sentence(&e.goal);
+        e.goal = shareable_goal(e, &whole);
+        e.variants.clear();
+        e.deliverables.clear();
     }
     all
+}
+
+/// The goal as colleagues may read it: its first sentence, or nothing if that names an idea that lost.
+fn shareable_goal(exp: &GrowthExperiment, all: &[GrowthExperiment]) -> String {
+    let short = first_sentence(&exp.goal);
+    let said = telling_words(&short);
+    let own = telling_words(&format!("{} {}", exp.hypothesis, exp.metric_name));
+    let names_a_loser = exp.batch_id.is_some()
+        && all.iter().filter(|e| e.batch_id == exp.batch_id && e.id != exp.id).any(|e| telling_words(&e.hypothesis).difference(&own).any(|w| said.contains(w)));
+    if names_a_loser { String::new() } else { short }
 }
 
 /// A goal's first sentence: models pack the other ideas' numbers into what follows.
@@ -923,23 +935,24 @@ fn first_sentence(goal: &str) -> String {
 fn telling_words(text: &str) -> std::collections::HashSet<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .map(|w| w.to_lowercase().trim_end_matches('s').to_string())
-        .filter(|w| w.len() >= 4 && !["when", "your", "with", "from", "that", "thi", "have", "will", "into", "about", "every", "week", "weekly"].contains(&w.as_str()))
+        .filter(|w| w.len() >= 4 && !["when", "your", "with", "from", "that", "thi", "have", "will", "into", "about", "every", "week", "weekly", "more"].contains(&w.as_str()))
         .collect()
 }
 
-/// Whether the agent may put `text` where colleagues' agents read it (lessons, company memory).
-/// Not while it is testing an idea or its person has a winner card to answer, and never about an
-/// idea that was not approved.
+/// Whether the agent may put `text` where colleagues' agents read it (lessons, company memory,
+/// playbook, goals). Never from inside an idea test or about an idea that was not approved; and
+/// while its person has a winner card to answer, nothing on the same subject.
 pub fn may_share(root_data_dir: &Path, person_data_dir: &Path, person_id: &str, text: &str) -> Result<(), String> {
-    let waiting = in_batch() || crate::records::load_decisions(person_data_dir).iter().any(|d| d["kind"] == "growth_winner" && d["status"] == "pending");
+    let waiting = crate::records::load_decisions(person_data_dir).iter().any(|d| d["kind"] == "growth_winner" && d["status"] == "pending");
     let said = telling_words(text);
-    let about_a_loser = || {
-        load_experiments(root_data_dir).iter().any(|e| {
+    let about_the_test = || {
+        load_experiments(root_data_dir).iter().filter(|e| e.batch_id.is_some() && e.created_by == person_id && e.verdict != "winner").any(|e| {
             let idea = telling_words(&e.hypothesis);
-            e.batch_id.is_some() && e.created_by == person_id && e.verdict != "winner" && !idea.is_empty() && idea.intersection(&said).count() >= idea.len().min(2)
+            (!idea.is_empty() && idea.intersection(&said).count() >= idea.len().min(2))
+                || (waiting && !telling_words(&format!("{} {} {}", e.hypothesis, e.goal, e.metric_name)).is_disjoint(&said))
         })
     };
-    if waiting || about_a_loser() {
+    if in_batch() || about_the_test() {
         return Err("Not shared: idea test results stay with your person. Only the idea they approve on its card goes to the company. If you need this later, keep it in your own notes with update_memory.".to_string());
     }
     Ok(())
@@ -1136,4 +1149,21 @@ pub fn approve_winner(root_data_dir: &Path, experiment_id: &str, person_id: &str
         .ok_or_else(|| format!("experiment '{experiment_id}' not found"))?;
     let after = exp.metric_after.ok_or("that experiment never measured a result")?;
     record_experiment_outcome(root_data_dir, experiment_id, after, "winner", Vec::new(), true, person_id, person_id)
+}
+
+#[cfg(test)]
+mod sharing_tests {
+    use super::*;
+
+    #[test]
+    fn a_goal_that_names_a_losing_idea_is_not_passed_on() {
+        let idea = |id: &str, text: &str, goal: &str| GrowthExperiment {
+            id: id.into(), hypothesis: text.into(), goal: goal.into(), metric_name: "weekly signups".into(), batch_id: Some("b".into()), ..Default::default()
+        };
+        let goal = "Try the free cookie and the receipt QR code to get more signups";
+        let all = [idea("1", "A free cookie when you join", goal), idea("2", "A QR code on every receipt", goal)];
+        assert_eq!(shareable_goal(&all[0], &all), "");
+        let plain = [idea("1", "A free cookie when you join", "Grow the loyalty club. Receipt codes gave 42"), idea("2", "A QR code on every receipt", "")];
+        assert_eq!(shareable_goal(&plain[0], &plain), "Grow the loyalty club");
+    }
 }
