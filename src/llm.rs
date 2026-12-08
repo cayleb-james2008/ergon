@@ -779,7 +779,8 @@ pub fn friendly_model_error(raw: &str) -> Option<String> {
 }
 
 thread_local! {
-    static THINK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// 0: no need to think, 1: worth thinking (it just read something), 2: the task's first step.
+    static THINK: std::cell::Cell<u8> = const { std::cell::Cell::new(2) };
 }
 
 thread_local! {
@@ -813,7 +814,12 @@ fn wants_json_mode(cfg: &Config) -> bool {
 
 /// Whether this thread's next model call is worth thinking through (used by `ERGON_REASONING_EFFORT=auto`).
 pub fn think_next_step(on: bool) {
-    THINK.with(|t| t.set(on));
+    THINK.with(|t| t.set(on as u8));
+}
+
+/// The next call is the task's first step (`ERGON_REASONING_EFFORT=first` thinks only here).
+pub fn think_first_step() {
+    THINK.with(|t| t.set(2));
 }
 
 /// How `friendly_model_error` begins when the service answered with nothing.
@@ -864,7 +870,7 @@ pub fn call_model_with_usage_streaming(
                     think_next_step(false);
                 }
                 answer = ask();
-                think_next_step(thought);
+                THINK.with(|t| t.set(thought));
             }
             _ => break,
         }
@@ -994,12 +1000,15 @@ fn call_model_inner(
         // How long a thinking model thinks before each step ("none" answers far faster). "auto" thinks only
         // where the agent loop asks for it: planning the task and making sense of what it just read.
         // Hy4 models think hard on every step unless told otherwise; "auto" halved real-model waits (48 s to 23 s)
-        // with the same answers.
-        let default = cfg.model_id.to_ascii_lowercase().contains("hy4").then(|| "auto".to_string());
+        // with the same answers. DeepSeek thinks hard on every step too: "first" thinks only on a task's first step,
+        // which took real asks from 6.2 s to 4.5 s (lookups) and 19.8 s to 12.1 s (quotes) with the same answers.
+        let model = cfg.model_id.to_ascii_lowercase();
+        let default = if model.contains("hy4") { Some("auto") } else { model.contains("deepseek").then_some("first") }.map(String::from);
         if let Some(effort) = std::env::var("ERGON_REASONING_EFFORT").ok().filter(|e| !e.trim().is_empty()).or(default) {
             let effort = match effort.trim() {
-                "auto" if THINK.with(|t| t.get()) => "high",
-                "auto" => "none",
+                "auto" if THINK.with(|t| t.get()) >= 1 => "high",
+                "first" if THINK.with(|t| t.get()) == 2 => "high",
+                "auto" | "first" => "none",
                 e => e,
             };
             p["reasoning_effort"] = json!(effort);

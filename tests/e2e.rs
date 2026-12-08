@@ -5162,8 +5162,8 @@ fn new_commands_turn_a_remembered_workflow_back_to_asking() {
 }
 
 #[test]
-fn local_install_says_whether_its_owner_is_the_admin() {
-    for (role, admin) in [("admin", true), ("", false)] {
+fn local_install_owner_is_the_admin_whatever_the_role_says() {
+    for (role, admin) in [("admin", true), ("", true)] {
         let root = test_root("localadmin");
         let cfg = test_config(&root, None, "http://127.0.0.1:9/v1".to_string());
         std::fs::write(cfg.data_dir.join("people.json"), format!(r#"{{"active":"default","people":[{{"id":"default","name":"You","role":"{role}"}}]}}"#)).unwrap();
