@@ -6,6 +6,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- **Backups of any size, drilled every week.** A file of any size now backs up and restores: big files are stored in 32 MiB pieces, so memory stays flat (a 1 GiB file took 107 MiB at most) instead of the old stop at 128 MiB. A 1 GiB file, a 40 MiB file and 200,000 small files back up, verify, restore and drill on Linux and Windows. Every week Ergon reads back the whole newest backup, restores a sample of its files (the biggest plus 49 more) into a scratch folder, matches each, and deletes the folder. The Restore test line in Box Health says how many files it restored, and a backup killed part-way never replaces or prunes the last good one. Backups made before this still restore; a backup with big files made now needs this version or newer to restore.
 - **Every mistake becomes a permanent test.** A no, a changed draft, a repeated ask, a Stop, a run that ends without an answer or an unreadable AI reply now leaves one scrubbed case on the box (kind of request, tools, what went wrong, a check where the kind says what "fixed" is). Names, amounts, addresses, links and file names are taken out before anything is kept. The nightly real-model check runs the saved cases (`evals/regressions.json`) and turns red when a steady one fails twice, what edits taught joins the replay of changes to the same wording, and the weekly page says how many were kept. No new screen.
 
 ### Fixed

@@ -1085,6 +1085,61 @@ fn background_scheduler_triggers_automatic_verified_backup_when_due() {
     assert!(ver.valid, "scheduled backup failed verify: {:?}", ver.errors);
 }
 
+/// A backup killed part-way (power cut, kill -9) leaves the last good backup alone: no half archive
+/// is listed, nothing is pruned for it, and the next run completes and verifies.
+#[test]
+fn a_backup_killed_part_way_leaves_the_last_good_one_alone() {
+    let tmp = TempDir::new("killed");
+    let data = tmp.path().join("data");
+    let out = tmp.path().join("backups");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    std::fs::write(data.join("workspace/notes.txt"), "before").unwrap();
+    let backup_cmd = || {
+        let mut c = Command::new(ergon_bin());
+        c.args(["backup", "--keep", "1", "--data", data.to_str().unwrap(), "--out", out.to_str().unwrap()]);
+        c
+    };
+    assert!(backup_cmd().output().unwrap().status.success());
+    let good = backup::list_backups(&out);
+    assert_eq!(good.len(), 1);
+
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    for i in 0..5 {
+        write_noise(&data.join(format!("workspace/big{i}.bin")), 8 << 20, &mut x);
+    }
+    let mut child = backup_cmd().stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let growing = |out: &Path| {
+        std::fs::read_dir(out).unwrap().flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with(".ergon-tmp-") && e.metadata().is_ok_and(|m| m.len() > 4 << 20)
+        })
+    };
+    let started = std::time::Instant::now();
+    while !growing(&out) {
+        assert!(child.try_wait().unwrap().is_none(), "the backup finished before it could be killed");
+        assert!(started.elapsed().as_secs() < 120, "the backup never started writing");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    let after = backup::list_backups(&out);
+    assert_eq!(after.len(), 1, "a half-written archive must never be listed");
+    assert_eq!((&after[0].name, &after[0].sha256), (&good[0].name, &good[0].sha256));
+    assert!(backup::verify_backup_file(&after[0].path, None).valid, "the last good backup is untouched");
+    assert!(
+        std::fs::read_dir(&out).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".ergon-tmp-")),
+        "the kill should have left a temp file, or this test proved nothing"
+    );
+
+    assert!(backup_cmd().output().unwrap().status.success());
+    let next = backup::list_backups(&out);
+    assert_eq!(next.len(), 1, "retention keeps one, and only after the new backup is complete");
+    assert_ne!(next[0].name, good[0].name);
+    assert_eq!(next[0].file_count, Some(6));
+    assert!(backup::verify_backup_file(&next[0].path, None).valid);
+}
+
 fn peak_rss_mib() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     status
@@ -1093,6 +1148,28 @@ fn peak_rss_mib() -> u64 {
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
         .map(|kb| kb / 1024)
         .unwrap_or(0)
+}
+
+/// Fills `buf` with incompressible bytes (xorshift), so an archive is as big as its data.
+fn fill_noise(x: &mut u64, buf: &mut [u8]) {
+    for w in buf.chunks_mut(8) {
+        *x ^= *x << 13;
+        *x ^= *x >> 7;
+        *x ^= *x << 17;
+        w.copy_from_slice(&x.to_le_bytes()[..w.len()]);
+    }
+}
+
+fn write_noise(path: &Path, bytes: u64, x: &mut u64) {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let mut block = vec![0u8; 1 << 20];
+    let mut left = bytes;
+    while left > 0 {
+        let n = left.min(block.len() as u64) as usize;
+        fill_noise(x, &mut block[..n]);
+        f.write_all(&block[..n]).unwrap();
+        left -= n as u64;
+    }
 }
 
 /// Backs up, verifies and restores an instance bigger than the old 512 MiB
@@ -1106,17 +1183,9 @@ fn large_backup_streams_to_disk_with_flat_memory() {
     let tmp = TempDir::new("large");
     let data = tmp.path().join("data");
     std::fs::create_dir_all(data.join("workspace")).unwrap();
-    // Incompressible (xorshift) 16 MiB files, so the archive is as big as the data.
     let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mut chunk = vec![0u8; 16 << 20];
     for i in 0..mb.div_ceil(16) {
-        for w in chunk.chunks_exact_mut(8) {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            w.copy_from_slice(&x.to_le_bytes());
-        }
-        std::fs::write(data.join(format!("workspace/f{i:04}.bin")), &chunk).unwrap();
+        write_noise(&data.join(format!("workspace/f{i:04}.bin")), 16 << 20, &mut x);
     }
     let before = peak_rss_mib();
 
@@ -1138,4 +1207,80 @@ fn large_backup_streams_to_disk_with_flat_memory() {
     assert_eq!(sum.total_bytes, report.total_bytes);
     println!("restore: {:?}, peak RSS {} MiB (before backup: {before} MiB)", t.elapsed(), peak_rss_mib());
     assert!(peak_rss_mib() < before + 256, "memory grew with instance size");
+}
+
+fn env_num(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+/// The scale proof: a 1 GiB file (exactly 32 chunks), a 40 MiB file that ends
+/// mid-chunk and 200,000 small files back up, verify and restore, with memory
+/// that does not follow the size of the instance. Slow; CI runs it
+/// (`.github/workflows/backup-scale.yml`), or by hand:
+/// `CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo test --test backup_restore scale -- --ignored --nocapture`
+/// (`ERGON_SCALE_FILE_MB` and `ERGON_SCALE_SMALL` change the sizes; needs ~3 GiB free disk).
+#[test]
+#[ignore]
+fn scale_one_gib_file_and_200k_small_files_round_trip() {
+    let big_mb = env_num("ERGON_SCALE_FILE_MB", 1024);
+    let small = env_num("ERGON_SCALE_SMALL", 200_000);
+    let tmp = TempDir::new("scale");
+    let data = tmp.path().join("data");
+    let t = std::time::Instant::now();
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    if big_mb > 0 {
+        write_noise(&data.join("workspace/big.bin"), big_mb << 20, &mut x);
+        write_noise(&data.join("workspace/tail.bin"), (40 << 20) + 7, &mut x);
+    }
+    for i in 0..small {
+        let dir = data.join(format!("people/p{:03}/files/d{:02}", i % 500, i / 500 % 40));
+        if i < 20_000 {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        let line = format!("File {i}: notes the company keeps about job {}.\n", i * 7 % 9973);
+        std::fs::write(dir.join(format!("f{i}.txt")), line.repeat(1 + (i % 5) as usize)).unwrap();
+    }
+    println!("made {big_mb} MiB + {small} small files in {:?}", t.elapsed());
+    let before = peak_rss_mib();
+
+    let out = tmp.path().join("out");
+    let cfg = BackupConfig { enabled: true, ..Default::default() };
+    let t = std::time::Instant::now();
+    let report = backup::run_backup_with_config(&data, &cfg, Some(&out)).unwrap();
+    println!("backup: {} files, {} MiB archive in {:?}, peak RSS {} MiB", report.file_count, report.zip_bytes >> 20, t.elapsed(), peak_rss_mib());
+    let expect_files = small as usize + if big_mb > 0 { 2 } else { 0 };
+    assert_eq!(report.file_count, expect_files);
+
+    let t = std::time::Instant::now();
+    let ev = backup::verify_backup_file(&report.path, None);
+    assert!(ev.valid, "{:?}", ev.errors);
+    println!("verify: {:?}, peak RSS {} MiB", t.elapsed(), peak_rss_mib());
+
+    let t = std::time::Instant::now();
+    let restored = tmp.path().join("restored");
+    let sum = backup::restore_backup(&report.path, &restored, false).unwrap();
+    assert_eq!(sum.restored_files, expect_files);
+    assert_eq!(sum.total_bytes, report.total_bytes);
+    println!("restore: {:?}, peak RSS {} MiB (before backup: {before} MiB)", t.elapsed(), peak_rss_mib());
+    if big_mb > 0 {
+        for name in ["big.bin", "tail.bin"] {
+            let rel = format!("workspace/{name}");
+            let (a, b) = (backup::sha256_file(&data.join(&rel)).unwrap(), backup::sha256_file(&restored.join(&rel)).unwrap());
+            assert_eq!(a, b, "{name} came back different");
+        }
+    }
+    // The weekly drill on the same backup: a sample comes back whole, the 1 GiB file included.
+    std::fs::remove_dir_all(&restored).unwrap();
+    let t = std::time::Instant::now();
+    let scratch = tmp.path().join("drill");
+    let drill = backup::drill_restore(&report.path, &scratch, 49, 7, u64::MAX).unwrap();
+    println!("drill: {} of {} files, {} MiB restored, in {:?}", drill.restored_files, drill.archive_files, drill.restored_bytes >> 20, t.elapsed());
+    assert_eq!((drill.restored_files, drill.archive_files), (50.min(expect_files), expect_files));
+    if big_mb > 0 {
+        let rel = "workspace/big.bin";
+        assert_eq!(backup::sha256_file(&data.join(rel)).unwrap(), backup::sha256_file(&scratch.join(rel)).unwrap());
+    }
+    let peak_limit = env_num("ERGON_SCALE_PEAK_MIB", 700);
+    assert!(peak_rss_mib() < peak_limit, "memory followed the size of the instance");
 }

@@ -1085,10 +1085,12 @@ pub(super) fn start_backup_scheduler_thread(state: &Arc<AppState>) {
             if !backup::is_scheduled_backup_due(&cfg, &rt_state, now_ms) {
                 continue;
             }
-            let Ok(_guard) = st.backup_lock.try_lock() else {
+            let Ok(guard) = st.backup_lock.try_lock() else {
                 continue;
             };
-            match backup::run_backup_with_config(&st.cfg.data_dir, &cfg, None) {
+            let ran = backup::run_backup_with_config(&st.cfg.data_dir, &cfg, None);
+            drop(guard);
+            match ran {
                 Ok(report) => {
                     eprintln!(
                         "ergon: scheduled backup complete: {} ({} files, {} bytes, sha256:{})",
@@ -1097,7 +1099,7 @@ pub(super) fn start_backup_scheduler_thread(state: &Arc<AppState>) {
                         report.zip_bytes,
                         &report.sha256[..12.min(report.sha256.len())]
                     );
-                    // Prove the new backup restores now, not at the next watch tick; it skips itself if one ran today.
+                    // Drill the new backup now, not at the next watch tick; it skips itself unless the weekly drill is due.
                     crate::watch::run_restore_test(&st.cfg.data_dir, crate::watch::now());
                 }
                 Err(err) => {
