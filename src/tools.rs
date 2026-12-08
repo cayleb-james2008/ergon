@@ -1964,6 +1964,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             })
         }
+        "use_app" => crate::app_route::execute(args),
         "run_plugin_action" => {
             let pid = args["plugin_id"]
                 .as_str()

@@ -5,7 +5,7 @@
 //! "improved").
 //!
 //! Nothing here sends, spends, deletes or posts. Helpers write drafts into the
-//! workspace; sending goes through `run_plugin_action`, which waits for approval.
+//! workspace; sending goes through `use_app`, which waits for approval.
 
 use crate::library::{item, LibraryItem};
 
@@ -341,8 +341,7 @@ pub fn office_items() -> Vec<LibraryItem> {
             "Triage my inbox",
             "Reads new mail from the connected mailbox and sorts it into Urgent, Action and FYI.",
             &[],
-            "Read my new mail with run_plugin_action (outlook-mail or google-gmail, action read_inbox, whichever is \
-             connected), then delegate to inbox-triager to sort what landed in the intake folder into \
+            "Read my new mail with use_app (app email, action read_inbox), then delegate to inbox-triager to sort what landed in the intake folder into \
              Urgent, Action and FYI. Save the result as a document called Inbox triage. Do not reply to, move or \
              delete anything.",
         ),
@@ -353,7 +352,7 @@ pub fn office_items() -> Vec<LibraryItem> {
             &["thread_file"],
             "Read {thread_file} and delegate to reply-drafter to write a reply in my voice. Save it as Reply \
              draft.md. Do not send it. Tell me it is ready; if I approve the wording, send it with \
-             run_plugin_action send_mail, which asks for my approval first.",
+             use_app (app email, action send_mail), which asks for my approval first.",
         ),
         task(
             "summarize-thread",
@@ -377,9 +376,9 @@ pub fn office_items() -> Vec<LibraryItem> {
             "Find a meeting time",
             "Looks at calendars and proposes three times that work.",
             &["attendees", "length"],
-            "List my calendar with run_plugin_action (outlook-calendar or google-calendar, action list_events), \
+            "List my calendar with use_app (app calendar, action list_events), \
              save it, and delegate to scheduler to propose three {length} slots for {attendees}. Save them as \
-             Meeting options.md. Do not create the event; when I pick one, schedule it with run_plugin_action, \
+             Meeting options.md. Do not create the event; when I pick one, schedule it with use_app (app calendar), \
              which asks for my approval first.",
         ),
         task(
