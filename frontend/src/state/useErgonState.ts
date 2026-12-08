@@ -980,9 +980,13 @@ export function useErgonState() {
                 ? payload.choice_id === "undo"
                   ? "File put back."
                   : "Selection saved."
-                : "Updated card.";
+                : payload.action === "submit"
+                  ? "Saved."
+                  : "Updated card.";
         (failed ? toast.error : toast.success)(label);
         announce(label);
+        // A key typed into a sign-in card: the agent picks the task back up, no need to ask again.
+        if (payload.action === "submit" && r.data.card?.kind === "SetupWizardCard" && r.data.card.status === "connected") setSignedBack(true);
         // The server rewrites the "not deleted yet" note once settled; reload to show it.
         if (payload.action === "approve" || payload.action === "deny") {
           void loadBootstrap();

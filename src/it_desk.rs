@@ -318,7 +318,37 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
         }
         "sign_in" => crate::company_sign_in::canonical(requester, input),
         "update" => Ok(json!({"kind": "update", "requested_by": requester})),
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, provider, patch, update or sign_in, not '{other}'")),
+        "restore_backup" => {
+            let want = flat(&text(input, "backup"), 120).to_ascii_lowercase();
+            let undo = ["undo", "safety", "pre-restore"].iter().any(|w| want.contains(w));
+            let all = restorable(ctx.root, if undo { "pre_restore" } else { "backup" });
+            let seconds = |all: &[backup::BackupListEntry]| all.iter().take(10).map(|b| format!("{} UTC", stamp(b))).collect::<Vec<_>>().join("; ");
+            if want == "list" {
+                return Err(if all.is_empty() { "there are no backups on this server yet".to_string() } else { format!("nothing was filed. The backups on this server, newest first: {}. Ask again with \"latest\", a date, or a date and time from this list", seconds(&all)) });
+            }
+            let by_name = |b: &&backup::BackupListEntry| b.name.to_ascii_lowercase() == want || b.name.to_ascii_lowercase() == format!("{want}.zip");
+            let newest = want.is_empty() || ["latest", "newest", "last", "recent", "undo", "safety"].iter().any(|w| want.contains(w));
+            let chosen = if newest {
+                all.first()
+            } else {
+                let at = want.trim_end_matches("utc").trim().replace('t', " ");
+                all.iter()
+                    .find(by_name)
+                    .or_else(|| all.iter().find(|b| backup_day(&b.name).as_deref() == Some(want.as_str())))
+                    .or_else(|| all.iter().find(|b| want.contains(':') && stamp(b).contains(&at)))
+            };
+            let Some(b) = chosen else {
+                return Err(if undo {
+                    "there is no safety copy to go back to: no restore has been done on this server".to_string()
+                } else if all.is_empty() {
+                    "there are no backups on this server yet".to_string()
+                } else {
+                    format!("there is no backup from {want}. The newest are: {}. Ask for \"latest\" or give a date, or a date and time, from this list", seconds(&all))
+                });
+            };
+            Ok(json!({"kind": "restore_backup", "backup": b.name, "requested_by": requester}))
+        }
+        other => Err(format!("kind must be joiner, leaver, restore, restore_backup, export, erase, retention, provider, patch, update or sign_in, not '{other}'")),
     }
 }
 
@@ -341,6 +371,7 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
             Ok(Plan { title: "Turn on company sign-in?".to_string(), summary: s.summary, yes: s.yes, hold: false, steps })
         }
         "update" => plan_update(ctx),
+        "restore_backup" => plan_restore_backup(ctx, p),
         _ => Err("unknown change".to_string()),
     }
 }
@@ -688,6 +719,91 @@ fn apply_update(ctx: &Ctx, plan: &Plan, entry: Value) -> Result<String, String> 
     step("try", Ok(format!("Trying version {version} on a copy of your recent tasks. It takes a few minutes; I will say here how it went, installed or held back with the reason")))
 }
 
+/// The backups an administrator can restore, newest first. The safety copies a restore leaves are not among them.
+fn restorable(root: &Config, kind: &str) -> Vec<backup::BackupListEntry> {
+    let dir = backup::load_backup_config(&root.data_dir).effective_local_dir(&root.data_dir);
+    backup::list_backups(&dir).into_iter().filter(|b| b.kind == kind).collect()
+}
+
+/// "2026-12-08 02:00 UTC": when a backup was taken.
+fn when(b: &backup::BackupListEntry) -> String {
+    match b.created_at_utc.as_deref() {
+        Some(t) if t.len() >= 16 => format!("{} UTC", t[..16].replace('T', " ")),
+        _ => date(b.modified_ms),
+    }
+}
+
+/// "2026-12-08 02:00:03": the second a backup was taken (what a person or the agent can ask for).
+fn stamp(b: &backup::BackupListEntry) -> String {
+    match b.created_at_utc.as_deref() {
+        Some(t) if t.len() >= 19 => t[..19].replace('T', " "),
+        _ => date(b.modified_ms),
+    }
+}
+
+/// The date (UTC) a backup's file name carries, as 2026-12-08.
+fn backup_day(name: &str) -> Option<String> {
+    let d = name.strip_prefix("ergon-backup-")?.get(..8)?;
+    Some(format!("{}-{}-{}", &d[..4], &d[4..6], &d[6..8]))
+}
+
+/// "Restore last night's backup": everything goes back to how it was when the backup was taken, after a safety copy.
+fn plan_restore_backup(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
+    let name = text(p, "backup");
+    let b = restorable(ctx.root, "backup").into_iter().chain(restorable(ctx.root, "pre_restore")).find(|b| b.name == name).ok_or("that backup is not on this server any more")?;
+    let taken = when(&b);
+    // Only the text changes when a new backup lands between the ask and the yes, never the step ids the yes is checked against.
+    let others: Vec<String> = restorable(ctx.root, &b.kind).iter().filter(|o| o.name != b.name).take(6).map(|o| format!("{} UTC", stamp(o))).collect();
+    let others = if others.is_empty() { String::new() } else { format!(". Other backups you can ask for instead, by date and time: {}", others.join("; ")) };
+    let (title, summary) = if b.kind == "pre_restore" {
+        (format!("Undo the last restore, back to how things were at {taken}?"), format!("Undo the last restore: back to how things were at {taken}"))
+    } else {
+        (format!("Restore the backup from {taken}?"), format!("Restore the backup from {taken}"))
+    };
+    Ok(Plan {
+        title,
+        summary,
+        yes: "Restore it".to_string(),
+        hold: false,
+        steps: vec![
+            Step { id: "safety", text: "First save a safety copy of everything as it is now, in the backups folder, so this can be undone".to_string(), later: false },
+            Step { id: "restore", text: format!("Put everything back as it was at {taken}: files, accounts, settings and records. Whatever was made or changed since then is replaced, and accounts made since are removed, so those people can no longer sign in"), later: false },
+            Step { id: "left", text: format!("The backups themselves and the downloaded add-ons (voice, the document reader, the memory model) are not touched{others}"), later: true },
+        ],
+    })
+}
+
+fn apply_restore_backup(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    if crate::RUNS_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        return Err("tasks are still running. Ask again once they have finished, so none of them is cut off half way".to_string());
+    }
+    let name = text(p, "backup");
+    let dir = backup::load_backup_config(&ctx.root.data_dir).effective_local_dir(&ctx.root.data_dir);
+    let zip = backup::resolve_confined_backup_path(&dir, &name)?;
+    let done = restore_from_backup(&zip, &ctx.root.data_dir, true).map_err(|e| crate::watch::plain_restore_failure(&e)).map(|s| {
+        let safety = s.pre_restore_snapshot.map(|n| format!(" A safety copy of what was there before is in the backups folder as {n}.")).unwrap_or_default();
+        format!("Put {} files back from the backup {name}.{safety}", s.restored_files)
+    });
+    finish(ctx, entry, plan, vec![("restore", done)], json!({"backup": name}))
+}
+
+/// The one way a backup is restored for a person who asked for it (the screen, the agent and `ergon restore`):
+/// restore it, take out again everyone erased since, and tell Box Health how it went. Not told: a refusal to
+/// overwrite data without `force`, which is no restore that failed.
+pub fn restore_from_backup(archive: &Path, data_dir: &Path, force: bool) -> Result<backup::RestoreSummary, String> {
+    let done = backup::restore_backup(archive, data_dir, force);
+    let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match &done {
+        Ok(s) => {
+            replay_erasures(data_dir);
+            crate::watch::note_restore(data_dir, &name, Ok((s.restored_files, s.total_bytes)));
+        }
+        Err(e) if !force && e.contains("pass --force") => {}
+        Err(e) => crate::watch::note_restore(data_dir, &name, Err(e)),
+    }
+    done
+}
+
 /// Parks one change for approval in the asking administrator's own list.
 pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input: &Value, thread_id: &str) -> Result<Value, String> {
     if !ctx.auth.has_users() {
@@ -768,6 +884,7 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "provider" => apply_provider(ctx, approver_person_id, payload, &plan, base),
         "sign_in" => crate::company_sign_in::apply(ctx.auth, ctx.root, payload).and_then(|m| finish(ctx, base, &plan, vec![("turn_on", Ok(m))], json!({}))),
         "update" => apply_update(ctx, &plan, base),
+        "restore_backup" => apply_restore_backup(ctx, payload, &plan, base),
         _ => Err("unknown change".to_string()),
     };
     outcome.unwrap_or_else(|e| format!("Nothing was changed: {e}."))

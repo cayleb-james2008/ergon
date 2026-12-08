@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { DatabaseBackup, Download } from "lucide-react";
+import { DatabaseBackup, Download, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { call } from "@/lib/api";
 
 type BackupEntry = { name: string; size_bytes: number; created_at_utc?: string; modified_ms?: number };
+/** A restore waiting for the admin's yes: the checklist Ergon will follow, exactly (the same one the agent files). */
+type Pending = { decision_id: string; summary: string; steps: { id: string; text: string; later: boolean }[] };
 type BackupsPayload = {
   config: { enabled: boolean; interval_hours: number; retention_count: number; effective_local_dir?: string };
   state: { last_run_ms?: number | null; last_backup_name?: string | null; last_error?: string | null };
@@ -13,10 +15,11 @@ type BackupsPayload = {
 
 const mb = (n: number) => `${(n / 1_048_576).toFixed(n > 10_485_760 ? 0 : 1)} MB`;
 
-/** Admin only: one switch for daily backups, a "Back up now" button, and the newest copies to download. */
+/** Admin only: one switch for daily backups, a "Back up now" button, and the newest copies to download or put back. */
 export function BackupsPanel() {
   const [data, setData] = useState<BackupsPayload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
 
   const load = useCallback(async () => {
     const res = await call<BackupsPayload>("/api/backups");
@@ -37,6 +40,27 @@ export function BackupsPanel() {
     } else {
       toast.error(res.error || "The backup did not finish.");
     }
+  };
+
+  // The same request "restore last night's backup" files in chat: nothing changes until the yes on this checklist.
+  const restore = async (name: string) => {
+    setBusy(true);
+    const res = await call<Pending>("/api/management/it/changes", { method: "POST", body: { kind: "restore_backup", backup: name } });
+    setBusy(false);
+    if (res.ok) setPending(res.data);
+    else toast.error(res.error || "Could not prepare that.");
+  };
+
+  const settle = async (yes: boolean) => {
+    if (!pending) return;
+    setBusy(true);
+    const res = await call<{ outcome?: string }>(`/api/decisions/${encodeURIComponent(pending.decision_id)}/${yes ? "approve" : "deny"}`, { method: "POST" });
+    setBusy(false);
+    setPending(null);
+    const outcome = res.ok ? res.data.outcome || "" : res.error || "";
+    if (yes && res.ok && outcome.startsWith("Done")) toast.success("Restored. Everything is back as it was in that backup.");
+    else if (yes) toast.error(outcome || "The restore did not go through.");
+    await load();
   };
 
   const setDaily = async (enabled: boolean) => {
@@ -98,6 +122,16 @@ export function BackupsPanel() {
                 <span className="min-w-0 truncate font-mono text-xs text-ink">{b.name}</span>
                 <span className="flex items-center gap-2 text-xs text-ink-2">
                   {mb(b.size_bytes)}
+                  <button
+                    type="button"
+                    className="inline-flex min-h-6 items-center gap-1 px-1 text-ink underline-offset-2 hover:underline disabled:opacity-50"
+                    onClick={() => void restore(b.name)}
+                    disabled={busy || !!pending}
+                    aria-label={`Restore ${b.name}`}
+                  >
+                    <RotateCcw className="size-3" strokeWidth={1.5} aria-hidden="true" />
+                    Restore
+                  </button>
                   <a
                     className="inline-flex min-h-6 items-center gap-1 px-1 text-ink underline-offset-2 hover:underline"
                     href={`/api/backups/download?name=${encodeURIComponent(b.name)}`}
@@ -111,6 +145,24 @@ export function BackupsPanel() {
               </li>
             ))}
           </ul>
+        )}
+        {pending && (
+          <div className="flex flex-col gap-2 rounded-lg border border-hairline bg-surface p-3" data-testid="backups-restore">
+            <span className="text-sm font-medium text-ink">{pending.summary}</span>
+            <p className="text-xs text-ink-2">{pending.steps.find((x) => x.id === "restore")?.text}</p>
+            <details className="text-xs text-ink-2">
+              <summary className="cursor-pointer text-ink">What else happens</summary>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {pending.steps.filter((x) => x.id !== "restore").map((x) => (
+                  <li key={x.id}>{x.later ? "Left as it is: " : "✓ "}{x.text}</li>
+                ))}
+              </ul>
+            </details>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" loading={busy} onClick={() => void settle(true)}>Yes, restore it</Button>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void settle(false)}>Not now</Button>
+            </div>
+          </div>
         )}
         <p className="text-xs text-ink-3">
           Backups stay on the server's own disk until you download them. Keep a copy somewhere else too.
