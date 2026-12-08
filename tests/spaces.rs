@@ -540,6 +540,35 @@ fn everyone_in_a_space_can_see_which_agent_is_on_which_file_and_what_it_was_aske
     assert_eq!(before("plan.md").body, "plan", "after the run the newest change still says what it was before");
 }
 
+#[test]
+fn someone_opening_the_space_mid_write_never_makes_an_agents_change_nobodys() {
+    let (env, addr) = start("midwrite");
+    let c = people(addr);
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Mid", "folder": "Spaces/mid", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/mid");
+    std::fs::write(folder.join("old.md"), "old").unwrap();
+    let root = env.cfg.data_dir.clone();
+    let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+    // A save, a move and a delete, each looked at by someone opening the space at the worst moment: after the change is on
+    // disk and before the agent's own hook has said so.
+    let (new, from, to) = (folder.join("dock4.md"), folder.join("old.md"), folder.join("moved.md"));
+    ergon_rs::space_files::guard_write(&new, b"dock 4").unwrap();
+    std::fs::write(&new, "dock 4").unwrap();
+    state(addr, &c.host, &id);
+    ergon_rs::space_files::wrote(&new, b"dock 4");
+    ergon_rs::space_files::claim(&from);
+    ergon_rs::space_files::claim(&to);
+    std::fs::rename(&from, &to).unwrap();
+    state(addr, &c.host, &id);
+    drop(guard);
+    let s = state(addr, &c.host, &id);
+    let changes = s["changes"].as_array().unwrap();
+    for path in ["dock4.md", "moved.md"] {
+        let ch = changes.iter().find(|ch| ch["path"] == path).unwrap_or_else(|| panic!("{path} not recorded: {changes:?}"));
+        assert_eq!(ch["by"], c.ids[2].as_str(), "{path}: the agent's change is named as the agent's, not recorded as nobody's: {ch}");
+    }
+}
+
 /// Opens the stream every window holds open and passes on each "space changed" it hears (with the space it is about).
 fn listen(addr: SocketAddr, cookie: &str) -> std::sync::mpsc::Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel();

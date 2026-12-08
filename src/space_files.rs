@@ -369,6 +369,26 @@ pub fn read_only_files(sdir: &Path) -> Vec<String> {
 /// last looked at it.
 pub fn guard_write(full: &Path, bytes: &[u8]) -> Result<(), String> {
     refuse_if_read_only(full, "changed")?;
+    let allowed = unheld(full, bytes);
+    if allowed.is_ok() {
+        claim(full);
+    }
+    allowed
+}
+
+/// The file is this agent's from here on: a look at the folder while the change is being made (someone opening the
+/// space) must not record it as someone else's. Called just before the change, so it is never later than the change.
+pub fn claim(full: &Path) {
+    CURRENT.with(|c| {
+        if let Some(run) = c.borrow().as_ref() {
+            if let Some(rel) = rel_in(run, full) {
+                run.touched.lock().unwrap_or_else(|p| p.into_inner()).insert(rel);
+            }
+        }
+    });
+}
+
+fn unheld(full: &Path, bytes: &[u8]) -> Result<(), String> {
     CURRENT.with(|c| {
         let Some(run) = c.borrow().as_ref().cloned() else { return Ok(()) };
         let Some(rel) = rel_in(&run, full) else { return Ok(()) };

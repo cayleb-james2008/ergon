@@ -1607,6 +1607,8 @@ fn execute_tool_with_scope(
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("move_file mkdir: {e}"))?;
             }
+            crate::space_files::claim(&src);
+            crate::space_files::claim(&dst);
             std::fs::rename(&src, &dst)
                 .map_err(|e| format!("move_file {from} -> {to}: {e}"))?;
             Ok(format!("moved {from} to {to}"))
@@ -2300,6 +2302,7 @@ pub fn execute_tool_full(
                     Ok(Some(_))
                 );
             if restorable {
+                crate::space_files::claim(&full);
                 std::fs::remove_file(&full).map_err(|e| format!("delete_file: {rel}: {e}"))?;
                 return Ok(format!(
                     "deleted {rel}. Your person can put it back with the Undo button in this chat."
