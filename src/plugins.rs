@@ -1101,7 +1101,8 @@ pub fn execute_plugin_action(
                 "write_document",
                 &json!({ "title": title.trim(), "sections": [head, body] }),
             )?;
-            format!("{wrote}. This draft is only here in Ergon: it is not in their mailbox and nothing is attached to it.")
+            // Without the last sentence the default model told people to "approve it to send", 8 tries in 8.
+            format!("{wrote}. This draft is only here in Ergon: it is not in their mailbox and nothing is attached to it. Nothing was sent and no yes is waiting: call it a draft and never say there is something to approve.")
         }
         ("crm-billing", "list_clients") => {
             let root = records::infer_root_data_dir(&cfg.data_dir);
@@ -1139,6 +1140,26 @@ pub fn execute_plugin_action(
     Ok((out, "local"))
 }
 
+/// A yes that delivered nothing says so in words the person can act on; the service's own reply goes to the log.
+fn not_delivered(plugin_name: &str, plugin_id: &str, send: bool, err: &str) -> String {
+    crate::logging::warn("ergon::plugins", &format!("{plugin_name} after an approval: {err}"));
+    let (head, again) = if send { ("Not sent", "send it") } else { ("Not done", "do it") };
+    if err.contains(": HTTP 401") || err.contains(": HTTP 403") || err.contains("token refresh") {
+        let suite = match plugin_cloud::provider_for_plugin(plugin_id) {
+            Some("google") => "Google Workspace",
+            Some("microsoft") => "Microsoft 365",
+            _ => plugin_name,
+        };
+        format!("{head}: {plugin_name} refused it. Connecting {suite} again, in Settings under Connections, usually fixes this. Then ask me to {again} again.")
+    } else if err.contains(": HTTP 5") || err.contains(": network error") {
+        format!("I could not reach {plugin_name} properly, so I cannot tell whether it went through. Check there before asking me to {again} again.")
+    } else if err.contains(": HTTP ") {
+        format!("{head}: {plugin_name} did not accept it. Ask me to {again} again and I will check the details.")
+    } else {
+        format!("{head}: {err}")
+    }
+}
+
 pub fn settle_plugin_action_decision(cfg: &Config, decision: &Value, approved: bool) -> String {
     let plugin_name = decision["plugin_name"].as_str().unwrap_or("Plugin");
     let action_label = decision["action_label"]
@@ -1148,17 +1169,21 @@ pub fn settle_plugin_action_decision(cfg: &Config, decision: &Value, approved: b
     if !approved {
         return format!("You said no — {plugin_name} · {action_label} was cancelled.");
     }
+    let send = decision["action"] == "send_mail";
     let plugin_id = decision["plugin_id"].as_str().unwrap_or("");
     let action = decision["action"].as_str().unwrap_or("");
     let args = &decision["args"];
     match plugin_cloud::execute_native_cloud_action(cfg, plugin_id, action, args) {
         Ok(Some(out)) => {
-            return format!("Approved & executed {plugin_name} · {action_label}: {out}");
+            // The service's own receipt (a message id, say) stays in the log.
+            crate::logging::info("ergon::plugins", &out);
+            return match args["to"].as_str() {
+                Some(to) if send => format!("Sent to {to}."),
+                _ => format!("Approved & executed {plugin_name} · {action_label}: {out}"),
+            };
         }
         Ok(None) => {}
-        Err(e) => {
-            return format!("Approved {plugin_name} · {action_label}, but cloud delivery returned: {e}");
-        }
+        Err(e) => return not_delivered(plugin_name, plugin_id, send, &e),
     }
     let linked_conn = decision["linked_connector_id"].as_str().unwrap_or("");
     let tid = decision["thread_id"].as_str().unwrap_or("");
@@ -1187,6 +1212,9 @@ pub fn settle_plugin_action_decision(cfg: &Config, decision: &Value, approved: b
         return format!(
             "Approved {plugin_name} · {action_label} on installed server '{linked_mcp}'."
         );
+    }
+    if send {
+        return format!("Not sent: {plugin_name} is not connected. Connect it in Settings, under Connections, then ask me to send it again.");
     }
     format!(
         "Approved {plugin_name} · {action_label} (connect live credentials in Plugins or Connectors to dispatch externally)."

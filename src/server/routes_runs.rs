@@ -22,10 +22,10 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             let ended = decisions
                 .iter()
                 .find(|d| d["id"] == card["decision_id"])
-                .and_then(|d| d["status"].as_str())
-                .filter(|status| *status != "pending");
-            if let Some(status) = ended {
-                card["status"] = json!(status);
+                .and_then(|d| Some((d["status"].as_str()?, d["outcome"].as_str().unwrap_or(""))))
+                .filter(|(status, _)| *status != "pending");
+            if let Some((status, outcome)) = ended {
+                card["status"] = json!(card_end(status, outcome));
             }
         }
     }
@@ -1200,6 +1200,13 @@ pub(super) fn try_route_runs_and_chat(
                 Some(note) => format!("{message}\n\n{note}"),
                 None => message,
             };
+            // A browser sends a cut-off request again by itself: after a restart the first copy is already being resumed.
+            // shortcut: a resend that lands after that run has finished still runs again; give each send an id if that is seen.
+            let asked_in = parsed["thread_id"].as_str().unwrap_or("");
+            let resuming = |r: &live_runs::PersistedLiveRun| r.status == "resuming" && r.person_id == person.id && r.task == message && (asked_in.is_empty() || r.thread_id == asked_in);
+            if let Some(run) = live_runs::load_all(&state.cfg.data_dir).into_iter().find(resuming) {
+                return Some(respond_json(stream, 202, &json!({"ok": true, "run_id": run.run_id, "thread_id": run.thread_id, "queued": true})));
+            }
             // The user's words are recorded FIRST, before any failure
             // path: a refused or failed run must never silently lose
             // the task the person typed (the no-key path used to drop
@@ -1897,11 +1904,7 @@ pub(super) fn try_route_runs_and_chat(
                                 Ok(v) => v,
                                 Err((code, msg)) => return Some(respond_err(stream, code, &msg)),
                             };
-                            *status = if approve {
-                                "approved".to_string()
-                            } else {
-                                "denied".to_string()
-                            };
+                            *status = card_end(if approve { "approved" } else { "denied" }, &out).to_string();
                             outcome_msg = Some(out);
                         }
                         "revise" | "dismiss" => {

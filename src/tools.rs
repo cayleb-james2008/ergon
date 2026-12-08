@@ -2831,8 +2831,10 @@ pub fn execute_tool_full(
                 });
             }
             if matches!(action, "run" | "read_file" | "write_file" | "find_files" | "put_file") && !pc_work_may_run(cfg, action, args) {
+                // A search names what is looked for; it has no program, which read as " null".
                 let what = args["path"]
                     .as_str()
+                    .or_else(|| args["query"].as_str())
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("{} {}", args["program"].as_str().unwrap_or(""), args["args"]));
                 let verb = match action {

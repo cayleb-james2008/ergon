@@ -3805,6 +3805,35 @@ fn a_run_waiting_on_a_decision_is_not_finished_in_the_brief() {
     assert_eq!(v["stopped"], json!([]), "{brief}");
 }
 
+/// A person keeps one chat for everything: a question still open holds the job that asked it, not the rest.
+#[test]
+fn an_open_question_holds_only_the_job_that_asked_it() {
+    let root = test_root("e4_one_chat");
+    let stub = start_stub_model(vec![
+        json!({"tool": "write_document", "args": {"title": "Before", "sections": ["a"]}}).to_string(),
+        json!({"done": true, "summary": "Before is written."}).to_string(),
+        json!({"tool": "delete_file", "args": {"path": "old.txt"}}).to_string(),
+        json!({"done": true, "summary": "The deletion of old.txt is waiting for your approval."}).to_string(),
+        json!({"tool": "write_document", "args": {"title": "After", "sections": ["b"]}}).to_string(),
+        json!({"done": true, "summary": "After is written."}).to_string(),
+    ]);
+    let cfg = test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port));
+    use_strict_workspace(&cfg);
+    std::fs::write(cfg.workspace_dir.join("old.txt"), "old").unwrap();
+    let port = start_app(cfg);
+    let (status, body) = chat(port, "Write the first document");
+    assert_eq!(status, 200, "{body}");
+    let tid = serde_json::from_str::<Value>(&body).unwrap()["id"].clone();
+    for ask in ["Delete old.txt", "Write the second document"] {
+        let (status, body) = http(port, "POST", "/api/chat", Some(&json!({"message": ask, "thread_id": tid}).to_string()));
+        assert_eq!(status, 200, "{body}");
+    }
+    let (_, brief) = http(port, "GET", "/api/brief", None);
+    let v: Value = serde_json::from_str(&brief).unwrap();
+    let tasks: Vec<&str> = v["finished"].as_array().unwrap().iter().filter_map(|f| f["task"].as_str()).collect();
+    assert_eq!(tasks, ["Write the second document", "Write the first document"], "{brief}");
+}
+
 /// Starts a server with an explicit gate token and extra allowed Host names
 /// (the env-driven `serve` passes these through `ERGON_ALLOWED_HOSTS`).
 fn start_app_hosts(cfg: Config, gate: Option<&str>, hosts: Vec<String>) -> u16 {

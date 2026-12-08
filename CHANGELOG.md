@@ -6,18 +6,42 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Added
 - **Ergon can fix its own small bugs.** When a person or an agent reports a small problem in Ergon and an administrator says yes, the report leaves the box as a short note with no company text. In the project's checks, a maintainer agent reads the note, writes the smallest fix and a test for it, runs every check, merges it, runs the real-AI check on the merged code, and only then publishes a release that every box's updater offers. If the real-AI check goes red twice, the change is taken back and nothing is released. It refuses anything that touches approvals, sign-in, backups, updates, the audit trail or other safety rules, anything that asks to loosen one, and anything over six files or 150 lines; it ships at most ten fixes a day, and setting the project variable `ERGON_MAINTAINER` to `off` stops it at once. Rust fixes only for now (it cannot rebuild the screens). Proof and limits: `evidence/maintainer/README.md`, `docs/SELF-IMPROVEMENT.md`.
-- **Fewer "waiting" lines**: when you say no, the chat now says the question is closed and nothing is waiting, so a later answer no longer counts it. A fresh install takes the app list silently, and later updates that only reword an app apply by themselves; only updates that change what an app can do wait for an administrator. A summary card that said it was waiting for your approval now says "Not sent" or "Approved" once you have answered.
-- Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
-- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
-
-### Changed
-- **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
-- **It remembers a dead end:** when one tool keeps failing on a job and the answer says something was left undone, your assistant keeps a short note of it (just for you) and reads it next time. A search or a file that simply was not there does not count. The most repeated notes come first, only two are shown, and a job that hits the same one in three runs is told to leave it at once.
 
 ### Fixed
-- **A busy AI means a short wait, not a failure**: a request the service turns away gives its place back and stands in line again, the line narrows right away to what the service is taking, and you see that yours is waiting. Before, a crowd on one key could be told "the AI is busy" after a dozen tries.
+- **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
+
+## 0.51.9 - 2026-12-07
+
+### Added
+- **Computer use reaches more apps.** Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
+- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
+- **Your chats are in the sidebar**: Chat opens a list of them; Pinned and Spaces fold away, and built-in items can be pinned.
+- **A figure, invoice number or status the run never saw is flagged**, and a card that carries a warning says so in its summary line.
+
+### Changed
+- **It remembers a dead end:** when one tool keeps failing on a job and the answer says something was left undone, your assistant keeps a short note of it (just for you) and reads it next time. A search or a file that simply was not there does not count. The most repeated notes come first, only two are shown, and a job that hits the same one in three runs is told to leave it at once.
+- **Settings** folds account and device into one summary line.
+- **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
+- **Website is a Library app** that a company's preset adds, instead of a part of the Workspace panel.
+- **Today's header** is a city skyline that follows the time of day.
+- **A vague request** gets one short "which one?" question instead of a long search.
+
+### Fixed
 - **Idea tests stay private until your yes**: while you decide, nothing about the ideas you tried reaches company lessons, memory, goals, the playbook or a colleague's agent. After your yes only the winning idea is shared.
+- **A summary card stops saying "waiting"** once you have answered.
+- **Fewer "waiting" lines**: when you say no, the chat now says the question is closed and nothing is waiting, so a later answer no longer counts it. Updates that only reword an app already in your list apply by themselves; new apps and anything that changes what an app can do wait for an administrator.
+- **A busy AI means a short wait, not a failure**: a request the service turns away gives its place back and stands in line again, the line narrows right away to what the service is taking, and you see that yours is waiting. Before, a crowd on one key could be told "the AI is busy" after a dozen tries.
+- **A restart or a dropped connection in the middle of a request**: the app waits and shows the answer, instead of telling you to send it again, and the request no longer runs twice.
+- **An approved email that did not go says "Not sent"** and what to do about it, on the card and in the chat, instead of showing "Approved" with the mail service's own error under it. One that did go says who it went to.
+- **No more "approve it to send" with nothing to approve**: with sending switched off the agent calls the email a draft; with sending on it asks for your yes right away. An email written with no email connected is called a draft too.
+- **Approval cards say who it goes to and what it says**, and an approval answered on Today or on a phone stops waiting everywhere.
+- **Today**: one unanswered question no longer empties "Done for you", finished work reads as words, and a suggestion says its piece once.
+- **Plain words**: the line under an answer names the app (for example "Outlook Mail"), a question about searching your computer names what it is looking for, the working line says only what is about to happen, the company brain shows what was imported rather than a technical label, and app list updates count the apps that only changed wording instead of listing each one.
+- **A call no longer takes room noise as something you said.**
+- **A batch of steps the model sends at once runs** instead of failing.
+- **A half-copied setup code** says to copy it again, wherever it was cut.
 - **A winner's playbook entry stays about the winner**: only the first sentence of the goal is kept, after a model packed the other ideas' numbers into it.
 
 ## 0.51.8 - 2026-12-07

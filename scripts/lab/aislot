@@ -1,0 +1,64 @@
+#!/bin/sh
+# At most two real-model runs at a time on this computer, first come first served:
+#   scripts/lab/aislot python3 proof.py        scripts/lab/aislot --status
+[ $# -gt 0 ] || { echo "usage: aislot COMMAND [ARGS...] | aislot --status" >&2; exit 2; }
+dir=${AI_SLOT_DIR:-/tmp/ergon-ai-slots}
+slots=${AI_SLOTS:-2}
+(umask 077; mkdir -p "$dir")
+
+holders() {
+  i=1
+  while [ "$i" -le "$slots" ]; do
+    [ -e "$dir/slot$i" ] && ! flock -n "$dir/slot$i" true && echo "  slot$i: $(cat "$dir/slot$i.who" 2>/dev/null)"
+    i=$((i + 1))
+  done
+}
+# One ticket per waiter, named so they sort by arrival. A ticket whose process is gone is thrown away.
+waiting() {
+  for t in "$dir"/wait.*; do
+    [ -e "$t" ] || continue
+    if kill -0 "${t##*.}" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
+  done
+}
+
+if [ "$1" = --status ]; then
+  echo "holding:"; holders
+  echo "waiting:"; for t in $(waiting); do echo "  $(cat "$t" 2>/dev/null)"; done
+  exit 0
+fi
+
+me="pid $$ in $PWD: $*"
+ticket="$dir/wait.$(date +%s%N).$$"
+echo "$me" > "$ticket"
+trap 'rm -f "$ticket"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+began=$(date +%s)
+told=
+while :; do
+  # Only the longest waiting ticket may take a slot. The lock is on fd 9 and goes when this shell does.
+  if [ "$(waiting | head -n 1)" = "$ticket" ]; then
+    i=1
+    while [ "$i" -le "$slots" ]; do
+      exec 9>> "$dir/slot$i"
+      flock -n 9 && break 2
+      i=$((i + 1))
+    done
+    exec 9>&-
+  fi
+  waited=$(($(date +%s) - began))
+  if [ "$waited" -ge "${AI_SLOT_WAIT:-3600}" ]; then
+    echo "aislot: gave up after ${waited}s; held by:" >&2; holders >&2; exit 75
+  fi
+  if [ -z "$told" ] && [ "$waited" -ge 30 ]; then
+    echo "aislot: still waiting; held by:" >&2; holders >&2; told=1
+  fi
+  sleep "${AI_SLOT_POLL:-2}"
+done
+echo "$me (since $(date +%H:%M:%S))" > "$dir/slot$i.who"
+rm -f "$ticket"
+trap - EXIT INT TERM HUP
+# 9>&-: something the command leaves running must not keep the slot.
+"$@" 9>&-
+status=$?
+exit "$status"
