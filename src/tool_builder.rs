@@ -61,6 +61,17 @@ fn parse_string_vec(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// An id-shaped name ("meeting_notes_to_actions") shown to a person reads as words ("Meeting notes to actions"); the id is the same either way.
+fn plain_name(name: &str) -> String {
+    let id_shaped = name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    if !id_shaped || !name.contains(['_', '-']) {
+        return name.to_string();
+    }
+    let words = name.replace(['_', '-'], " ");
+    let mut c = words.trim().chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 fn clean_text(s: &str, cap: usize) -> String {
     let flat: String = s
         .replace(['\n', '\r'], " ")
@@ -565,7 +576,7 @@ pub fn stage_tool(
     source: String,
     tests: Vec<ToolTestCase>,
 ) -> Result<ToolPackage, String> {
-    let clean_name = clean_text(name, 80);
+    let clean_name = plain_name(&clean_text(name, 80));
     if clean_name.is_empty() {
         return Err("tool name cannot be empty".to_string());
     }
@@ -790,6 +801,15 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn a_code_name_reads_as_words_and_keeps_its_id() {
+        assert_eq!(plain_name("meeting_notes_to_actions"), "Meeting notes to actions");
+        assert_eq!(plain_name("Word Counter"), "Word Counter");
+        assert_eq!(plain_name("order-quote-builder"), "Order quote builder");
+        assert_eq!(plain_name("Q4-report"), "Q4-report");
+        assert_eq!(slugify(&plain_name("meeting_notes_to_actions")), slugify("meeting_notes_to_actions"));
+    }
 
     #[test]
     fn sample_files_given_as_a_list_are_not_dropped() {
