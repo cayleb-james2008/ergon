@@ -17,7 +17,7 @@ const app = http.createServer((req, res) => {
 await new Promise((r) => app.listen(0, "127.0.0.1", r));
 const route = `http://127.0.0.1:${app.address().port}/api/receive`;
 const { BASE, stop, checks, step, open, shot, signIn } = await company("groups", "groups-model.mjs", { ERGON_ALLOW_LOCAL_CONNECTORS: "1" });
-const LONG = process.env.E2E_MODEL_KEY_FILE ? 900000 : 60000;
+const LONG = process.env.E2E_MODEL_KEY_FILE ? 480000 : 60000;
 const lines = (n) => `PO-${n}01 chairs 3, PO-${n}02 desks 4, PO-${n}03 lamps 5, PO-${n}04 shelves 6, PO-${n}05 mats 7`;
 const ask = (which, n) => `Please log ${which} delivery in our receiving app. Its address is ${route} and each line is posted with the fields po, item and qty: ${lines(n)}.`;
 const got = () => posts.map((b) => /PO-\d+/.exec(b)?.[0]);
