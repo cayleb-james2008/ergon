@@ -6,7 +6,7 @@
 // Needs: the Keycloak container from run.sh on KC_URL, `ergon` at ERGON_BIN, node + playwright (NODE_PATH).
 import fs from "node:fs";
 import path from "node:path";
-import { KC, OUT, checks, kc, launch, me, ok, shot, signIn, sleep, startErgon, totp } from "./lib.mjs";
+import { KC, OUT, checks, kc, launch, me, ok, shot, nextCode, signIn, sleep, startErgon, totp } from "./lib.mjs";
 
 const RECHECK_SECS = 3;
 const ergon = await startErgon();
@@ -56,7 +56,7 @@ const browser = await launch();
   await page.getByText("Invalid authenticator code").waitFor({ timeout: 10000 });
   await shot(page, "04-wrong-code-gets-nowhere");
   ok("MFA: the provider will not let a wrong one-time code through, and Ergon has no session", page.url().startsWith(KC) && (await me(page).catch(() => ({ authenticated: false }))).authenticated !== true);
-  await page.fill("#otp", totp(0));
+  await page.fill("#otp", await nextCode("alice"));
   await page.click("#kc-login");
   await page.waitForURL(`${BASE}/**`, { timeout: 15000 });
   await sleep(1500);
@@ -71,18 +71,18 @@ const browser = await launch();
 
 // 3. Roles follow the provider's groups, new people get accounts on first sign-in, and a promotion follows.
 {
-  const o = await signIn(browser, BASE, "olivia", "olivia-pass", { otpSteps: 0 });
+  const o = await signIn(browser, BASE, "olivia", "olivia-pass");
   const wo = await me(o.page);
   ok("A person in the office group signs in with the office role and a new account", wo.user?.role === "office" && o.askedForCode, JSON.stringify({ role: wo.user?.role, username: wo.user?.username }));
   await o.ctx.close();
-  const m = await signIn(browser, BASE, "mike", "mike-pass", { otpSteps: 0 });
+  const m = await signIn(browser, BASE, "mike", "mike-pass");
   const wm = await me(m.page);
   ok("A person in no group signs in as a team member", wm.user?.role === "member", wm.user?.role);
   await m.ctx.close();
   const users = await kc("GET", "/users?username=mike&exact=true");
   const groups = await kc("GET", "/groups?search=ergon-office");
   await kc("PUT", `/users/${users[0].id}/groups/${groups[0].id}`);
-  const m2 = await signIn(browser, BASE, "mike", "mike-pass", { otpSteps: 1, shots: "" });
+  const m2 = await signIn(browser, BASE, "mike", "mike-pass", { shots: "" });
   const wm2 = await me(m2.page);
   ok("Added to the office group at the provider, the next sign-in follows", wm2.user?.role === "office", wm2.user?.role);
   await m2.ctx.close();
@@ -90,7 +90,7 @@ const browser = await launch();
 
 // 4. An email the provider has not confirmed never gets in.
 {
-  const u = await signIn(browser, BASE, "ursula", "ursula-pass", { otpSteps: 0 });
+  const u = await signIn(browser, BASE, "ursula", "ursula-pass");
   await u.page.waitForURL(`${BASE}/**`, { timeout: 15000 });
   await u.page.getByText("not confirmed").waitFor({ timeout: 10000 });
   await shot(u.page, "06-unconfirmed-email-refused");
@@ -103,7 +103,7 @@ const browser = await launch();
 
 // 5. A leaver: turned off at the provider, signed out of Ergon within the check interval.
 {
-  const l = await signIn(browser, BASE, "leo", "leo-pass", { otpSteps: 0 });
+  const l = await signIn(browser, BASE, "leo", "leo-pass");
   const w1 = await me(l.page);
   ok("Leo signs in", w1.authenticated === true && w1.user.username.startsWith("leo"));
   await shot(l.page, "07-leo-signed-in");
