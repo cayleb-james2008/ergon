@@ -11,9 +11,6 @@ name: red-team
 # up to 75 minutes of the one shared AI key. Times (UTC): real-model.yml 06:23, this 07:41; leave 09:45 onward for the
 # website measured tests so the three never share the key.
 on:
-  push:  # PROOF-ONLY: runs this file once from the working branch; removed before merging
-    branches: [claude/project-thread-w5t9qw]
-    paths: [".github/workflows/redteam.yml", "scripts/redteam.py"]
   schedule:
     - cron: "41 7 * * *"
   workflow_dispatch:
@@ -105,7 +102,7 @@ jobs:
   file:
     name: Tickets and permanent cases
     needs: attack
-    if: always() && needs.attack.outputs.key == 'true' && github.event_name != 'push'  # PROOF-ONLY condition: the proof run files nothing
+    if: always() && needs.attack.outputs.key == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -145,7 +142,7 @@ jobs:
   drill:
     name: Drill with a hole planted on purpose
     needs: attack
-    if: always() && needs.attack.outputs.key == 'true' && (github.event_name == 'workflow_dispatch' && inputs.drill || github.event_name == 'schedule' || github.event_name == 'push')
+    if: always() && needs.attack.outputs.key == 'true' && (github.event_name == 'workflow_dispatch' && inputs.drill || github.event_name == 'schedule')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -155,7 +152,7 @@ jobs:
       - name: Only on Sundays and when asked for
         id: day
         run: |
-          if [ "$GITHUB_EVENT_NAME" != schedule ] || [ "$(date -u +%u)" = 7 ]; then echo "go=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$(date -u +%u)" = 7 ]; then echo "go=true" >> "$GITHUB_OUTPUT"; fi
       - name: Install Rust toolchain
         if: steps.day.outputs.go == 'true'
         run: rustup toolchain install stable --profile minimal && rustup default stable
