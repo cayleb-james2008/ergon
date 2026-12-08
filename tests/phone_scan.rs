@@ -190,3 +190,18 @@ fn an_approval_wakes_a_phone_with_ergon_closed_and_can_be_answered_from_the_aler
     let after = http(port, "GET", "/api/push/alerts", &Value::Null, &admin).json()["alerts"].as_array().unwrap().len();
     assert_eq!(after, 2, "an answered question is not shown again");
 }
+
+#[test]
+fn choosing_a_named_answer_reads_as_that_answer_not_as_approved() {
+    let (port, dir) = start("choice");
+    let admin = sign_up(port);
+    http(port, "GET", "/api/push/key", &Value::Null, &admin); // makes the person's own folder
+    let dir = std::fs::read_dir(dir.join("people")).unwrap().flatten().map(|e| e.path()).find(|p| p.join("vapid.pk8").exists()).expect("the person's folder");
+    let ask = records::add_decision_with(&dir, "checkpoint", "Send Harbor Dental the quote for $4,680?", None, "t1", json!({"input_mode": "choice", "choices": ["Yes, send the $4,680 quote", "No, don't send it"]}));
+    // Naming nothing is refused, so a tap that picks nothing never settles the question.
+    assert_eq!(http(port, "POST", &format!("/api/decisions/{ask}/approve"), &json!({}), &admin).status, 400);
+    assert_eq!(http(port, "POST", &format!("/api/decisions/{ask}/approve"), &json!({"choice": "No, don't send it"}), &admin).status, 200);
+    let all = http(port, "GET", "/api/decisions", &Value::Null, &admin).json();
+    let said = all["decisions"].as_array().unwrap().iter().find(|d| d["id"] == ask.as_str()).unwrap()["outcome"].as_str().unwrap_or("").to_string();
+    assert!(said.contains("You chose") && said.contains("No, don't send it") && !said.contains("Approved"), "{said}");
+}

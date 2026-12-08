@@ -14,6 +14,7 @@ use super::*;
 use crate::harness_memory::contains_secret_pattern;
 use crate::playbooks::contains_host_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, TryLockError};
 
 /// Targets that start like this are the improvers' own instructions.
 pub const PREFIX: &str = "writer:";
@@ -215,9 +216,6 @@ fn lessons(current: &str, train: &[&Situation], seen: &[Judged]) -> String {
     out + "\nWrite the improved instructions only."
 }
 
-/// Companies being looked at right now (a look takes minutes, and the loop comes round again).
-static RUNNING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-
 /// One look at the writer. Only when its own proposals keep failing replay, at most once a day and once every few days after a
 /// try: it writes with the current instructions on practice cases it may see, asks for better instructions, and tests them on the
 /// held-back ones. A pass is adopted by the company rule (no card), a miss is kept as "tested, did not help". Returns the proposal.
@@ -227,16 +225,14 @@ pub fn cycle(root: &Config, now: u64, defaults: &[(&str, &str)], run: Run) -> Op
     if total < MIN_PROPOSALS || failed * 3 < total {
         return None;
     }
-    {
-        let mut busy = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-        if busy.contains(&root.data_dir) {
-            return None;
-        }
-        busy.push(root.data_dir.clone());
-    }
-    let out = look(root, now, defaults, run, &current, failed, total);
-    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).retain(|d| *d != root.data_dir);
-    out
+    // A look takes minutes and the loop comes round again: a company already being looked at is skipped.
+    let running = crate::tools::path_lock(&dir(root).join("writer.run"));
+    let _one_look = match running.try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(TryLockError::WouldBlock) => return None,
+    };
+    look(root, now, defaults, run, &current, failed, total)
 }
 
 fn look(root: &Config, now: u64, defaults: &[(&str, &str)], run: Run, current: &str, failed: usize, total: usize) -> Option<String> {
@@ -250,7 +246,7 @@ fn look(root: &Config, now: u64, defaults: &[(&str, &str)], run: Run, current: &
     if train.is_empty() || held.len() < 2 {
         return None;
     }
-    locked(|| {
+    locked(root, || {
         let mut st = read(root, "state.json", json!({}));
         st["writer_looked"] = json!(now);
         write(root, "state.json", &st);
