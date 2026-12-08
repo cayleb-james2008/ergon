@@ -1197,6 +1197,8 @@ pub struct ChatMessage {
     pub typed: bool,
     /// A reply written after reading content from outside.
     pub outside: bool,
+    /// A reply written with idea test results in front of the model.
+    pub ideas: bool,
     /// In a shared space: the person who wrote this, or whose agent did.
     pub by: Option<String>,
 }
@@ -1213,6 +1215,7 @@ impl ChatMessage {
             swarm_id: None,
             typed: false,
             outside: false,
+            ideas: false,
             by: None,
         }
     }
@@ -1222,6 +1225,7 @@ impl ChatMessage {
             "by": self.by,
             "typed": self.typed,
             "outside": self.outside,
+            "ideas": self.ideas,
             "id": self.id,
             "role": self.role,
             "content": self.content,
@@ -1349,6 +1353,7 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
                     swarm_id,
                     typed: m["typed"].as_bool() == Some(true),
                     outside: m["outside"].as_bool() == Some(true),
+                    ideas: m["ideas"].as_bool() == Some(true),
                     by: m["by"].as_str().map(str::to_string),
                 });
             }
@@ -1738,6 +1743,7 @@ impl Store {
                 swarm_id,
                 typed: false,
                 outside: role == "assistant" && tripwire::read_outside(),
+                ideas: role == "assistant" && tripwire::saw_ideas(),
                 by: space_files::current_person(),
             });
             if t.messages.len() > MAX_LIVE_MESSAGES + 100 {
@@ -1778,13 +1784,22 @@ impl Store {
     /// Whether a reply that `history_json` would still show the model was
     /// written after reading outside content.
     pub fn history_read_outside(&self, thread_id: &str) -> bool {
+        self.recent_replies(thread_id, |m| m.outside)
+    }
+
+    /// The same for replies written with idea test results in front of the model.
+    pub fn history_saw_ideas(&self, thread_id: &str) -> bool {
+        self.recent_replies(thread_id, |m| m.ideas)
+    }
+
+    fn recent_replies(&self, thread_id: &str, is: impl Fn(&ChatMessage) -> bool) -> bool {
         self.threads.iter().find(|t| t.id == thread_id).is_some_and(|t| {
             t.messages
                 .iter()
                 .rev()
                 .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
                 .take(13)
-                .any(|m| m.outside)
+                .any(is)
         })
     }
 
@@ -2376,7 +2391,9 @@ fn system_prompt_for_session(
         let mut asked: Vec<Value> = records::load_decisions(&cfg.data_dir).into_iter().filter(|d| now.saturating_sub(d["ts"].as_u64().unwrap_or(0)) < 7 * 86_400_000).collect();
         asked.sort_by_key(|d| d["resolved_ts"].as_u64().or(d["ts"].as_u64()).unwrap_or(0));
         for d in asked.iter().rev().take(6) {
-            let what = truncate(d["summary"].as_str().unwrap_or(""), 120);
+            // A waiting idea test card is named, not quoted: its results are for the person.
+            let growth = d["status"] == "pending" && d["kind"].as_str().is_some_and(|k| k.starts_with("growth_"));
+            let what = if growth { "the idea test card".to_string() } else { truncate(d["summary"].as_str().unwrap_or(""), 120) };
             match d["status"].as_str() {
                 Some("approved") => today_line.push_str(&format!("\nYour person answered YES to \"{what}\": {}", truncate(d["outcome"].as_str().unwrap_or(""), 160))),
                 Some("denied") => today_line.push_str(&format!("\nYour person answered NO to \"{what}\": nothing was done, and it is NOT waiting any more")),
@@ -4435,6 +4452,7 @@ fn run_loop(
                 ledger.tools_seen.push_str(&result_text.to_lowercase());
             }
             credit_writes(ledger, cfg, &tool, &args, &result_text, dynamic_skills);
+            growth_engine::keep_private(&cfg.data_dir, &cfg.workspace_dir, &ledger.written);
             // A skill installed mid-run is callable from the very
             // next step (the dispatcher re-reads the suite) — so the
             // honesty gate must credit it too, or an honest run gets
@@ -5492,6 +5510,10 @@ fn run_agent_inner(
         provenance,
         secrets,
     });
+    // Results this chat's earlier replies or the person's private notes carry are in front of this run too.
+    if store.lock().unwrap().history_saw_ideas(thread_id) || std::fs::read_to_string(&cfg.memory_path).is_ok_and(|m| m.contains(growth_engine::NOTE_MARK)) {
+        tripwire::note_ideas();
+    }
     if let Some(words) = options.asked.as_deref().filter(|_| !from_pipeline && !is_resuming) {
         let read_before = store.lock().unwrap().history_read_outside(thread_id);
         tripwire::mark_asked(words, task, read_before);
@@ -6036,7 +6058,8 @@ fn run_agent_inner(
     for c in &loop_out.ui_cards {
         let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &assistant_msg_id, c);
     }
-    if thread_id != "main" && !summary.trim().is_empty() {
+    // Idea test results stay out of what later chats recall on their own.
+    if thread_id != "main" && !summary.trim().is_empty() && !tripwire::saw_ideas() {
         let digest = format!(
             "Sub-chat '{}' completed: {}",
             truncate(task, 120),

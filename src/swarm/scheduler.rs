@@ -54,6 +54,8 @@ pub struct SwarmHandle {
     pub root_data_dir: PathBuf,
     pub events: Option<RunEventBus>,
     pub tool_ctx: Option<ToolCtx>,
+    /// A run that had seen idea test results gave these helpers work.
+    idea_results: std::sync::atomic::AtomicBool,
     inner: (Mutex<SwarmRuntimeState>, Condvar),
 }
 
@@ -179,6 +181,7 @@ pub fn open_or_create_swarm(
         root_data_dir: root_data_dir.to_path_buf(),
         events,
         tool_ctx,
+        idea_results: Default::default(),
         inner: (
             Mutex::new(SwarmRuntimeState {
                 meta,
@@ -1066,6 +1069,7 @@ impl SwarmHandle {
                             handle.emit_member_state(&name, ws);
                         }
 
+                        crate::growth_engine::worker_saw(handle.idea_results.load(std::sync::atomic::Ordering::SeqCst));
                         let mut turn_cfg = handle.base_cfg.clone();
                         if !member_snap.workspace_path.is_empty() {
                             turn_cfg.workspace_dir = PathBuf::from(&member_snap.workspace_path);
@@ -1815,6 +1819,9 @@ fn execute_swarm_tool_inner(
         events.cloned(),
         Some(ctx.clone()),
     )?;
+    if crate::growth_engine::saw_results() {
+        handle.idea_results.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 
     match name {
         "swarm" => {

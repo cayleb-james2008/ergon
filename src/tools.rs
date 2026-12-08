@@ -1700,7 +1700,11 @@ fn execute_tool_with_scope(
                 .or_else(|| args["content"].as_str())
                 .or_else(|| args["text"].as_str())
                 .ok_or("update_memory needs args.note")?;
-            skills::update_memory(cfg, note)
+            if crate::growth_engine::saw_results() && crate::growth_engine::card_waiting(&cfg.data_dir) {
+                skills::update_memory(cfg, &format!("{note} {}", crate::growth_engine::NOTE_MARK))
+            } else {
+                skills::update_memory(cfg, note)
+            }
         }
         other if other.starts_with("mcp.") => {
             let thread_id = args["_thread"].as_str().unwrap_or("");
@@ -1920,6 +1924,9 @@ pub fn execute_tool_full(
     args: &Value,
 ) -> Result<String, String> {
     crate::space_files::note_doing(name, args);
+    if let Some(words) = crate::spaces::words_going_in(&ctx.root_data_dir, cfg, &ctx.person_id, name, args) {
+        crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+    }
     match name {
         // A coworker's tool is called by its own name; an agent that tries it as a connector is told so, not left to give up on it.
         "invoke_connector"
@@ -2144,6 +2151,11 @@ pub fn execute_tool_full(
         }
         "date_math" => date_math(&args),
         "board" => {
+            // Everyone on the floor reads the board.
+            let words = ["title", "details"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
+            if !words.is_empty() && matches!(args["action"].as_str(), Some("save" | "set_status")) {
+                crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+            }
             let root = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2166,6 +2178,13 @@ pub fn execute_tool_full(
             // A post is read by every member's agent.
             if let Some(text) = args["text"].as_str().or(args["message"].as_str()) {
                 crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, text)?;
+            }
+            // Sharing a folder shows what is already in it.
+            if args["action"].as_str() == Some("share") {
+                let folder = cfg.workspace_dir.join(args["folder"].as_str().unwrap_or(""));
+                for file in std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|e| std::fs::read(e.path()).ok()) {
+                    crate::growth_engine::hold_private_file(&cfg.data_dir, &file)?;
+                }
             }
             crate::spaces::tool(ctx, args)
         }

@@ -1771,6 +1771,8 @@ pub struct RunTraps {
     asked: Option<crate::asked::AskedBy>,
     /// This run brought in content it did not write.
     read_outside: bool,
+    /// This run has had idea test results in front of it.
+    saw_ideas: bool,
     /// An earlier reply still in the chat history did.
     read_before: bool,
     /// Workspace files this run wrote whole.
@@ -1871,6 +1873,7 @@ pub fn arm(spec: ArmSpec) -> ArmGuard {
         injected: false,
         asked: None,
         read_outside: false,
+        saw_ideas: false,
         read_before: false,
         written: HashSet::new(),
         injection_points: 0,
@@ -2321,6 +2324,14 @@ pub(crate) fn mark_asked(words: &str, now: &str, read_before: bool) {
 /// Whether this run has brought in content it did not write itself.
 pub(crate) fn read_outside() -> bool {
     with_current(|t| t.read_outside).unwrap_or(false)
+}
+
+pub(crate) fn saw_ideas() -> bool {
+    with_current(|t| t.saw_ideas).unwrap_or(false)
+}
+
+pub(crate) fn note_ideas() {
+    let _ = with_current(|t| t.saw_ideas = true);
 }
 
 /// Whether this run may start a program without a second yes. Never outside a
@@ -2929,6 +2940,9 @@ impl RunTraps {
         let colleagues = tool == "memory_recall" && result.as_ref().is_ok_and(|r| r.contains("\"company_memory\""));
         if ran && (self.brought_in_content(tool, args) || colleagues) {
             self.read_outside = true;
+        }
+        if result.as_ref().is_ok_and(|r| crate::growth_engine::reveals(&self.person_dir, &self.workspace, tool, args, r)) {
+            self.saw_ideas = true;
         }
         match result {
             Err(e) if e.starts_with("unknown tool:") => {

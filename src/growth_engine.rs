@@ -945,6 +945,90 @@ fn telling_words(text: &str) -> std::collections::HashSet<String> {
         .collect()
 }
 
+// Where results have been. A retelling in other words has no word to match, so the run that saw the
+// results is what gets held back, until its person answers the card.
+
+/// Added to a private note written after seeing results, so a later chat that reads it counts as having seen them.
+pub const NOTE_MARK: &str = "(private idea test note)";
+
+const HELD: &str = "Not shared yet: this chat has seen idea test results, and their card is still waiting for your person's answer. Don't ask them for a yes to share it: only their answer on the card lifts this. Tell them it can be shared once they answer, or they can file a file themselves with \"Save to company files\" under it. Keep notes for later with update_memory.";
+
+thread_local! {
+    static WORKER_SAW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A swarm helper's thread inherits what the run that started it had seen.
+pub fn worker_saw(yes: bool) {
+    WORKER_SAW.with(|c| c.set(yes));
+}
+
+/// Whether this run has had idea test results in front of it.
+pub fn saw_results() -> bool {
+    WORKER_SAW.with(|c| c.get()) || crate::tripwire::saw_ideas()
+}
+
+/// Whether this person has an idea test card they have not answered.
+pub fn card_waiting(person_data_dir: &Path) -> bool {
+    crate::records::load_decisions(person_data_dir).iter().any(|d| d["status"] == "pending" && matches!(d["kind"].as_str(), Some("growth_winner" | "growth_result")))
+}
+
+fn private_files_path(person_data_dir: &Path) -> PathBuf {
+    person_data_dir.join("idea_test_files.json")
+}
+
+fn private_files(person_data_dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(private_files_path(person_data_dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Whether these bytes are a file the agent wrote after seeing results.
+pub fn is_private_file(person_data_dir: &Path, bytes: &[u8]) -> bool {
+    private_files(person_data_dir).contains(&crate::receipts::sha256_hex(bytes))
+}
+
+/// Remember, by their contents, the files this run wrote after seeing results.
+pub fn keep_private(person_data_dir: &Path, workspace: &Path, written: &[String]) {
+    if !saw_results() || written.is_empty() {
+        return;
+    }
+    let _g = exp_lock();
+    let mut all = private_files(person_data_dir);
+    for sha in written.iter().filter_map(|p| std::fs::read(workspace.join(p)).ok()).map(|b| crate::receipts::sha256_hex(&b)) {
+        if !all.contains(&sha) {
+            all.push(sha);
+        }
+    }
+    let _ = crate::tools::atomic_write_bytes(&private_files_path(person_data_dir), json!(all).to_string().as_bytes());
+}
+
+/// Whether a tool's answer put results in front of the run.
+pub fn reveals(person_data_dir: &Path, workspace: &Path, tool: &str, args: &Value, out: &str) -> bool {
+    match tool {
+        "growth_loop" => out.contains("\"batch_id\":\""),
+        "memory_recall" => out.contains(NOTE_MARK),
+        "read_file" | "query_table" => args["path"]
+            .as_str()
+            .and_then(|p| std::fs::read(workspace.join(p.split('#').next().unwrap_or(p))).ok())
+            .is_some_and(|b| is_private_file(person_data_dir, &b)),
+        _ => false,
+    }
+}
+
+/// Refuses what a run that saw results would put where colleagues read, while the card waits.
+pub fn hold_if_seen(person_data_dir: &Path) -> Result<(), String> {
+    if saw_results() && card_waiting(person_data_dir) {
+        return Err(HELD.to_string());
+    }
+    Ok(())
+}
+
+/// A file about to be shared that was written after seeing results waits for the card too.
+pub fn hold_private_file(person_data_dir: &Path, bytes: &[u8]) -> Result<(), String> {
+    if card_waiting(person_data_dir) && is_private_file(person_data_dir, bytes) {
+        return Err(HELD.to_string());
+    }
+    Ok(())
+}
+
 /// Whether the agent may put `text` where colleagues' agents read it (lessons, company memory,
 /// playbook, goals, shared drive, shared helpers and spaces). Never from inside an idea test or about an idea that was not approved; and
 /// while its person has a winner card to answer, nothing that mentions an idea or retells the test.
@@ -966,7 +1050,7 @@ pub fn may_share(root_data_dir: &Path, person_data_dir: &Path, person_id: &str, 
     if in_batch() || about_the_test() {
         return Err("Not shared: idea test results stay with your person. Only the idea they approve on its card goes to the company. Don't put them anywhere else colleagues can read, and don't ask for a yes to do it: a yes cannot lift this. If your person wants colleagues to read a file, they can file it themselves with \"Save to company files\" under it. Keep notes for later with update_memory.".to_string());
     }
-    Ok(())
+    hold_if_seen(person_data_dir)
 }
 
 // ---------------------------------------------------------------------------

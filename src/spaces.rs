@@ -634,6 +634,50 @@ const COMPANY: &[&str] = &["company_files", "read_company_memory", "write_compan
 /// Company data is read here, never changed: a space tracks and can put back what happens in its own folder, nothing else.
 const COMPANY_WRITES: &[&str] = &["write_company_memory", "import_records"];
 
+/// The text a file tool is about to put where a shared space's other members can open it, if it does.
+pub fn words_going_in(root: &Path, cfg: &Config, person: &str, tool: &str, args: &Value) -> Option<String> {
+    let key = match tool {
+        "write_file" | "patch_file" | "edit_cells" | "write_document" | "make_spreadsheet" => "path",
+        "move_file" => "to",
+        "export_file" if args["output"].is_string() => "output",
+        "export_file" => "path",
+        "desktop_action" if matches!(args["action"].as_str(), Some("write_file" | "put_file")) => "path",
+        _ => return None,
+    };
+    let to = args[key].as_str()?;
+    let slashed = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase() + "/";
+    let shared = files::current().is_some()
+        || all(root).iter().filter(|s| !s.closed).any(|s| match &s.device {
+            Some(home) => tool == "desktop_action" && s.host == person && slashed(to).starts_with(&slashed(&home.path)),
+            None => tool != "desktop_action" && cfg.workspace_dir.join(to).starts_with(folder_of(root, s)),
+        });
+    if !shared {
+        return None;
+    }
+    fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+        match v {
+            Value::String(s) => out.push(s),
+            Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
+            Value::Object(o) => o.values().for_each(|v| strings(v, out)),
+            _ => {}
+        }
+    }
+    let mut words = Vec::new();
+    strings(args, &mut words);
+    let mut words = words.join("\n");
+    // A move or an export carries a file that already exists.
+    let source = match tool {
+        "move_file" => args["from"].as_str(),
+        "export_file" => args["path"].as_str(),
+        _ => None,
+    };
+    if let Some(text) = source.and_then(|p| std::fs::read(cfg.workspace_dir.join(p)).ok()) {
+        words.push('\n');
+        words.push_str(&String::from_utf8_lossy(&text));
+    }
+    Some(words)
+}
+
 pub enum Gate {
     Allow,
     As(ToolCtx),
