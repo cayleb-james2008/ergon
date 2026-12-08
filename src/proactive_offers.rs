@@ -405,7 +405,6 @@ fn recent_finished_work(work_all: &[Value]) -> Vec<&Value> {
         .take(WORK_SCAN_LIMIT)
         .filter(|e| e["finished"].as_bool() != Some(false))
         .filter(|e| e["answered"].as_bool() != Some(true))
-        .filter(|e| !e["task"].as_str().is_some_and(|t| t.starts_with(UNASKED)))
         .collect()
 }
 

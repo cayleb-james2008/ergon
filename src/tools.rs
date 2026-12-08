@@ -2288,8 +2288,14 @@ pub fn execute_tool_full(
             }
             let tried_ref = tried.as_ref().map(|(n, f, _)| (n.as_str(), f.as_deref()));
             let pkg = tool_builder::park_tool_offer(&ctx.root_data_dir, cfg, thread_id, pkg, tried_ref)?;
+            // A tool made on Ergon's own has no job to carry on and nothing to remember for the person: it just finishes.
+            let next = if unasked {
+                "Finish with done."
+            } else {
+                "If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes."
+            };
             Ok(format!(
-                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes.{tried_note}",
+                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. {next}{tried_note}",
                 pkg.name, pkg.decision_id, pkg.id, pkg.test_report.passed, pkg.test_report.total
             ))
         }

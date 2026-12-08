@@ -145,6 +145,13 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     let titles: Vec<&str> = notes["notifications"].as_array().unwrap().iter().filter_map(|n| n["title"].as_str()).filter(|t| t.starts_with("Would this help? New tool")).collect();
     assert_eq!(titles.len(), 1, "{notes}");
 
+    // The build is Ergon's own housekeeping: it leaves nothing in the person's work log, Today or quality bars.
+    let work = std::fs::read_to_string(person.join("work.json")).unwrap();
+    assert!(!work.contains("working on its own"), "{work}");
+    let brief = json_of(app, "/api/brief", &cookie);
+    assert!(!brief.to_string().contains("working on its own"), "no trace of the build in Today: {brief}");
+    assert_eq!(brief["pending_offers"], json!([]), "a job that makes a file gets the tool card, not also a one-tap app: {brief}");
+
     // Nothing is on, shared or written for real before the yes.
     assert_eq!(json_of(app, "/api/library", &cookie)["items"].as_array().unwrap().len(), before);
     assert!(!workspace.join("sales-by-category.csv").exists());

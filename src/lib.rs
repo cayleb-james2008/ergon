@@ -6092,15 +6092,10 @@ fn run_agent_inner(
             engagement_id.as_deref(),
             Some(&run_usage),
         );
-        quality_bar_val = Some(quality_bar::record_task_run(
-            &cfg.data_dir,
-            &cfg.workspace_dir,
-            task,
-            None,
-            &run_id,
-            &summary,
-            &ledger.written,
-        ));
+        // Ergon's own tool building has no standard of the person's to meet.
+        quality_bar_val = (!task.starts_with(proactive_offers::UNASKED)).then(|| {
+            quality_bar::record_task_run(&cfg.data_dir, &cfg.workspace_dir, task, None, &run_id, &summary, &ledger.written)
+        });
     }
     let mut rollback_events: Vec<Value> = Vec::new();
     {
