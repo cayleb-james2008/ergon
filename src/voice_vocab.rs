@@ -59,7 +59,6 @@ pub fn terms(cfg: &Config, people: &PeopleState) -> Vec<String> {
 // ---------- words the agent adds ----------
 
 const MAX_LEARNED: usize = 500;
-static LEARNED_LOCK: Mutex<()> = Mutex::new(());
 
 fn learned_path(root: &std::path::Path) -> PathBuf {
     crate::company_db::company_dir(root).join("voice_words.json")
@@ -100,7 +99,7 @@ pub fn run(root: &std::path::Path, who: &str, is_admin: bool, args: &Value) -> R
         let t = args[k].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
         if t.chars().any(char::is_control) || t.chars().count() > 60 { Err(format!("{k} must be at most 60 characters")) } else { Ok(t) }
     };
-    let _g = LEARNED_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(learned_path(root));
     let mut words = load_learned(root);
     let action = args["action"].as_str().unwrap_or("list");
     let word = clean("word")?;

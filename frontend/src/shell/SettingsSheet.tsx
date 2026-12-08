@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useSkyline } from "@/lib/skyline";
 import {
   Activity,
   BookOpen,
@@ -9,6 +10,7 @@ import {
   Laptop,
   LogOut,
   Mic,
+  Palette,
   Moon,
   Plus,
   RefreshCw,
@@ -137,6 +139,7 @@ export function SettingsSheet({
   const [layersExpanded, setLayersExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [refreshingContext, setRefreshingContext] = useState(false);
+  const [skyline, setSkyline] = useSkyline();
   const [pinSection, setPinSection] = useState("taste");
   const [pinNote, setPinNote] = useState("");
   const [savingPin, setSavingPin] = useState(false);
@@ -277,14 +280,15 @@ export function SettingsSheet({
             <div className="flex items-center justify-between gap-3 rounded-panel bg-board p-4">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-ink">Your assistant: {identity.name}</p>
-                <p className="mt-1 text-xs text-ink-2">Change their name, style, and how they work with you.</p>
+                <p className="mt-1 text-sm text-ink-2">Change their name, style, and how they work with you.</p>
               </div>
               <s.CloseAction onClick={() => openThing("identity")}>Customize</s.CloseAction>
             </div>
           )}
 
           <div className="flex flex-col gap-2 border-t border-hairline pt-4">
-            <span className="text-xs font-medium text-ink-3">
+            <span className="inline-flex items-center gap-1.5 text-base font-medium text-ink">
+              <Palette className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
               Theme
             </span>
             <div className="inline-flex w-full rounded-lg bg-track p-1">
@@ -321,10 +325,18 @@ export function SettingsSheet({
             </div>
           </div>
 
+          <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-t border-hairline pt-4 text-sm text-ink">
+            <span className="flex flex-col">
+              <span className="font-medium">Skyline on Today</span>
+              <span className="text-xs text-ink-2">A small animated city above your greeting.</span>
+            </span>
+            <input type="checkbox" data-testid="skyline-toggle" className="size-5 accent-[var(--ink)]" checked={skyline} onChange={(e) => setSkyline(e.target.checked)} />
+          </label>
+
           {!isManagerConsole && (
             <div className="flex flex-col gap-2 border-t border-hairline pt-4">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
-                <SlidersHorizontal className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 text-base font-medium text-ink">
+                <SlidersHorizontal className="size-[18px] text-icon" strokeWidth={1.5} aria-hidden="true" />
                 Workspace
               </span>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -350,8 +362,8 @@ export function SettingsSheet({
           {phoneUrls.length > 0 && <PhoneCode urls={phoneUrls} signedIn={Boolean(auth?.user)} />}
 
           <details className="group flex flex-col gap-2.5 border-t border-hairline pt-4" data-testid="account-details">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-ink-3 [&::-webkit-details-marker]:hidden">
-              <Shield className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-base font-medium text-ink [&::-webkit-details-marker]:hidden">
+              <Shield className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
               <span>{isManagerConsole ? "Your account" : "Account & device"}</span>
               <span className="min-w-0 flex-1 truncate font-normal text-ink-2">
                 {[auth?.user?.display_name || auth?.user?.username || status?.person?.name, isManagerConsole ? "AI & IT Lead" : roleLabel(auth?.user?.role || "member"), status?.version].filter(Boolean).join(" · ")}
@@ -443,8 +455,8 @@ export function SettingsSheet({
             <>
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
-                    <BookOpen className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1.5 text-base font-medium text-ink">
+                    <BookOpen className="size-[18px] text-icon" strokeWidth={1.5} aria-hidden="true" />
                     What your assistant knows
                   </span>
                   <Button
@@ -471,11 +483,11 @@ export function SettingsSheet({
                   </div>
 
                   {contextDigest?.summary_markdown ? (
-                    <p className="whitespace-pre-wrap break-words text-xs leading-5 text-ink [overflow-wrap:anywhere]">
+                    <p className="whitespace-pre-wrap break-words text-sm leading-5 text-ink [overflow-wrap:anywhere]">
                       {scrubUserText(contextDigest.summary_markdown)}
                     </p>
                   ) : (
-                    <p className="text-xs text-ink-2">
+                    <p className="text-sm text-ink-2">
                       No daily summary built yet. Click &ldquo;Refresh now&rdquo; to compile your active projects and preferences.
                     </p>
                   )}
@@ -633,8 +645,8 @@ export function SettingsSheet({
 
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
-                    <Activity className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1.5 text-base font-medium text-ink">
+                    <Activity className="size-[18px] text-icon" strokeWidth={1.5} aria-hidden="true" />
                     App connection health
                   </span>
                   <PhasePill
@@ -680,7 +692,7 @@ export function SettingsSheet({
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-xs text-ink-2">
+                    <p className="text-sm text-ink-2">
                       {selfHeal && selfHeal.events.length > 0
                         ? scrubUserText(
                             selfHeal.events[0]?.plain_english ||
@@ -694,8 +706,8 @@ export function SettingsSheet({
 
               {/* Task Delegation Check */}
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
-                  <ClipboardCheck className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-base font-medium text-ink">
+                  <ClipboardCheck className="size-[18px] text-icon" strokeWidth={1.5} aria-hidden="true" />
                   Task Delegation Check
                 </span>
                 <form
@@ -819,8 +831,8 @@ export function SettingsSheet({
 
               {/* Team Assistants */}
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
-                  <Bot className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-base font-medium text-ink">
+                  <Bot className="size-[18px] text-icon" strokeWidth={1.5} aria-hidden="true" />
                   Team Assistants
                 </span>
                 <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-xs">
@@ -860,8 +872,8 @@ export function SettingsSheet({
 
               {/* Saved Team Decisions */}
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
-                  <Scale className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-base font-medium text-ink">
+                  <Scale className="size-[18px] text-icon" strokeWidth={1.5} aria-hidden="true" />
                   Saved Team Decisions
                 </span>
                 <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-xs">

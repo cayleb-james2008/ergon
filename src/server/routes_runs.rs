@@ -26,6 +26,10 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
                 .filter(|(status, _)| *status != "pending");
             if let Some((status, outcome)) = ended {
                 card["status"] = json!(card_end(status, outcome));
+                // "Nothing happens until you say yes" is no longer true once it is answered.
+                if card["impact"].as_str().is_some_and(|i| i.to_ascii_lowercase().contains("until you say yes")) {
+                    card["impact"] = json!("");
+                }
                 // The title was written while the question was open.
                 if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
                     card["title"] = json!(if status == "approved" { "Approved" } else { "Not approved" });
@@ -33,26 +37,31 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             }
         }
     }
-    // A summary the agent wrote while a yes was pending must not keep saying "waiting" after the answer.
-    let thread_id = thread["id"].as_str().unwrap_or("").to_string();
-    let mine = || decisions.iter().filter(|d| d["thread_id"].as_str() == Some(thread_id.as_str()));
-    if mine().any(|d| d["status"] == "pending") {
-        return;
-    }
-    let Some(approved) = mine().filter(|d| d["status"] == "approved" || d["status"] == "denied").last().map(|d| d["status"] == "approved") else { return };
+    // The summary the agent wrote beside an approval card was written while the yes was open. Once it is
+    // answered, that card says what the record says, whatever words the agent chose.
     for message in thread["messages"].as_array_mut().into_iter().flatten() {
-        for card in message["ui_cards"].as_array_mut().into_iter().flatten() {
-            let waiting = card["kind"] == "SummaryCard"
-                && card["status"].as_str().is_some_and(|s| {
-                    let s = s.to_ascii_lowercase();
-                    ["waiting", "awaiting", "pending", "approval", "needs your"].iter().any(|w| s.contains(w))
-                });
-            if waiting {
-                card["status"] = json!(if approved { "Approved" } else { "Not sent" });
+        let ended = message["ui_cards"].as_array().into_iter().flatten()
+            .filter(|c| c["kind"] == "PermissionGateCard")
+            .find_map(|c| decisions.iter().find(|d| d["id"] == c["decision_id"] && matches!(d["status"].as_str(), Some("approved" | "denied"))));
+        let Some(d) = ended else { continue };
+        let approved = d["status"] == "approved";
+        let outcome = d["outcome"].as_str().unwrap_or("").trim().to_string();
+        let settled_line = if approved && !outcome.is_empty() { outcome.clone() } else if approved { "You said yes.".to_string() } else { "You said no, so nothing was changed.".to_string() };
+        for card in message["ui_cards"].as_array_mut().into_iter().flatten().filter(|c| c["kind"] == "SummaryCard") {
+            card["status"] = json!(if approved { "Approved" } else { "Not approved" });
+            card["summary"] = json!(settled_line);
+            for f in card["fields"].as_array_mut().into_iter().flatten() {
+                if matches!(f["label"].as_str().map(|l| l.to_ascii_lowercase()).as_deref(), Some("state" | "status")) {
+                    f["value"] = json!(if approved { "Approved" } else { "Not approved" });
+                }
             }
             if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
                 card["title"] = json!(if approved { "Approved" } else { "Not approved" });
             }
+        }
+        // The agent's words were written while the yes was open. An IT request is fully told by its card and the record.
+        if message["role"] == "assistant" {
+            message["content"] = json!(if d["kind"] == "it_change" { settled_line } else { format!("{}\n\n{settled_line}", message["content"].as_str().unwrap_or("")).trim().to_string() });
         }
     }
 }
@@ -428,7 +437,7 @@ pub(super) fn execute_resumed_run(
     let runtime = runtime_for(state, person);
     let cfg = effective_cfg(state, &runtime);
     if !cfg.model_configured() {
-        live_runs::revert_resume_claim(&state.cfg.data_dir, &claimed.run_id, NO_KEY_ERROR);
+        live_runs::revert_resume_claim(&state.cfg.data_dir, &claimed.person_id, &claimed.run_id, NO_KEY_ERROR);
         return ResumedRunResult::Failed {
             status: 503,
             thread_id: claimed.thread_id.clone(),
@@ -896,6 +905,14 @@ pub(super) fn try_route_runs_and_chat(
                 list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
                 list.into_iter().map(|(_, rid, tid)| (rid, tid)).collect()
             };
+            // A stopped task's questions stop asking: nobody is waiting on the answer any more.
+            for (_, thread) in &matched {
+                for d in records::load_decisions(&runtime.cfg.data_dir) {
+                    if d["status"] == "pending" && d["thread_id"] == thread.as_str() && matches!(d["kind"].as_str(), Some("question" | "checkpoint")) {
+                        records::expire_decision(&runtime.cfg.data_dir, d["id"].as_str().unwrap_or(""), "Stopped before you answered.");
+                    }
+                }
+            }
             // Stopping a run mid-way says the work was heading the wrong way.
             for (_, thread) in &matched {
                 improve::signal_in(&root_cfg.data_dir, "retry", "chat", &person.id);
@@ -1213,7 +1230,7 @@ pub(super) fn try_route_runs_and_chat(
             // shortcut: a resend that lands after that run has finished still runs again; give each send an id if that is seen.
             let asked_in = parsed["thread_id"].as_str().unwrap_or("");
             let resuming = |r: &live_runs::PersistedLiveRun| r.status == "resuming" && r.person_id == person.id && r.task == message && (asked_in.is_empty() || r.thread_id == asked_in);
-            if let Some(run) = live_runs::load_all(&state.cfg.data_dir).into_iter().find(resuming) {
+            if let Some(run) = live_runs::list_for_person(&state.cfg.data_dir, &person.id).into_iter().find(resuming) {
                 return Some(respond_json(stream, 202, &json!({"ok": true, "run_id": run.run_id, "thread_id": run.thread_id, "queued": true})));
             }
             // The user's words are recorded FIRST, before any failure
@@ -1946,6 +1963,7 @@ pub(super) fn try_route_runs_and_chat(
                     oauth_start_url,
                     status,
                     connected_label,
+                    fields,
                     ..
                 } => match action {
                     "submit" => {
@@ -1992,22 +2010,20 @@ pub(super) fn try_route_runs_and_chat(
                                 outcome_msg = Some("Plugin enabled".to_string());
                             }
                         } else {
-                            if let Some(key_val) = vals["api_key"]
-                                .as_str()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                            {
-                                let sec_name = format!("plugin:{plugin_id}:api_key");
-                                if let Err(e) = crate::secret_store::set_secret(
-                                    &runtime.cfg.data_dir,
-                                    &sec_name,
-                                    key_val,
-                                ) {
+                            // Each field the card asked for goes to the person's vault, under the name the app reads it by.
+                            for f in fields.iter() {
+                                let Some(val) = vals[f.name.as_str()].as_str().map(str::trim).filter(|s| !s.is_empty()) else { continue };
+                                let sec_name = format!("plugin:{plugin_id}:{}", f.name);
+                                if let Err(e) = crate::secret_store::set_secret(&runtime.cfg.data_dir, &sec_name, val) {
                                     return Some(respond_err(stream, 500, &e));
                                 }
                             }
+                            if plugin_id.starts_with(crate::app_connect::PREFIX) {
+                                crate::app_connect::bind_to_address(&runtime.cfg.data_dir, plugin_id);
+                            }
                             *status = "connected".to_string();
-                            *connected_label = Some("Connected".to_string());
+                            // An app's key is only tried on its first call, so the card does not claim more than it knows.
+                            *connected_label = Some(if plugin_id.starts_with(crate::app_connect::PREFIX) { "Key saved" } else { "Connected" }.to_string());
                             outcome_msg = Some(format!("Configured {plugin_id}"));
                         }
                     }
@@ -2327,24 +2343,30 @@ mod settled_card_tests {
     use super::*;
 
     #[test]
-    fn a_waiting_summary_says_not_sent_after_a_no_and_is_left_while_a_yes_is_pending() {
+    fn a_summary_beside_an_approval_card_follows_the_record_not_the_agents_words() {
         let dir = std::env::temp_dir().join(format!("ergon-settled-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let thread = || json!({"id": "main", "messages": [{"ui_cards": [{"kind": "SummaryCard", "status": "Waiting for your approval"}, {"kind": "SummaryCard", "status": "On track"}]}]});
-        let write = |status: &str| std::fs::write(records::decisions_path(&dir), json!({"decisions": [{"id": "d1", "status": status, "thread_id": "main"}]}).to_string()).unwrap();
+        let thread = || json!({"id": "main", "messages": [{"ui_cards": [{"kind": "PermissionGateCard", "decision_id": "d1", "status": "pending"}, {"kind": "SummaryCard", "title": "Needs your yes", "status": "Whatever", "summary": "Parked, to be looked at later"}]}, {"ui_cards": [{"kind": "SummaryCard", "status": "On track", "summary": "Other"}]}]});
+        let write = |status: &str| std::fs::write(records::decisions_path(&dir), json!({"decisions": [{"id": "d1", "status": status, "outcome": "Done. Erased.", "thread_id": "main"}]}).to_string()).unwrap();
         write("pending");
         let mut t = thread();
         show_settled_cards(&mut t, &dir);
-        assert_eq!(t["messages"][0]["ui_cards"][0]["status"], "Waiting for your approval");
+        assert_eq!(t["messages"][0]["ui_cards"][1]["summary"], "Parked, to be looked at later");
         write("denied");
         let mut t = thread();
         show_settled_cards(&mut t, &dir);
-        assert_eq!(t["messages"][0]["ui_cards"][0]["status"], "Not sent");
-        assert_eq!(t["messages"][0]["ui_cards"][1]["status"], "On track");
-        // An answered card stops calling itself "Needs your yes".
-        let mut t = json!({"id": "main", "messages": [{"ui_cards": [{"kind": "SummaryCard", "title": "Needs your yes", "status": "ok"}]}]});
+        let c = &t["messages"][0]["ui_cards"][1];
+        assert_eq!((c["status"].clone(), c["title"].clone(), c["summary"].clone()), (json!("Not approved"), json!("Not approved"), json!("You said no, so nothing was changed.")));
+        write("approved");
+        let mut t = thread();
+        t["messages"][0]["role"] = json!("assistant");
+        t["messages"][0]["content"] = json!("Filed, waiting on your yes.");
+        t["messages"][0]["ui_cards"][1]["fields"] = json!([{"label": "State", "value": "Filed, waiting for your yes"}]);
         show_settled_cards(&mut t, &dir);
-        assert_eq!(t["messages"][0]["ui_cards"][0]["title"], "Not approved");
+        assert_eq!(t["messages"][0]["ui_cards"][1]["summary"], "Done. Erased.");
+        assert_eq!(t["messages"][0]["ui_cards"][1]["fields"][0]["value"], "Approved");
+        assert!(t["messages"][0]["content"].as_str().unwrap().ends_with("Done. Erased."));
+        assert_eq!(t["messages"][1]["ui_cards"][0]["summary"], "Other", "cards of other messages are left alone");
     }
 }

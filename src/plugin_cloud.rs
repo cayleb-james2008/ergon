@@ -61,11 +61,16 @@ const MICROSOFT_PLUGIN_IDS: &[&str] = &[
     "office-excel",
 ];
 
-static CLOUD_LOCK: Mutex<()> = Mutex::new(());
 static PENDING_FLOWS: OnceLock<Mutex<HashMap<String, PendingPluginOAuth>>> = OnceLock::new();
 
-fn with_cloud_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = CLOUD_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+/// The company's OAuth app settings and a person's connections are separate files, each with its own lock.
+fn with_apps_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(oauth_apps_path(root_data_dir));
+    f()
+}
+
+fn with_connections_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(connections_path(person_data_dir));
     f()
 }
 
@@ -294,7 +299,7 @@ fn save_apps_unlocked(root_data_dir: &Path, map: &BTreeMap<String, OAuthAppConfi
 }
 
 fn resolve_app_config(root_data_dir: &Path, provider: &str) -> OAuthAppConfig {
-    let mut cfg = with_cloud_lock(|| load_apps_unlocked(root_data_dir))
+    let mut cfg = with_apps_lock(root_data_dir, || load_apps_unlocked(root_data_dir))
         .remove(provider)
         .unwrap_or_else(|| OAuthAppConfig {
             provider: provider.to_string(),
@@ -409,7 +414,7 @@ fn save_connections_unlocked(
         .map_err(|e| format!("write plugin_connections.json: {e}"))
 }
 
-fn validate_endpoint_url(data_dir: &Path, url: &str, channel: &str) -> Result<(), String> {
+pub(crate) fn validate_endpoint_url(data_dir: &Path, url: &str, channel: &str) -> Result<(), String> {
     let trimmed = url.trim();
     let allowed = trimmed.starts_with("https://")
         || (trimmed.starts_with("http://") && crate::is_loopback_url(trimmed));
@@ -423,7 +428,7 @@ fn validate_endpoint_url(data_dir: &Path, url: &str, channel: &str) -> Result<()
     Ok(())
 }
 
-fn build_http_agent(data_dir: &Path) -> ureq::Agent {
+pub(crate) fn build_http_agent(data_dir: &Path) -> ureq::Agent {
     tripwire::guarded_connector_builder_for(data_dir)
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(20))
@@ -431,7 +436,7 @@ fn build_http_agent(data_dir: &Path) -> ureq::Agent {
         .build()
 }
 
-fn read_ureq_result(res: Result<ureq::Response, ureq::Error>, ctx: &str) -> Result<Value, String> {
+pub(crate) fn read_ureq_result(res: Result<ureq::Response, ureq::Error>, ctx: &str) -> Result<Value, String> {
     match res {
         Ok(resp) => {
             let status = resp.status();
@@ -567,7 +572,7 @@ pub fn is_provider_configured(root_data_dir: &Path, provider: &str) -> bool {
 
 /// Public label shown on Google/Microsoft plugin cards when connected via OAuth2.
 pub fn connected_account_label(person_data_dir: &Path, provider: &str) -> Option<String> {
-    let conns = with_cloud_lock(|| load_connections_unlocked(person_data_dir));
+    let conns = with_connections_lock(person_data_dir, || load_connections_unlocked(person_data_dir));
     let rec = conns.get(provider)?;
     secret_store::parse_vault_ref(&rec.access_token_ref)
         .and_then(|k| secret_store::get_secret(person_data_dir, k).ok().flatten())?;
@@ -583,7 +588,7 @@ pub fn list_oauth_suites_json(
     person_data_dir: &Path,
     request_origin: &str,
 ) -> Value {
-    let conns = with_cloud_lock(|| load_connections_unlocked(person_data_dir));
+    let conns = with_connections_lock(person_data_dir, || load_connections_unlocked(person_data_dir));
     let redirect_uri = default_callback_uri(request_origin);
     let mut suites = Vec::with_capacity(2);
     for provider in ["google", "microsoft"] {
@@ -646,7 +651,7 @@ pub fn save_oauth_app_config(root_data_dir: &Path, body: &Value) -> Result<(), (
             .map_err(|e| (500, format!("encrypt OAuth client_secret: {e}")))?;
     }
 
-    with_cloud_lock(|| {
+    with_apps_lock(root_data_dir, || {
         let mut map = load_apps_unlocked(root_data_dir);
         let existing = map.get(prov).cloned().unwrap_or_else(|| OAuthAppConfig {
             provider: prov.to_string(),
@@ -872,7 +877,7 @@ pub fn complete_oauth_callback(
         None
     };
 
-    with_cloud_lock(|| {
+    with_connections_lock(&pending.person_data_dir, || {
         let mut conns = load_connections_unlocked(&pending.person_data_dir);
         conns.insert(
             pending.provider.clone(),
@@ -924,7 +929,7 @@ pub fn disconnect_provider(person_data_dir: &Path, provider_raw: &str) -> Result
         .ok_or_else(|| format!("unknown OAuth provider: {provider_raw}"))?;
     let _ = secret_store::delete_secret(person_data_dir, &access_secret_key(prov));
     let _ = secret_store::delete_secret(person_data_dir, &refresh_secret_key(prov));
-    with_cloud_lock(|| {
+    with_connections_lock(person_data_dir, || {
         let mut conns = load_connections_unlocked(person_data_dir);
         conns.remove(prov);
         save_connections_unlocked(person_data_dir, &conns)
@@ -942,7 +947,7 @@ fn ensure_valid_access_token(
     person_data_dir: &Path,
     provider: &str,
 ) -> Result<Option<String>, String> {
-    let rec = with_cloud_lock(|| load_connections_unlocked(person_data_dir))
+    let rec = with_connections_lock(person_data_dir, || load_connections_unlocked(person_data_dir))
         .get(provider)
         .cloned();
     let Some(rec) = rec else {
@@ -1016,7 +1021,7 @@ fn ensure_valid_access_token(
         new_rt_ref = Some(secret_store::vault_ref(&rt_key));
     }
 
-    with_cloud_lock(|| {
+    with_connections_lock(person_data_dir, || {
         let mut conns = load_connections_unlocked(person_data_dir);
         if let Some(cur) = conns.get_mut(provider) {
             cur.expires_at_ms = new_exp;
@@ -1120,7 +1125,7 @@ pub fn execute_native_cloud_action(
     let root_data_dir = records::infer_root_data_dir(&cfg.data_dir);
     let policy = crate::load_workspace_policy(&cfg.data_dir);
 
-    let has_conn = with_cloud_lock(|| load_connections_unlocked(&cfg.data_dir)).contains_key(provider);
+    let has_conn = with_connections_lock(&cfg.data_dir, || load_connections_unlocked(&cfg.data_dir)).contains_key(provider);
     if !has_conn {
         return Ok(None);
     }
@@ -1521,7 +1526,7 @@ pub fn execute_native_cloud_action(
 /// connected it. GET only, so reading never changes the mailbox.
 pub fn graph_get(cfg: &Config, path: &str) -> Result<Option<(Value, String)>, String> {
     let root = records::infer_root_data_dir(&cfg.data_dir);
-    let Some(rec) = with_cloud_lock(|| load_connections_unlocked(&cfg.data_dir)).remove("microsoft") else {
+    let Some(rec) = with_connections_lock(&cfg.data_dir, || load_connections_unlocked(&cfg.data_dir)).remove("microsoft") else {
         return Ok(None);
     };
     let policy = crate::load_workspace_policy(&cfg.data_dir);
@@ -1550,7 +1555,7 @@ pub fn rest_get(data_dir: &Path, url: &str, bearer: &str) -> Result<Value, Strin
 /// One Google REST read for this person's connected Google account (GET only). `None` when not connected.
 pub fn google_get(cfg: &Config, origin: &str, path: &str) -> Result<Option<Value>, String> {
     let root = records::infer_root_data_dir(&cfg.data_dir);
-    if !with_cloud_lock(|| load_connections_unlocked(&cfg.data_dir)).contains_key("google") {
+    if !with_connections_lock(&cfg.data_dir, || load_connections_unlocked(&cfg.data_dir)).contains_key("google") {
         return Ok(None);
     }
     let policy = crate::load_workspace_policy(&cfg.data_dir);

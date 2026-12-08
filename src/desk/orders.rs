@@ -85,7 +85,7 @@ fn steps_for(part: &str, order: &Value, book: &Value, changed: &[String]) -> Vec
 pub fn hand_off(root: &Config, contract_id: &str) -> String {
     let Some((contract, book)) = estimating::contract_with_book(root, contract_id) else { return "No order was started: the contract was not found.".to_string() };
     let id = format!("ORD-{contract_id}");
-    let planned = with_lock(|| -> Result<(Value, Vec<String>), String> {
+    let planned = with_lock(root, || -> Result<(Value, Vec<String>), String> {
         let mut all = read(&path(root), json!({}));
         let prev = all[&id].clone();
         let changed = if prev.is_null() { Vec::new() } else { changes(&prev, &contract, &book) };
@@ -135,7 +135,7 @@ pub fn hand_off(root: &Config, contract_id: &str) -> String {
         order["parts"][part]["decision_id"] = json!(did);
         sent += 1;
     }
-    let _ = with_lock(|| {
+    let _ = with_lock(root, || {
         let mut all = read(&path(root), json!({}));
         all[&id] = order.clone();
         write(&path(root), &all)
@@ -152,7 +152,7 @@ pub fn settle(root: &Config, decision: &Value, approve: bool) -> Option<String> 
     }
     let (id, part) = (s(decision, "order_id"), s(decision, "part"));
     let mut problem: Option<(String, String)> = None;
-    let outcome = with_lock(|| {
+    let outcome = with_lock(root, || {
         let mut all = read(&path(root), json!({}));
         let o = &mut all[id];
         if o.is_null() || o["rev"] != decision["rev"] {
