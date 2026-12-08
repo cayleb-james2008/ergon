@@ -21,6 +21,7 @@ itself from the newest release (see README, "Versions and updates").
 - **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
 
 ### Fixed
+- **A made-up draft reply never stays on screen.** When Ergon turns down a reply it had started to show (nothing behind it, or a file that doesn't exist), the draft is taken off the screen at once instead of sitting there as if it were the answer while the AI is busy.
 - **Stop ends the run at once.** A run waiting out a busy or unreachable AI service (retries, pauses, the queue) now stops the moment you press Stop, and ends as stopped instead of "could not reach the AI".
 - **File names in answers** no longer show stray backtick marks.
 - **Signing out or in on a shared PC starts the page clean**, so the next person never sees the last person's chats, drafts or lists.
