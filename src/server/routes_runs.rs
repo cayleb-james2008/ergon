@@ -45,8 +45,10 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             .find_map(|c| decisions.iter().find(|d| d["id"] == c["decision_id"] && matches!(d["status"].as_str(), Some("approved" | "denied"))));
         let Some(d) = ended else { continue };
         let approved = d["status"] == "approved";
-        let outcome = d["outcome"].as_str().unwrap_or("").trim().to_string();
-        let settled_line = if approved && !outcome.is_empty() { outcome.clone() } else if approved { "You said yes.".to_string() } else { "You said no, so nothing was changed.".to_string() };
+        // Delivery results carry transport detail ("(HTTP 250, 579 bytes)"); a person reads the plain part.
+        let outcome = d["outcome"].as_str().unwrap_or("").split(" (HTTP").next().unwrap_or("").trim().to_string();
+        let sent = d["kind"] == "connector_delivery";
+        let settled_line = if approved && !outcome.is_empty() { outcome.clone() } else if approved { "You said yes.".to_string() } else if sent { "You said no, so it was not sent.".to_string() } else { "You said no, so nothing was changed.".to_string() };
         for card in message["ui_cards"].as_array_mut().into_iter().flatten().filter(|c| c["kind"] == "SummaryCard") {
             card["status"] = json!(if approved { "Approved" } else { "Not approved" });
             card["summary"] = json!(settled_line);
@@ -58,10 +60,13 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
                 card["title"] = json!(if approved { "Approved" } else { "Not approved" });
             }
+            if sent && card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("ready for approval")) {
+                card["title"] = json!(if approved { "Email sent" } else { "Email not sent" });
+            }
         }
         // The agent's words were written while the yes was open. An IT request is fully told by its card and the record.
         if message["role"] == "assistant" {
-            message["content"] = json!(if d["kind"] == "it_change" { settled_line } else { format!("{}\n\n{settled_line}", message["content"].as_str().unwrap_or("")).trim().to_string() });
+            message["content"] = json!(if d["kind"] == "it_change" || sent { settled_line } else { format!("{}\n\n{settled_line}", message["content"].as_str().unwrap_or("")).trim().to_string() });
         }
     }
 }
@@ -1099,103 +1104,6 @@ pub(super) fn try_route_runs_and_chat(
             let mut store = runtime.store.lock().unwrap();
             store.reload();
             respond_json(stream, 200, &store.list_json())
-        }
-        ("GET", "/api/sessions/overview") => {
-            let mut store = runtime.store.lock().unwrap();
-            store.reload();
-            store.ensure_main_session();
-            let main_session = store
-                .threads
-                .iter()
-                .find(|t| t.id == "main")
-                .map(crate::thread_summary_json)
-                .unwrap_or_else(|| json!({ "id": "main", "kind": "main", "title": "Main Teammate" }));
-            let sub_sessions: Vec<Value> = store
-                .threads
-                .iter()
-                .filter(|t| t.id != "main")
-                .rev()
-                .map(crate::thread_summary_json)
-                .collect();
-            let (_, board_msgs) = session_manager::read_board_since(&runtime.cfg.data_dir, 0, 50);
-            let board_messages: Vec<Value> = board_msgs.iter().map(|m| m.to_json()).collect();
-            respond_json(
-                stream,
-                200,
-                &json!({
-                    "ok": true,
-                    "main_session": main_session,
-                    "sub_sessions": sub_sessions,
-                    "board_messages": board_messages,
-                }),
-            )
-        }
-        ("POST", "/api/sessions/sub") => {
-            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
-                json!({})
-            } else {
-                match serde_json::from_slice(&req.body) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        return Some(respond_err(stream, 400, "request body is not valid JSON"))
-                    }
-                }
-            };
-            match session_manager::spawn_sub_session(&runtime.cfg, &parsed) {
-                Ok(v) => {
-                    runtime.store.lock().unwrap().reload();
-                    respond_json(stream, 201, &v)
-                }
-                Err(e) => respond_err(stream, 400, &e),
-            }
-        }
-        ("GET", "/api/sessions/board") => {
-            let since = query_param(&req.query, "since")
-                .and_then(|s| s.trim().parse::<u64>().ok())
-                .unwrap_or(0);
-            let limit = query_param(&req.query, "limit")
-                .and_then(|s| s.trim().parse::<usize>().ok())
-                .unwrap_or(50);
-            let (head, msgs) = session_manager::read_board_since(&runtime.cfg.data_dir, since, limit);
-            let messages: Vec<Value> = msgs.iter().map(|m| m.to_json()).collect();
-            respond_json(
-                stream,
-                200,
-                &json!({
-                    "ok": true,
-                    "head": head,
-                    "messages": messages,
-                }),
-            )
-        }
-        ("POST", "/api/sessions/board") => {
-            let parsed: Value = match serde_json::from_slice::<Value>(&req.body) {
-                Ok(v) => v,
-                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
-            };
-            let from = parsed["from_session"].as_str().unwrap_or("main");
-            let to = parsed["to_session"].as_str().unwrap_or("main");
-            let rank = parsed["rank"].as_str();
-            let tag = parsed["tag"].as_str().unwrap_or("update");
-            let text = parsed["text"]
-                .as_str()
-                .or_else(|| parsed["message"].as_str())
-                .unwrap_or("");
-            match session_manager::post_board_message(
-                &runtime.cfg.data_dir,
-                from,
-                to,
-                rank,
-                tag,
-                text,
-            ) {
-                Ok(msg) => respond_json(
-                    stream,
-                    201,
-                    &json!({ "ok": true, "message": msg.to_json() }),
-                ),
-                Err(e) => respond_err(stream, 400, &e),
-            }
         }
         ("POST", "/api/threads") => {
             let mut store = runtime.store.lock().unwrap();

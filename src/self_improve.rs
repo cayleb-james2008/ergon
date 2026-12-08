@@ -1114,6 +1114,16 @@ fn stored_cases(root_data_dir: &Path, item: &crate::library::LibraryItem) -> Vec
 /// Keeps one example of the latest failing input, alongside the tests, so a fix is judged on both.
 pub fn add_failure_case(root_data_dir: &Path, item: &crate::library::LibraryItem, setup_files: BTreeMap<String, String>, args: Vec<String>) {
     let mut cases = stored_cases(root_data_dir, item);
+    // The same failure is a practice case for the fixer itself: given this script and this sample, does what it writes run?
+    cases.push(ReplayCase {
+        case_id: format!("improver-{}", item.id),
+        artifact_id: DEFAULT_IMPROVER_ID.to_string(),
+        artifact_kind: "improver".to_string(),
+        setup_files: setup_files.clone(),
+        args: args.clone(),
+        prompt_or_input: format!("Fix this {} ({}) so it runs on the sample without an error. Its parameters are: {}.\n\n{}", item.kind, item.description, item.params.join(", "), truncate(&item.source, 6000)),
+        checks: vec![ReplayCheck::ExpectOk],
+    });
     cases.push(ReplayCase {
         case_id: format!("{}-failure", item.id),
         artifact_id: item.id.clone(),
@@ -1521,26 +1531,76 @@ fn run_subagent_case(
     grade_checks(&case.checks, ok, &output, &sandbox.cfg.workspace_dir)
 }
 
-fn run_improver_case(
-    root_data_dir: &Path,
-    cfg: &Config,
-    improver_instructions: &str,
-    case: &ReplayCase,
-) -> Vec<bool> {
+/// What the fixer is told, around the instructions that may change. The rules are code: only the first line is ever rewritten.
+fn fixer_system(instructions: &str) -> String {
+    format!(
+        "{instructions}\n\
+         Rules:\n\
+         - Never mention internal scripting engine names.\n\
+         - Preserve existing passing behavior while fixing reported failures, edits, and replay checks.\n\
+         - If artifact kind is 'tool' or 'skill', keep `pub fn main(...)` taking the exact declared params in order and using sandboxed host helpers (`host_workspace_read`, `host_workspace_write`, `host_workspace_list`).\n\
+         - Reply with strictly valid JSON: {{\"candidate_content\": \"...\", \"note\": \"concise summary of the improvement\"}}"
+    )
+}
+
+/// A practice case for the fixer is held back (judged on, never shown to whoever writes better fixer instructions) by the hash of its id.
+fn held_back_case(case_id: &str) -> bool {
+    u8::from_str_radix(&sha256_hex(case_id.as_bytes())[..2], 16).unwrap_or(0) % 3 != 0
+}
+
+/// The fixer's instructions, in use against a candidate, on the held-back practice cases. The model varies, so each case is tried
+/// `RUNS` times by each, in two halves, and the candidate is better only when its gain beats the noise between cases in both halves
+/// (the same rule as for the writer of improvements). Too few held-back cases to tell: nothing runs and nothing is promoted.
+/// Returns the verdict as the promotion step wants it, and the numbers.
+fn compare_fixers(root_data_dir: &Path, cfg: &Config, champion: &str, candidate: &str, cases: &[ReplayCase]) -> (CandidateEvalResult, Value) {
+    use crate::improve::writers::{clear_gain, par_map, MIN_HELD, RUNS};
+    let held: Vec<&ReplayCase> = cases.iter().filter(|c| held_back_case(&c.case_id)).collect();
+    let none = |cases_run| CandidateEvalResult { candidate_compiled: true, compile_error: None, should_promote: false, champion_score: 0.0, candidate_score: 0.0, regressions: 0, cases_run };
+    if held.len() < MIN_HELD {
+        return (none(0), json!({"cases": held.len(), "clear": false}));
+    }
+    let jobs: Vec<(usize, usize, usize)> = (0..held.len()).flat_map(|i| (0..2).flat_map(move |w| (0..RUNS).map(move |r| (i, w, r)))).collect();
+    let scores = par_map(&jobs, &|(i, w, _)| {
+        let checks = run_improver_case(root_data_dir, cfg, if *w == 0 { champion } else { candidate }, held[*i]);
+        checks.iter().filter(|ok| **ok).count() as f64 / checks.len().max(1) as f64
+    });
+    let avg = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    let of = |i: usize, w: usize, half: Option<usize>| -> f64 {
+        avg(&jobs.iter().zip(&scores).filter(|(j, _)| j.0 == i && j.1 == w && half.is_none_or(|h| j.2 % 2 == h)).map(|(_, s)| *s).collect::<Vec<_>>())
+    };
+    let lifts = |half: Option<usize>| (0..held.len()).map(|i| of(i, 1, half) - of(i, 0, half)).collect::<Vec<_>>();
+    let (lift, noise, clear) = clear_gain(&lifts(None), [avg(&lifts(Some(0))), avg(&lifts(Some(1)))]);
+    let (before, after) = (avg(&(0..held.len()).map(|i| of(i, 0, None)).collect::<Vec<_>>()), avg(&(0..held.len()).map(|i| of(i, 1, None)).collect::<Vec<_>>()));
+    let numbers = json!({"cases": held.len(), "runs": RUNS, "before": before, "after": after, "lift": lift, "noise": noise, "clear": clear,
+        "by_case": (0..held.len()).map(|i| json!({"case": held[i].case_id, "before": of(i, 0, None), "after": of(i, 1, None)})).collect::<Vec<_>>()});
+    (CandidateEvalResult { should_promote: clear, champion_score: before, candidate_score: after, ..none(held.len()) }, numbers)
+}
+
+/// For the proof runs: the same held-back comparison the loop makes, between two sets of fixer instructions, with its numbers.
+pub fn compare_fixer_instructions(root_data_dir: &Path, cfg: &Config, champion: &str, candidate: &str) -> Value {
+    let cases: Vec<ReplayCase> = with_evolution_lock(root_data_dir, || load_replay_cases_unlocked(root_data_dir)).into_iter().filter(|c| c.artifact_id == DEFAULT_IMPROVER_ID).collect();
+    compare_fixers(root_data_dir, cfg, champion, candidate, &cases).1
+}
+
+fn run_improver_case(root_data_dir: &Path, cfg: &Config, improver_instructions: &str, case: &ReplayCase) -> Vec<bool> {
+    try_fixer(root_data_dir, cfg, improver_instructions, case).0
+}
+
+/// One practice case with the fixer instructions given: (which checks passed, the script it wrote, what happened when that ran).
+fn try_fixer(root_data_dir: &Path, cfg: &Config, improver_instructions: &str, case: &ReplayCase) -> (Vec<bool>, String, String) {
+    let failed = |wrote: &str, why: &str| (vec![false; case.checks.len().max(1)], wrote.to_string(), why.to_string());
     let Ok(sandbox) = SandboxDir::new(root_data_dir) else {
-        return vec![false; case.checks.len().max(1)];
+        return failed("", "no room to try it");
     };
     if populate_setup_files(&sandbox.cfg.workspace_dir, &case.setup_files).is_err() {
-        return vec![false; case.checks.len().max(1)];
+        return failed("", "the sample could not be set up");
     }
     if improver_instructions.trim().is_empty() {
-        return vec![false; case.checks.len().max(1)];
+        return failed("", "no instructions");
     }
 
     if cfg.model_configured() {
-        let system = format!(
-            "{improver_instructions}\n\nNever mention internal scripting engine names. Reply with JSON: {{\"candidate_content\": \"<improved script or instructions>\", \"output\": \"<summary>\"}}"
-        );
+        let system = fixer_system(improver_instructions);
         let user = json!({
             "prompt_or_input": case.prompt_or_input,
             "args": case.args,
@@ -1559,28 +1619,24 @@ fn run_improver_case(
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 if !candidate.trim().is_empty() && candidate.contains("fn main") {
-                    if check_script(&sandbox.cfg, candidate).is_err() {
-                        return vec![false; case.checks.len().max(1)];
+                    if let Err(e) = check_script(&sandbox.cfg, candidate) {
+                        return failed(candidate, &format!("it does not compile: {}", sanitize_no_jargon(&e)));
                     }
                     let (ok, output) = match run_library_skill(&sandbox.cfg, candidate, &case.args)
                     {
                         Ok(out) => (true, out),
                         Err(err) => (false, err),
                     };
-                    return grade_checks(&case.checks, ok, &output, &sandbox.cfg.workspace_dir);
+                    let what = if ok { format!("it ran and printed: {output}") } else { format!("it failed: {}", sanitize_no_jargon(&output)) };
+                    return (grade_checks(&case.checks, ok, &output, &sandbox.cfg.workspace_dir), candidate.to_string(), what);
                 }
                 let text = extract_model_output_text(&reply);
-                grade_checks(&case.checks, true, &text, &sandbox.cfg.workspace_dir)
+                (grade_checks(&case.checks, true, &text, &sandbox.cfg.workspace_dir), text, "it wrote no script".to_string())
             }
-            Err(err) => grade_checks(&case.checks, false, &err, &sandbox.cfg.workspace_dir),
+            Err(err) => (grade_checks(&case.checks, false, &err, &sandbox.cfg.workspace_dir), String::new(), err),
         }
     } else {
-        grade_checks(
-            &case.checks,
-            true,
-            improver_instructions,
-            &sandbox.cfg.workspace_dir,
-        )
+        (grade_checks(&case.checks, true, improver_instructions, &sandbox.cfg.workspace_dir), String::new(), String::new())
     }
 }
 
@@ -1673,6 +1729,10 @@ fn evaluate_candidate_cases(
             regressions: 0,
             cases_run: 0,
         });
+    }
+
+    if kind == "improver" && sandbox_root_cfg.model_configured() {
+        return Ok(compare_fixers(root_data_dir, sandbox_root_cfg, champion_content, candidate_content, cases).0);
     }
 
     let mut champ_case_scores = Vec::with_capacity(cases.len());
@@ -2478,7 +2538,7 @@ pub fn propose_improvement_with_model(
     }
 
     let lib_item = library.as_deref().and_then(|l| l.get(artifact_id));
-    let (improver_instructions, kind, active_version, current_content, params, recent_outcomes, cases) =
+    let (improver_instructions, kind, active_version, current_content, params, recent_outcomes, cases, tried) =
         with_evolution_lock(root_data_dir, || {
             let mut versions = load_versions_unlocked(root_data_dir);
             if !versions.iter().any(|a| a.id == artifact_id) {
@@ -2549,12 +2609,23 @@ pub fn propose_improvement_with_model(
                 relevant = relevant.split_off(start);
             }
 
+            // Better fixer instructions are written from the practice cases they may learn from and judged on the others.
+            let for_fixer = artifact_id == DEFAULT_IMPROVER_ID;
             let all_cases = load_replay_cases_unlocked(root_data_dir);
             let cases: Vec<Value> = all_cases
                 .into_iter()
-                .filter(|c| c.artifact_id == artifact_id)
+                .filter(|c| c.artifact_id == artifact_id && !(for_fixer && held_back_case(&c.case_id)))
                 .map(|c| c.to_json())
                 .collect();
+            if for_fixer && cases.is_empty() {
+                return Err("the fixer has no practice cases it may learn from yet".to_string());
+            }
+            // What an earlier try at better fixer instructions got wrong, so a second try is not the first again.
+            let tried: Vec<String> = if for_fixer {
+                ev.versions.iter().rev().filter(|v| v.status == "rejected" && v.author == "ergon-self-improve").take(2).map(|v| truncate(&v.content, 400)).collect()
+            } else {
+                Vec::new()
+            };
 
             Ok((
                 improver_instructions,
@@ -2564,18 +2635,22 @@ pub fn propose_improvement_with_model(
                 active.params.clone(),
                 relevant,
                 cases,
+                tried,
             ))
         })?;
 
-    let system = format!(
-        "{improver_instructions}\n\
-         Rules:\n\
-         - Never mention internal scripting engine names.\n\
-         - Preserve existing passing behavior while fixing reported failures, edits, and replay checks.\n\
-         - If artifact kind is 'tool' or 'skill', keep `pub fn main(...)` taking the exact declared params in order and using sandboxed host helpers (`host_workspace_read`, `host_workspace_write`, `host_workspace_list`).\n\
-         - Reply with strictly valid JSON: {{\"candidate_content\": \"...\", \"note\": \"concise summary of the improvement\"}}"
-    );
-    let user = json!({
+    let system = fixer_system(&improver_instructions);
+    // What the instructions in use wrote on each practice case it may learn from, and what came of it.
+    let attempts: Vec<Value> = if artifact_id == DEFAULT_IMPROVER_ID {
+        let practice: Vec<ReplayCase> = with_evolution_lock(root_data_dir, || load_replay_cases_unlocked(root_data_dir)).into_iter().filter(|c| c.artifact_id == DEFAULT_IMPROVER_ID && !held_back_case(&c.case_id)).take(8).collect();
+        crate::improve::writers::par_map(&practice, &|c| {
+            let (checks, wrote, what) = try_fixer(root_data_dir, cfg, &improver_instructions, c);
+            json!({"asked": truncate(&c.prompt_or_input, 500), "wrote": truncate(&wrote, 600), "every_check_passed": checks.iter().all(|ok| *ok), "what_happened": truncate(&what, 200)})
+        })
+    } else {
+        Vec::new()
+    };
+    let mut user = json!({
         "artifact_id": artifact_id,
         "kind": kind,
         "active_version": active_version,
@@ -2583,8 +2658,14 @@ pub fn propose_improvement_with_model(
         "current_content": current_content,
         "recent_outcomes": recent_outcomes,
         "replay_cases": cases,
-    })
-    .to_string();
+    });
+    if !tried.is_empty() {
+        user["earlier_attempts_that_did_not_help"] = json!(tried);
+    }
+    if !attempts.is_empty() {
+        user["what_the_current_instructions_wrote_on_practice_cases"] = json!(attempts);
+    }
+    let user = user.to_string();
 
     let messages = vec![
         json!({ "role": "system", "content": system }),

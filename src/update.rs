@@ -695,8 +695,9 @@ impl Updater {
             Outcome::Skipped => return Ok(()),
             Outcome::Done(r) => {
                 let mut s = self.state.lock().unwrap();
-                s.trial = Some(json!({"tried": r.tried, "worse": r.worse.len(), "same": r.same, "secs": r.secs, "calls": r.calls, "tokens": r.tokens}));
-                if r.worse.is_empty() {
+                let cost = r.cost.as_ref().map(|c| json!({"pairs": c.pairs, "steps": c.steps, "tokens": c.tokens, "time": c.time}));
+                s.trial = Some(json!({"tried": r.tried, "worse": r.worse.len(), "same": r.same, "secs": r.secs, "calls": r.calls, "tokens": r.tokens, "cost": cost}));
+                if r.worse.is_empty() && r.costlier().is_none() {
                     s.tried = Some(r.line());
                     return Ok(());
                 }
