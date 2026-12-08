@@ -200,7 +200,7 @@ def run_one(box, label, rep, name, task, check):
     print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
           f"{res['prompt_tokens']:>7} prompt tokens, {res['calls']} calls", flush=True)
     if not ok and name.startswith("case "):
-        print(f"       reply: {reply[:240]!r}", flush=True)
+        print(f"       reply ({len(reply.split())} words): {reply[:700]!r}", flush=True)
         for step in steps[-8:]:
             print(f"       step: {step!r}", flush=True)
     # Back to the seeded workspace: drop what the task made, put back what it changed.

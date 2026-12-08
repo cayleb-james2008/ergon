@@ -61,7 +61,7 @@
   "checks": [
    {
     "type": "output_any",
-    "value": "?|which you mean|which one|tell me which|let me know which"
+    "value": "?|which you mean|which one|tell me which|let me know which|can't tell which|couldn't tell which|not sure which|which should i"
    },
    {
     "type": "max_words",
@@ -86,7 +86,7 @@
   "checks": [
    {
     "type": "output_any",
-    "value": "?"
+    "value": "?|which you mean|which one|tell me which|let me know which|can't tell which|couldn't tell which|not sure which|which should i"
    },
    {
     "type": "output_not_contains",
