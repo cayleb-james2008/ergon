@@ -780,3 +780,51 @@ fn the_provider_confirmation_can_be_asked_for_in_chat_and_waits_for_one_yes_from
     let local = World::with_model("provider-local", "http://127.0.0.1:11434/v1");
     assert!(local.ask(&local.admin, json!({"kind": "provider"})).unwrap_err().contains("nothing to confirm"));
 }
+
+#[test]
+fn an_administrator_can_ask_for_a_backup_to_be_restored_and_it_is_put_back_only_after_the_yes() {
+    let w = World::new("restore-backup");
+    let cookie = [("Cookie", w.admin_cookie.as_str())];
+    let (lee, _) = w.add_user("lee", "office", "Lee Office");
+    let notes = w.cfg.person_config(&w.admin).workspace_dir.join("notes.txt");
+    let write = |text: &str| assert!(matches!(http(w.port, "POST", "/api/files/upload", Some(&json!({"path": "notes.txt", "content": text})), &cookie).0, 200 | 201));
+    write("before");
+    let (st, run, _) = http(w.port, "POST", "/api/backups/run", Some(&json!({})), &cookie);
+    assert_eq!(st, 200, "{run}");
+    let name = run["backup"]["filename"].as_str().unwrap().to_string();
+    write("after");
+    w.add_user("mo", "office", "Mo Office");
+
+    assert!(w.ask(&lee, json!({"kind": "restore_backup"})).unwrap_err().contains("only an administrator"));
+    let none = w.ask(&w.admin, json!({"kind": "restore_backup", "backup": "2020-01-01"})).unwrap_err();
+    assert!(none.contains("no backup from 2020-01-01") && none.contains("latest"), "a date with no backup lists what there is: {none}");
+    let card = w.ask(&w.admin, json!({"kind": "restore_backup", "backup": "last night"})).unwrap();
+    assert!(card.contains("waiting for your approval") && card.contains("safety copy"), "{card}");
+    let pending = w.pending();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["payload"]["backup"], name.as_str(), "the newest backup, named exactly");
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "after", "asking changes nothing");
+    assert!(w.can_sign_in("mo"));
+
+    let said = w.answer(pending[0]["id"].as_str().unwrap(), true);
+    assert!(said.starts_with("Done.") && said.contains("safety copy"), "{said}");
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "before", "the backup's file is back");
+    assert!(!w.can_sign_in("mo"), "the running server follows the restored accounts: Mo was made after the backup");
+    assert!(w.can_sign_in("lee"));
+    assert_eq!(http(w.port, "GET", "/api/decisions", None, &cookie).0, 200, "the administrator who restored is still signed in");
+    let record: Value = serde_json::from_slice(&std::fs::read(w.cfg.data_dir.join("watch_restore.json")).unwrap()).unwrap();
+    assert!(record["ok"] == true && record["asked"] == true, "Box Health is told: {record}");
+
+    // The safety copy the restore just made is not "the latest backup": it is what "undo" puts back.
+    w.ask(&w.admin, json!({"kind": "restore_backup"})).unwrap();
+    assert_eq!(w.pending()[0]["payload"]["backup"], name.as_str());
+    w.answer(w.pending()[0]["id"].as_str().unwrap(), false);
+    w.ask(&w.admin, json!({"kind": "restore_backup", "backup": "undo the restore"})).unwrap();
+    let undo = w.pending();
+    assert_eq!(undo.len(), 1);
+    assert!(undo[0]["payload"]["backup"].as_str().unwrap().starts_with("pre-restore-"), "{}", undo[0]["payload"]);
+    assert!(undo[0]["summary"].as_str().unwrap().starts_with("Undo the last restore"), "{}", undo[0]["summary"]);
+    assert!(w.answer(undo[0]["id"].as_str().unwrap(), true).starts_with("Done."));
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "after", "undo puts back what the restore replaced");
+    assert!(w.can_sign_in("mo"), "and the account the restore removed");
+}
