@@ -95,6 +95,8 @@ pub enum UiCard {
         risk_tier: String, // low | medium | high
         diff_preview: Option<String>,
         status: String, // pending | approved | denied | revised
+        /// What the yes button says when "Yes, go ahead" would hide the act ("Erase for good").
+        yes: String,
     },
     SetupWizardCard {
         id: String,
@@ -253,6 +255,7 @@ impl UiCard {
                     s @ ("pending" | "approved" | "denied" | "revised" | "failed") => s.to_string(),
                     _ => "pending".to_string(),
                 },
+                yes: validate_safe_text(v["yes"].as_str().unwrap_or(""), 40, "yes").unwrap_or_default(),
             }),
             "SetupWizardCard" => {
                 let mut fields = Vec::new();
@@ -501,9 +504,11 @@ impl UiCard {
                 risk_tier,
                 diff_preview,
                 status,
+                yes,
             } => json!({
                 "id": id,
                 "kind": "PermissionGateCard",
+                "yes": yes,
                 "decision_id": decision_id,
                 "title": title,
                 "summary": summary,
