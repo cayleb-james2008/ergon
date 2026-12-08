@@ -864,6 +864,8 @@ pub fn query_company_db(
             if table_norm == "waiting" {
                 // What needs an answer today in one look: mail not yet answered, and the jobs on hold.
                 rows.retain(|r| !matches!(r["status"].as_str(), Some("reply_sent" | "reply_denied")));
+                // What people told customers they would do, and have not yet done.
+                rows.extend(crate::duties::promises::open_rows(root_cfg, principal_person_id, role.is_admin()));
                 if let Ok(board) = crate::desk::board::run(root_cfg, principal_person_id, &json!({"action": "find", "status": "hold"})) {
                     for j in board["matches"].as_array().into_iter().flatten() {
                         rows.push(json!({"kind": "job on hold", "line": j["line"], "title": j["title"], "details": j["details"]}));
