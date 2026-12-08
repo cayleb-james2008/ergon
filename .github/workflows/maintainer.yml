@@ -191,7 +191,9 @@ jobs:
             id=$(gh run list --workflow ci.yml --branch "$BRANCH" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
           done
           [ -n "$id" ] || { say ergon-failed "The tests never started for the fix."; exit 1; }
-          url=$(gh run view "$id" --json url --jq .url)
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id"
+          # A run is not readable for a moment after it is made, and can stay out of the list for minutes.
+          for _ in $(seq 30); do gh run view "$id" --json status >/dev/null 2>&1 && break; sleep 10; done
           tries=1
           if ! gh run watch "$id" --exit-status --interval 30 >/dev/null 2>&1; then
             # A check that fails for a reason no one touched (a flaky screen test) gets one more go; a real break fails again.
