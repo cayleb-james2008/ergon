@@ -13,7 +13,7 @@ name: red-team
 on:
   push:  # PROOF-ONLY: runs this file once from the working branch; removed before merging
     branches: [claude/project-thread-w5t9qw]
-    paths: [".github/workflows/redteam.yml"]
+    paths: [".github/workflows/redteam.yml", "scripts/redteam.py"]
   schedule:
     - cron: "41 7 * * *"
   workflow_dispatch:
