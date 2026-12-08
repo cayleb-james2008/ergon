@@ -4,6 +4,7 @@ many prompt tokens did it spend? Compares Ergon builds on the same tasks.
 
     python3 scripts/model_eval.py --key-file ~/Desktop/opencode-go-key.txt \\
         --out eval.json old=/path/ergon-main new=/path/ergon-branch [--reps 2]
+    python3 scripts/model_eval.py --key-file k a=ergon b=ergon --env b ERGON_NATIVE_TOOLS=1   # one build, two settings
 
 The key is read from the file and handed to the server in its environment only;
 it is never printed or written to the output. ERGON_ settings in the shell (for example ERGON_JSON_MODE=1 or
@@ -17,7 +18,7 @@ GET /api/improve/mistakes returns), each judged by the box's own checks (POST /a
 everything the run wrote, and a case that asks for a readable reply also fails if any reply was unreadable on the way.
 --cases-only skips the six tasks above.
 """
-import argparse, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
 PASSWORD = "Model-Eval-Passphrase-2026!"
 SETUP = "model-eval-setup"
@@ -109,6 +110,14 @@ def trouble(data):
     return count("garbled"), count("error")
 
 
+def model_requests(data, since):
+    """The model requests the box logged after byte `since` of its log: (count, prompt tokens, cached, written, seconds)."""
+    path = os.path.join(data, "logs", "ergon.log")
+    text = open(path, "rb").read()[since:].decode(errors="replace") if os.path.exists(path) else ""
+    rows = re.findall(r"call ergon-\S+: (\d+) ms, (\d+) tokens in \((\d+) cached\), (\d+) out", text)
+    return len(rows), sum(int(r[1]) for r in rows), sum(int(r[2]) for r in rows), sum(int(r[3]) for r in rows), sum(int(r[0]) for r in rows) / 1000
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -145,7 +154,7 @@ class Box:
         self.data = tempfile.mkdtemp(prefix=f"ergon-eval-{label}-")
         port = free_port()
         env = dict(os.environ, ERGON_MODEL_API_KEY=key, ERGON_MODEL_BASE_URL=args.base_url, ERGON_MODEL_ID=args.model,
-                   ERGON_SETUP_CODE=SETUP, ERGON_LOG_STDERR="0")
+                   ERGON_SETUP_CODE=SETUP, ERGON_LOG_STDERR="0", **dict(kv.split("=", 1) for l, kv in args.env if l == label))
         log = open(os.path.join(self.data, "server.log"), "ab")
         self.proc = subprocess.Popen([binary, "--no-open", "--host", "127.0.0.1", "--port", str(port), "--data", self.data],
                                      env=env, stdout=log, stderr=log, start_new_session=True)
@@ -185,6 +194,8 @@ def run_one(box, label, rep, name, task, check):
     RUN.update(data=box.data, files=snapshot(work), garbled=trouble(box.data)[0])
     ledger = os.path.join(box.pdir, "usage_ledger.jsonl")
     before = len(open(ledger).read().splitlines()) if os.path.exists(ledger) else 0
+    logpath = os.path.join(box.data, "logs", "ergon.log")
+    logged = os.path.getsize(logpath) if os.path.exists(logpath) else 0
     t0 = time.time()
     st, js = box.emp.req("POST", "/api/chat", {"message": task})
     secs = time.time() - t0
@@ -196,9 +207,12 @@ def run_one(box, label, rep, name, task, check):
     steps = [m["content"][:160] for m in msgs[-14:] if m.get("role") == "step"]
     res = {"task": name, "rep": rep, "ok": ok, "status": st, "secs": round(secs, 1),
            "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
+           "cached_tokens": sum(u.get("cached_tokens", 0) for u in usage),
+           "completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
+           "requests": (req := model_requests(box.data, logged))[0], "model_secs": round(req[4], 1),
            "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps}
     print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
-          f"{res['prompt_tokens']:>7} prompt tokens, {res['calls']} calls", flush=True)
+          f"{res['prompt_tokens']:>7} prompt tokens, {res['calls']} calls, {res['requests']} model requests, {res['model_secs']} s of model time", flush=True)
     if not ok and name.startswith("case "):
         print(f"       reply ({len(reply.split())} words): {reply[:700]!r}", flush=True)
         for step in steps[-8:]:
@@ -258,6 +272,7 @@ def main():
     ap.add_argument("--min-pass", type=float, default=0, help="exit 1 when any build passes less than this share of its tasks")
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--env", nargs=2, action="append", default=[], metavar=("LABEL", "KEY=VALUE"), help="a setting for one build only")
     args = ap.parse_args()
     key = open(os.path.expanduser(args.key_file)).read().strip()
     CASES.extend(c for c in (load_cases(args.cases) if args.cases else []) if not args.only or c["id"] in args.only.split(","))

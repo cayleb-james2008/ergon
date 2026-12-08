@@ -937,3 +937,24 @@ fn a_step_run_by_a_yes_is_not_run_again_when_the_model_resends_it() {
     let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
     assert!(threads.contains("already happened"), "{threads}");
 }
+
+#[test]
+fn the_assistant_cannot_put_up_its_own_card_to_take_a_no_back() {
+    use ergon_rs::desktop_control::{mint_pair_token, pair_node_with_token};
+    let ask = json!({"tool": "flag_decision", "args": {"summary": "Send is blocked by your earlier no. Reverse it?"}});
+    let checkpoint = json!({"tool": "request_checkpoint", "args": {"prompt": "May I press Send in the new message after all?", "input_mode": "yes_no"}});
+    let click = on_pc(json!({"action": "click", "window": "1", "element": "e2"}));
+    let o = office("pc-reask", "Reports API", vec![click, json!({"done": true, "summary": "Waiting."}), ask, checkpoint]);
+    let token = mint_pair_token(&o.data, "default", "default", "pc", None).unwrap();
+    pair_node_with_token(&o.data, token["token"].as_str().unwrap(), "pc", "windows", "x86_64", Some("sim")).unwrap();
+    o.say("Send the message");
+    let (_, body) = http(o.app, "GET", "/api/decisions", None);
+    let all: Value = serde_json::from_str(&body).unwrap();
+    let id = all["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, answer) = http(o.app, "POST", &format!("/api/decisions/{id}/deny"), Some("{}"));
+    assert_eq!(status, 200, "{answer}");
+    o.say("Finish it");
+    assert_eq!(o.waiting("question") + o.waiting("checkpoint"), 0, "no card of its own about the refused step");
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("Do not ask again"), "{threads}");
+}
