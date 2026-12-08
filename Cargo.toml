@@ -1,6 +1,6 @@
 [package]
 name = "ergon-rs"
-version = "0.51.9"
+version = "0.51.10"
 edition = "2021"
 license = "MIT"
 

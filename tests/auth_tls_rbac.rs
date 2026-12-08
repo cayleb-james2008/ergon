@@ -1328,7 +1328,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
     let bad_state = http_req(
         port,
         "GET",
-        "/api/auth/oidc/callback?code=any&state=forged-state",
+        "/api/auth/oidc/callback?code=any&state=forged-state&json=1",
         None,
         &[],
     );
@@ -1351,7 +1351,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
     let bad_nonce_cb = http_req(
         port,
         "GET",
-        &format!("/api/auth/oidc/callback?code=code_bad_nonce&state={state_1}"),
+        &format!("/api/auth/oidc/callback?code=code_bad_nonce&state={state_1}&json=1"),
         None,
         &[("Cookie", &bind_1)],
     );
@@ -1382,7 +1382,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
     let csrf_cb = http_req(
         port,
         "GET",
-        &format!("/api/auth/oidc/callback?code=code_good_2&state={state_2}"),
+        &format!("/api/auth/oidc/callback?code=code_good_2&state={state_2}&json=1"),
         None,
         &[],
     );
@@ -1402,7 +1402,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
     let replay = http_req(
         port,
         "GET",
-        &format!("/api/auth/oidc/callback?code=code_good_2&state={state_2}"),
+        &format!("/api/auth/oidc/callback?code=code_good_2&state={state_2}&json=1"),
         None,
         &[("Cookie", &bind_2)],
     );
@@ -1444,10 +1444,9 @@ fn oidc_discovery_pkce_callback_end_to_end() {
     let verified_other = sign_in_as("code_takeover_1", "attacker-sub-1", true);
     assert_eq!(verified_other.status, 403, "linked account taken over by email: {}", verified_other.body);
     let unverified = sign_in_as("code_takeover_2", "attacker-sub-2", false);
-    assert_eq!(unverified.status, 200, "{}", unverified.body);
-    let u = unverified.json()["user"].clone();
-    assert_ne!(u["username"], me["user"]["username"], "unverified email matched Olivia: {u}");
-    assert_ne!(u["role"], json!("office"));
+    // An email the provider says is unconfirmed signs nobody in: no new account, no link to Olivia's.
+    assert_eq!(unverified.status, 403, "{}", unverified.body);
+    assert!(unverified.body.contains("not confirmed"), "{}", unverified.body);
 }
 
 #[test]
