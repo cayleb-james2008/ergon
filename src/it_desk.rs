@@ -146,7 +146,7 @@ fn find_user(ctx: &Ctx, who: &str) -> Result<AuthUser, String> {
     let users = ctx.auth.list_users();
     let mut hits: Vec<AuthUser> = users
         .iter()
-        .filter(|u| u.id == who.trim() || u.username == w || u.email.as_deref() == Some(w.as_str()) || u.display_name.to_ascii_lowercase() == w)
+        .filter(|u| u.id == who.trim() || u.person_id.to_ascii_lowercase() == w || u.username == w || u.email.as_deref() == Some(w.as_str()) || u.display_name.to_ascii_lowercase() == w)
         .cloned()
         .collect();
     if hits.is_empty() {
@@ -155,7 +155,7 @@ fn find_user(ctx: &Ctx, who: &str) -> Result<AuthUser, String> {
     }
     match hits.len() {
         1 => Ok(hits[0].clone()),
-        0 => Err(format!("no one called '{}' has an account here", who.trim())),
+        0 => Err(format!("no one called '{}' has an account here: use their email address or full name", who.trim())),
         _ => Err(format!("more than one person matches '{}': use their email", who.trim())),
     }
 }

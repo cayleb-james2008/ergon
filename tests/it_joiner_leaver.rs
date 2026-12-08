@@ -427,6 +427,8 @@ fn erasing_a_turned_off_person_deletes_their_folder_and_account_and_nothing_of_a
     w.add_user("rb", "member", "Robin Boyd");
     w.add_user("ra", "member", "Robin Ames");
     assert!(w.ask(&w.admin, json!({"kind": "erase", "user": "Robin"})).unwrap_err().contains("more than one person matches"), "two of them: the agent is told to say which");
+    // The people list shows a person's ID, so that finds them too (a real AI passed "sam-torres" for "Sam Torres").
+    assert!(w.ask(&w.admin, json!({"kind": "erase", "user": lee.id})).unwrap_err().contains("can still sign in"));
     assert!(w.ask(&sam, json!({"kind": "erase", "user": "lee@demo.example"})).unwrap_err().contains("only an administrator"));
     w.ask(&w.admin, json!({"kind": "leaver", "user": "lee@demo.example", "successor": "sam@demo.example"})).unwrap();
     let id = w.pending()[0]["id"].as_str().unwrap().to_string();
