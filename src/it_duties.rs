@@ -20,7 +20,6 @@ use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
 
 const DAY_MS: u64 = 86_400_000;
-const ACCESS_REVIEW_EVERY: u64 = 7 * DAY_MS;
 const UNUSED_ACCOUNT_DAYS: u64 = 90;
 const NEVER_SIGNED_IN_DAYS: u64 = 14;
 const STALE_KEY_DAYS: u64 = 90;
@@ -130,12 +129,12 @@ fn post_finding(dir: &std::path::Path, title: &str, summary: &str, lines: &[Stri
     )
 }
 
-/// Runs whatever is due. Returns the duties that ran, so the caller can say what happened.
-/// `notify` is told about each new card so the admin's phone can ping.
-pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
+/// The weekly access review. When it runs is its routine's schedule (`company_routines.rs`), not a clock in here;
+/// the same findings never come back as a second card, so a repeat is harmless. Returns what ran, so the caller
+/// can say what happened. `notify` is told about each new card so the admin's phone can ping.
+pub fn run(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
     let mut ran = Vec::new();
-    let last = state(ctx.root)["duties"]["access_review"]["last_run_ms"].as_u64().unwrap_or(0);
-    if !ctx.auth.has_users() || now.saturating_sub(last) < ACCESS_REVIEW_EVERY {
+    if !ctx.auth.has_users() {
         return ran;
     }
     let findings = access_findings(ctx, now);
@@ -273,6 +272,7 @@ pub fn coverage(data_dir: &std::path::Path, now: u64) -> [(&'static str, &'stati
     };
     let a = &st["duties"]["access_review"];
     let access = match a["last_run_ms"].as_u64() {
+        _ if crate::company_routines::paused(data_dir, "access-review") => ("Accounts and access", "partly", "Admins add people, reset passwords and turn accounts off, and joiner and leaver changes need one approval. The weekly access review is paused, so nothing is looking at accounts and keys until it is turned back on (ask your agent). Ergon cannot see accounts inside Microsoft, Google or other apps.".to_string()),
         Some(t) => ("Accounts and access", "partly", format!(
             "Admins add people, reset passwords and turn accounts off, and joiner and leaver changes need one approval. Every week Ergon reviews its own accounts and keys (last run {} days ago, {} thing(s) found). It cannot see accounts inside Microsoft, Google or other apps.",
             days_since(now, t), a["findings"].as_u64().unwrap_or(0))),

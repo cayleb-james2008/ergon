@@ -697,6 +697,10 @@ export type Routine = {
   expected_inputs?: string[];
   pack_deliverables?: boolean;
   recent_runs?: RoutineRunRecord[];
+  /** How the server reads the schedule ("weekdays 08:30", "every 1h"). */
+  cadence_label?: string;
+  /** One of the company's own standing jobs, shown to whoever manages the company. */
+  company?: boolean;
 };
 
 export function isDeterministicRoutine(rt: Pick<Routine, "skill_id" | "steps_v2">): boolean {
@@ -4898,6 +4902,18 @@ export type GoalLoop = {
 /** Start a goal: the main agent runs it in its own thread, so the person keeps chatting. */
 export async function startGoalRun(goalId: string, message: string): Promise<Res<{ thread_id: string }>> {
   return call("/api/chat", { method: "POST", body: { message, goal_id: goalId } });
+}
+
+/** Everything that repeats: your own routines, plus the company's standing jobs when you manage the company. */
+export async function getRoutines(): Promise<Res<{ routines: Routine[] }>> {
+  const r = await call<{ routines?: Routine[] }>("/api/routines");
+  if (!r.ok) return r;
+  return { ok: true, data: { routines: Array.isArray(r.data.routines) ? r.data.routines : [] } };
+}
+
+/** Pause or resume one repeating job. */
+export async function setRoutineEnabled(id: string, enabled: boolean): Promise<Res<{ routine: Routine }>> {
+  return call(`/api/routines/${encodeURIComponent(id)}`, { method: "PATCH", body: { enabled } });
 }
 
 export async function getGoals(): Promise<Res<{ ok?: boolean; goals: GoalLoop[] }>> {

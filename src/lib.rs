@@ -53,6 +53,7 @@ pub mod hindsight_dates;
 pub mod hindsight_memory;
 pub mod hindsight_recall;
 pub mod hindsight_retain;
+pub mod company_routines;
 pub mod duties;
 pub mod import;
 mod import_db;

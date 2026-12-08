@@ -187,7 +187,7 @@ fn the_weekly_access_review_posts_one_card_for_real_findings_and_stays_quiet_aft
 
     let now = ergon_rs::records::now_millis();
     let mut pings = Vec::new();
-    assert_eq!(ergon_rs::it_duties::run_due(&ctx, now, |p, t, _| pings.push((p.to_string(), t.to_string()))), vec!["access_review"]);
+    assert_eq!(ergon_rs::it_duties::run(&ctx, now, |p, t, _| pings.push((p.to_string(), t.to_string()))), vec!["access_review"]);
     let cards: Vec<Value> = ergon_rs::records::load_decisions(&admin_dir).into_iter().filter(|d| d["kind"] == "it_finding").collect();
     assert_eq!(cards.len(), 1);
     let lines = cards[0]["steps"].to_string();
@@ -195,9 +195,8 @@ fn the_weekly_access_review_posts_one_card_for_real_findings_and_stays_quiet_aft
     assert!(lines.contains("Gone Person's account is off but still holds 1 access key"), "{lines}");
     assert!(!lines.contains("Only one administrator"), "{lines}");
     assert_eq!(pings.len(), 1);
-    // Not due again, and the same findings do not come back as a second card.
-    assert!(ergon_rs::it_duties::run_due(&ctx, now + 3_600_000, |_, _, _| {}).is_empty());
-    ergon_rs::it_duties::run_due(&ctx, now + 8 * 86_400_000, |_, _, _| {});
+    // Run again a week on (the routine's schedule decides when), the same findings do not come back as a second card.
+    ergon_rs::it_duties::run(&ctx, now + 8 * 86_400_000, |_, _, _| {});
     assert_eq!(ergon_rs::records::load_decisions(&admin_dir).iter().filter(|d| d["kind"] == "it_finding").count(), 1);
     // The coverage list says what really ran.
     let [access, _] = ergon_rs::it_duties::coverage(&cfg.data_dir, now + 8 * 86_400_000);

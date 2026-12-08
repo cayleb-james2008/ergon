@@ -97,20 +97,8 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
                 }
             }
         });
-        let duties = crate::it_duties::Ctx { root: &st.cfg, auth: &st.auth, people: &st.people };
-        crate::it_duties::run_due(&duties, now, |pid, title, body| {
-            let person = st.people.read().unwrap().people.iter().find(|p| p.id == pid).cloned();
-            if let Some(p) = person {
-                watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), pid, "it_duty", title, body);
-            }
-        });
+        // The duties themselves are routines now (company/routines.json), run by the scheduler like any other.
         let office = crate::duties::Ctx { root: &st.cfg, auth: &st.auth, people: &st.people };
-        crate::duties::run_due(&office, now, |pid, title, body| {
-            let person = st.people.read().unwrap().people.iter().find(|p| p.id == pid).cloned();
-            if let Some(p) = person {
-                watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), pid, "duty", title, body);
-            }
-        });
         crate::duties::improve_cycle(&office, now);
         super::routes_improve::library_cycle(&st, now, false);
         // Anything that arrived while no one was looking (or that the model could not file earlier) gets its category.
@@ -1107,6 +1095,7 @@ pub fn try_route_manage(
                 parsed["status"].as_str(),
             ) {
                 Ok(bn) => {
+                    crate::growth_engine::sync_routine(&runtime.cfg.data_dir, &bn);
                     respond_json(stream, 200, &json!({ "ok": true, "bottleneck": bn.to_json() }))
                 }
                 Err(e) => respond_err(stream, 400, &e),

@@ -80,7 +80,7 @@ impl Cadence {
                 tz_offset_mins,
             } => {
                 if *tz_offset_mins == 0 {
-                    expr.clone()
+                    weekdays_label(expr).unwrap_or_else(|| expr.clone())
                 } else {
                     format!("{expr} {}", format_tz_offset(*tz_offset_mins))
                 }
@@ -122,6 +122,13 @@ impl Cadence {
     pub fn is_scheduled(&self) -> bool {
         !matches!(self, Cadence::Manual)
     }
+}
+
+/// "weekdays 08:30" for the cron slot "30 8 * * 1-5", so the label reads as it was said and parses back.
+fn weekdays_label(expr: &str) -> Option<String> {
+    let f: Vec<&str> = expr.split_whitespace().collect();
+    let [m, h, "*", "*", "1-5"] = f[..] else { return None };
+    Some(format!("weekdays {:02}:{:02}", h.parse::<u8>().ok()?, m.parse::<u8>().ok()?))
 }
 
 fn weekday_short(w: u8) -> &'static str {
@@ -532,6 +539,19 @@ pub fn parse_cadence(spec: &str) -> Result<Cadence, String> {
                 return Ok(Cadence::Daily { hour, minute });
             }
             Err(format!("invalid daily cadence: '{spec}'"))
+        }
+        // Monday to Friday, the way people say it. It is the cron slot "M H * * 1-5", which also
+        // carries the time zone; a routine saved as "weekdays 08:30" used to be stored but never ran.
+        "weekdays" => {
+            let (hour, minute) = match tokens.len() {
+                1 => (9, 0),
+                2 => parse_hhmm(tokens[1])?,
+                _ => return Err(format!("invalid weekdays cadence: '{spec}'")),
+            };
+            Ok(Cadence::Cron {
+                expr: format!("{minute} {hour} * * 1-5"),
+                tz_offset_mins: 0,
+            })
         }
         "weekly" => {
             if tokens.len() == 1 {

@@ -458,18 +458,65 @@ pub fn record_run(
     thread_id: &str,
     status: &str,
 ) -> Option<Value> {
+    record_run_at(person_data_dir, id, thread_id, status, records::now_millis())
+}
+
+/// `record_run` with the moment given, so a test can move the clock.
+pub fn record_run_at(
+    person_data_dir: &Path,
+    id: &str,
+    thread_id: &str,
+    status: &str,
+    at_ms: u64,
+) -> Option<Value> {
     with_lock(person_data_dir, || {
         let path = routines_path(person_data_dir);
         let mut items = load_raw(&path);
         let idx = items.iter().position(|r| r["id"].as_str() == Some(id))?;
         let count = items[idx]["run_count"].as_u64().unwrap_or(0) + 1;
-        items[idx]["last_run_ms"] = json!(records::now_millis());
+        items[idx]["last_run_ms"] = json!(at_ms);
         items[idx]["last_thread_id"] = json!(thread_id);
         items[idx]["last_status"] = json!(status);
         items[idx]["run_count"] = json!(count);
         let updated = items[idx].clone();
         let _ = save_raw(&path, &items);
         Some(updated)
+    })
+}
+
+/// Adds a routine under a fixed id that Ergon itself keeps (`template` names the built-in job that runs it, or
+/// the kind of routine it is). Adds nothing when the id is there, so asking again never undoes a pause or a
+/// retime. `last_run_ms` is when its old clock last ran it, so the move changes nothing about when it is next due.
+#[allow(clippy::too_many_arguments)]
+pub fn add_template(
+    person_data_dir: &Path,
+    id: &str,
+    template: &str,
+    name: &str,
+    about: &str,
+    schedule: &str,
+    last_run_ms: Option<u64>,
+    created_ms: u64,
+) -> Result<bool, String> {
+    let cadence = crate::scheduler::parse_cadence(schedule)?;
+    with_lock(person_data_dir, || {
+        let path = routines_path(person_data_dir);
+        let mut items = load_raw(&path);
+        if items.iter().any(|r| r["id"].as_str() == Some(id)) {
+            return Ok(false);
+        }
+        let mut item = json!({
+            "id": id, "template": template, "name": name, "prompt": about,
+            "schedule": cadence.canonical_label(), "skill_id": Value::Null, "enabled": true,
+            "created_ms": created_ms, "last_run_ms": last_run_ms, "last_thread_id": Value::Null,
+            "last_status": Value::Null, "run_count": 0,
+        });
+        if let Some(iv) = cadence.explicit_interval_secs() {
+            item["interval_secs"] = json!(iv);
+        }
+        items.push(item);
+        save_raw(&path, &items)?;
+        Ok(true)
     })
 }
 

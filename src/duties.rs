@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
 const DAY_MS: u64 = 86_400_000;
-const CHECK_EVERY: u64 = 60 * 60_000;
 /// A morning brief never pings anyone before this hour, on the server's clock.
 const BRIEF_FROM_HOUR: i64 = 6;
 /// Days past due when a first and a second reminder are drafted.
@@ -341,43 +340,62 @@ fn turned_off(ctx: &Ctx) -> Vec<String> {
     ctx.auth.list_users().into_iter().filter(|u| u.disabled).map(|u| u.person_id).collect()
 }
 
-/// Runs whatever is due. `notify` is told about each new card so the person's phone can ping.
-/// Returns the duties that did something.
-pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
+/// The office duties. Each is a routine of its own (`company_routines.rs`), so it is paused, retimed and listed
+/// like any other recurring work.
+pub const DUTIES: [&str; 3] = ["follow-ups", "brief", "meeting-prep"];
+
+/// Does one office duty now. When it runs is that routine's schedule, not a clock in here: every duty is safe to
+/// repeat (a follow-up is drafted once, a card is posted once, the brief comes once a day). `notify` is told
+/// about each new card so the person's phone can ping. Returns the duties that did something.
+pub fn run(ctx: &Ctx, now: u64, duty: &str, mut notify: impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
     let mut ran = Vec::new();
-    let last = state(ctx.root)["last_check_ms"].as_u64().unwrap_or(0);
-    if !ctx.auth.has_users() || now.saturating_sub(last) < CHECK_EVERY {
+    if !ctx.auth.has_users() {
         return ran;
     }
-    update_state(ctx.root, |st| st["last_check_ms"] = json!(now));
     let everyone = people(ctx);
-    let invoices = overdue_invoices(ctx.root, &everyone, now);
-    let quotes = quiet_quotes(ctx.root, now);
-
-    // Follow-up drafts, each held for a yes and never repeated.
-    if let Some(est) = est_cfg(ctx) {
-        let mut made = 0;
-        for (kind, items) in [("invoice", &invoices), ("quote", &quotes)] {
-            for o in items.iter().filter(|o| !o.to.is_empty()) {
-                if state(ctx.root)["followups"][&o.key].is_string() {
-                    continue;
-                }
-                match draft(ctx, &est, kind, o) {
-                    Ok(id) => {
-                        update_state(ctx.root, |st| st["followups"][&o.key] = json!(id));
-                        made += 1;
-                        notify(s(&est.1, "estimator"), "A follow-up is ready for your yes", &o.plain);
-                    }
-                    Err(e) => update_state(ctx.root, |st| st["last_error"] = json!(e)),
-                }
+    match duty {
+        "follow-ups" => {
+            if follow_ups(ctx, now, &everyone, &mut notify) {
+                ran.push("followups");
             }
         }
-        if made > 0 {
-            ran.push("followups");
+        "brief" => ran.extend(briefs(ctx, now, &everyone, &mut notify)),
+        "meeting-prep" => ran.extend((meeting_prep(ctx, now, &mut notify) > 0).then_some("meeting_prep")),
+        _ => {}
+    }
+    update_state(ctx.root, |st| st["last_run_ms"] = json!(now_millis()));
+    ran
+}
+
+/// Follow-up drafts, each held for a yes and never repeated.
+fn follow_ups(ctx: &Ctx, now: u64, everyone: &[Person], notify: &mut impl FnMut(&str, &str, &str)) -> bool {
+    let Some(est) = est_cfg(ctx) else { return false };
+    let invoices = overdue_invoices(ctx.root, everyone, now);
+    let quotes = quiet_quotes(ctx.root, now);
+    let mut made = 0;
+    for (kind, items) in [("invoice", &invoices), ("quote", &quotes)] {
+        for o in items.iter().filter(|o| !o.to.is_empty()) {
+            if state(ctx.root)["followups"][&o.key].is_string() {
+                continue;
+            }
+            match draft(ctx, &est, kind, o) {
+                Ok(id) => {
+                    update_state(ctx.root, |st| st["followups"][&o.key] = json!(id));
+                    made += 1;
+                    notify(s(&est.1, "estimator"), "A follow-up is ready for your yes", &o.plain);
+                }
+                Err(e) => update_state(ctx.root, |st| st["last_error"] = json!(e)),
+            }
         }
     }
+    made > 0
+}
 
-    // The brief: once a day per person, only when there is something to say.
+/// The brief: once a day per person, only when there is something to say.
+fn briefs(ctx: &Ctx, now: u64, everyone: &[Person], notify: &mut impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
+    let mut ran = Vec::new();
+    let invoices = overdue_invoices(ctx.root, everyone, now);
+    let quotes = quiet_quotes(ctx.root, now);
     let today = records::date_string_local(now);
     let admin_ids: Vec<String> = ctx.auth.list_users().into_iter().filter(|u| u.role.is_admin() && !u.disabled).map(|u| u.person_id).collect();
     let off = turned_off(ctx);
@@ -406,10 +424,6 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
         notify(&p.id, &title, &lines.join(". "));
         ran.push("brief");
     }
-    if meeting_prep(ctx, now, &mut notify) > 0 {
-        ran.push("meeting_prep");
-    }
-    update_state(ctx.root, |st| st["last_run_ms"] = json!(now_millis()));
     ran
 }
 

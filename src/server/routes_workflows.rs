@@ -214,7 +214,7 @@ pub(super) fn try_route_knowledge_and_routines(
             let raw = routines::list_routines(&runtime.cfg.data_dir);
             let history = scheduler::list_run_history(&runtime.cfg.data_dir, None, 500);
             let idx = person_idx(state, person, runtime);
-            let enriched: Vec<Value> = raw
+            let mut enriched: Vec<Value> = raw
                 .iter()
                 .map(|r| {
                     let mut v = scheduler::enrich_routine_with_verification(
@@ -233,6 +233,16 @@ pub(super) fn try_route_knowledge_and_routines(
                     v
                 })
                 .collect();
+            // The company's standing jobs are in the same list for whoever manages the company.
+            if auth::manages_company(&state.cfg.data_dir, &person.id) {
+                let dir = company_routines::dir(&state.cfg.data_dir);
+                let hist = scheduler::list_run_history(&dir, None, 500);
+                enriched.extend(routines::list_routines(&dir).iter().map(|r| {
+                    let mut v = scheduler::enrich_routine_json(r, now_ms, &hist);
+                    v["company"] = json!(true);
+                    v
+                }));
+            }
             let tick_secs = (scheduler_tick_ms() / 1000).max(1);
             let sched_status = scheduler::scheduler_status_json(
                 state.scheduler_enabled,
@@ -380,6 +390,20 @@ pub(super) fn try_route_knowledge_and_routines(
                 _ => {
                     return Some(respond_err(stream, 400, "PATCH body must be a JSON object"))}
             };
+            // A standing company job (the morning brief, the access review) is changed here too, by whoever manages the company.
+            if routines::get_routine(&runtime.cfg.data_dir, &id).is_none() && auth::manages_company(&state.cfg.data_dir, &person.id) {
+                let dir = company_routines::dir(&state.cfg.data_dir);
+                match routines::patch_routine(&dir, &id, &parsed) {
+                    Ok(Some(r)) => {
+                        let hist = scheduler::list_run_history(&dir, Some(&id), 20);
+                        let mut v = scheduler::enrich_routine_json(&r, records::now_millis(), &hist);
+                        v["company"] = json!(true);
+                        return Some(respond_json(stream, 200, &json!({"routine": v})));
+                    }
+                    Err(e) => return Some(respond_err(stream, 400, &e)),
+                    Ok(None) => {}
+                }
+            }
             match routines::patch_routine(&runtime.cfg.data_dir, &id, &parsed) {
                 Ok(Some(routine)) => {
                     let now_ms = records::now_millis();

@@ -265,6 +265,29 @@ fn normalize_status(raw: &str) -> String {
     }
 }
 
+/// A priority set to iterate by itself has its check in the routine list of whoever saved it, like any other
+/// recurring work: the cadence on the priority was only ever a label that no clock read. It pauses when the
+/// priority is paused, achieved or no longer iterates, and keeps any time the person has since changed.
+pub fn sync_routine(person_data_dir: &Path, bn: &GrowthBottleneck) {
+    let on = bn.auto_iterate && bn.status == "active";
+    let id = format!("tpl-growth-{}", bn.id);
+    let name = format!("Check on: {}", bn.title);
+    let about = format!(
+        "Check on the priority \"{}\": {} was {:.1} and the target is {:.1} {}. Look at the latest numbers we hold and record the figure (growth_loop update_metric). If it has not moved since the last check, name two to four ideas and test them (growth_loop run_experiments, budget_usd 1). Report what you found in one short line; anything that needs a yes goes to Today.",
+        bn.title, bn.north_star_metric, bn.current_value, bn.target_value, bn.unit
+    );
+    let schedule = match bn.cadence.trim().to_ascii_lowercase().as_str() {
+        "daily" => "daily 09:00".to_string(),
+        "monthly" => "0 9 1 * *".to_string(),
+        c if crate::scheduler::parse_cadence(c).is_ok_and(|c| c.is_scheduled()) => c.to_string(),
+        _ => "weekly mon 09:00".to_string(),
+    };
+    if on && crate::routines::add_template(person_data_dir, &id, "growth", &name, &about, &schedule, None, now_millis()).is_ok_and(|added| added) {
+        return;
+    }
+    let _ = crate::routines::patch_routine(person_data_dir, &id, &json!({"name": name, "prompt": about, "enabled": on}));
+}
+
 pub fn load_bottlenecks(root_data_dir: &Path) -> Vec<GrowthBottleneck> {
     let Ok(raw) = std::fs::read_to_string(bottlenecks_path(root_data_dir)) else {
         return Vec::new();

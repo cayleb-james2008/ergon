@@ -27,14 +27,18 @@ import {
   createGoal,
   getGoals,
   getPlaybookRecommendations,
+  getRoutines,
   quickScheduleRoutine,
+  setRoutineEnabled,
   shareBreakthrough,
   startGoalRun,
   stopGoal,
   tickGoal,
   type GoalLoop,
   type PlaybookRecommendation,
+  type Routine,
 } from "@/lib/api";
+import { RepeatingRow } from "@/views/RepeatingRow";
 import {
   scrubUserText,
   type AgentIdentity,
@@ -211,6 +215,8 @@ export function ChatSpine({
   const [goalMode, setGoalMode] = useState(false);
   const [trayOpen, setTrayOpen] = useState<boolean | null>(null);
   const [goals, setGoals] = useState<GoalLoop[]>([]);
+  // Repeating work sits in the same list as goals: one place for everything that runs in the background.
+  const [routines, setRoutines] = useState<Routine[]>([]);
   const [savingGoal, setSavingGoal] = useState(false);
 
   const groupedSuggestions = useMemo(() => {
@@ -235,10 +241,21 @@ export function ChatSpine({
         setGoals(res.data.goals);
       }
     });
+    void getRoutines().then((res) => {
+      if (active && res.ok) setRoutines(res.data.routines);
+    });
     return () => {
       active = false;
     };
   }, [threadId]);
+
+  const toggleRoutine = async (r: Routine) => {
+    const res = await setRoutineEnabled(r.id, !r.enabled);
+    if (res.ok) {
+      setRoutines((prev) => prev.map((x) => (x.id === r.id ? { ...x, ...res.data.routine, company: x.company } : x)));
+      toast.success(r.enabled ? `Paused: ${r.name}.` : `Resumed: ${r.name}.`);
+    } else toast.error(res.error || "Could not change this.");
+  };
 
   // While a goal runs, its milestones appear here on their own.
   const anyGoalActive = goals.some((g) => g.status === "active");
@@ -781,7 +798,7 @@ export function ChatSpine({
       {/* Single floating COSS InputGroup composer */}
       <div className="w-full min-w-0 shrink-0 px-3 pt-2 pb-4 sm:px-6 sm:pb-5">
         <div className="mx-auto w-full min-w-0 max-w-[760px]">
-          {goals.length > 0 && (
+          {(goals.length > 0 || routines.length > 0) && (
             <div className="mb-2 overflow-hidden rounded-card border border-hairline bg-surface shadow-card" data-testid="goal-tray">
               <button
                 type="button"
@@ -790,9 +807,12 @@ export function ChatSpine({
                 className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[15px] font-medium text-ink transition-colors hover:bg-board focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <Target className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
-                Background goals
+                Background work
                 <span className="rounded-full bg-board px-2 text-[13px] font-normal tabular-nums text-ink-2">
-                  {goals.filter((g) => g.status === "active").length} running · {goals.filter((g) => g.status !== "active").length} done
+                  {[
+                    goals.length > 0 && `${goals.filter((g) => g.status === "active").length} running · ${goals.filter((g) => g.status !== "active").length} done`,
+                    routines.length > 0 && `${routines.filter((r) => r.enabled).length} repeating`,
+                  ].filter(Boolean).join(" · ")}
                 </span>
                 <ChevronDown className={cn("ml-auto size-4 text-icon transition-transform", (trayOpen ?? anyGoalActive) && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -845,6 +865,9 @@ export function ChatSpine({
                   </div>
                 )}
               </li>
+            ))}
+            {routines.map((r) => (
+              <RepeatingRow key={r.id} r={r} onToggle={(x) => void toggleRoutine(x)} />
             ))}
                 </ul>
               )}

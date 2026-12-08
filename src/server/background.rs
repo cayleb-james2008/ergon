@@ -985,7 +985,19 @@ pub(super) fn start_desk_inbox_thread(state: &Arc<AppState>) {
     });
 }
 
+/// The company's own standing jobs (the office duties, the weekly access review) are routines in
+/// `company/routines.json`; run the ones that are due and tell the people they concern.
+fn run_company_routines(st: &AppState, now_ms: u64) {
+    crate::company_routines::run_due(&st.cfg, &st.auth, &st.people, now_ms, |pid, kind, title, body| {
+        let person = st.people.read().unwrap_or_else(|p| p.into_inner()).people.iter().find(|p| p.id == pid).cloned();
+        if let Some(p) = person {
+            watch::notify_admin(&runtime_for(st, &p).cfg.data_dir, Some(&st.events), pid, kind, title, body);
+        }
+    });
+}
+
 pub(super) fn start_scheduler_thread(state: &Arc<AppState>) {
+    crate::company_routines::seed(&state.cfg, records::now_millis());
     let weak = Arc::downgrade(state);
     let tick_ms = scheduler_tick_ms();
     std::thread::spawn(move || {
@@ -997,6 +1009,11 @@ pub(super) fn start_scheduler_thread(state: &Arc<AppState>) {
             let Some(st) = weak.upgrade() else {
                 break;
             };
+            // Off the tick: a follow-up draft can take a while, and the next tick must not wait for it.
+            if !scheduler::find_due_routines(&routines::list_routines(&crate::company_routines::dir(&st.cfg.data_dir)), records::now_millis()).is_empty() {
+                let st = st.clone();
+                std::thread::spawn(move || run_company_routines(&st, records::now_millis()));
+            }
             let people: Vec<Person> = st
                 .people
                 .read()

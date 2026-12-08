@@ -120,7 +120,8 @@ fn morning(now: u64) -> u64 {
 
 fn run(w: &World, now: u64, pings: &mut Vec<String>) -> Vec<&'static str> {
     let now = morning(now);
-    duties::run_due(&duties::Ctx { root: &w.cfg, auth: &w.auth, people: &w.people }, now, |_, t, _| pings.push(t.to_string()))
+    let ctx = duties::Ctx { root: &w.cfg, auth: &w.auth, people: &w.people };
+    duties::DUTIES.iter().flat_map(|d| duties::run(&ctx, now, d, |_, t, _| pings.push(t.to_string()))).collect()
 }
 
 #[test]
@@ -294,7 +295,8 @@ fn the_brief_waits_for_morning_and_says_what_today_holds() {
     let w = world("today");
     let cfg = Config { data_dir: w.admin_dir.clone(), ..w.cfg.clone() };
     let early = morning(records::now_millis()) - 7 * 3_600_000; // 3 in the morning
-    let go = |now| duties::run_due(&duties::Ctx { root: &w.cfg, auth: &w.auth, people: &w.people }, now, |_, _, _| {});
+    let ctx = duties::Ctx { root: &w.cfg, auth: &w.auth, people: &w.people };
+    let go = |now| duties::DUTIES.iter().flat_map(|d| duties::run(&ctx, now, d, |_, _, _| {})).collect::<Vec<_>>();
     let briefs = || records::load_decisions(&w.admin_dir).into_iter().filter(|d| d["kind"] == "daily_brief").collect::<Vec<_>>();
 
     records::append_work(&cfg, "Tidy the delivery list", "Done.", &[], "", true);
@@ -318,4 +320,19 @@ fn the_brief_waits_for_morning_and_says_what_today_holds() {
     for want in ["Finished for you since yesterday: 1", "Tidy the delivery list", "Due today: Send the stock count", "Meeting today: Library walk-through", "Unread mail: 4"] {
         assert!(lines.contains(want), "{want} missing: {lines}");
     }
+}
+
+#[test]
+fn the_engine_drafts_the_follow_up_when_its_routine_comes_due_and_never_twice() {
+    let w = world("engine");
+    owed_invoice(&w, 41);
+    let now = morning(records::now_millis());
+    ergon_rs::company_routines::seed(&w.cfg, now);
+    let go = |at: u64| ergon_rs::company_routines::run_due(&w.cfg, &w.auth, &w.people, at, |_, _, _, _| {});
+    assert!(go(now).contains(&"tpl-follow-ups".to_string()));
+    assert_eq!(held(&w).len(), 1, "one held draft for the one overdue invoice");
+    assert!(go(now + 1_000).is_empty(), "not due again a second later");
+    go(now + 3_600_000);
+    assert_eq!(held(&w).len(), 1, "an hour on, the same invoice is not chased again");
+    assert_eq!(w.smtp.load(Ordering::SeqCst), 0, "nothing reaches the mail server before a yes");
 }
