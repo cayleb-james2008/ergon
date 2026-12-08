@@ -71,6 +71,7 @@ pub use llm::{
     ModelStreamTarget,
 };
 pub mod logging;
+pub mod measure;
 pub mod mcp;
 pub mod allowance;
 pub mod model_gate;
