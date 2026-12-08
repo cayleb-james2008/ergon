@@ -941,9 +941,10 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     // A run that parked a decision ended, but its job waits on the person: not finished until the
     // decision is settled. That job is the first to end in its chat after the question was put;
     // holding the whole chat instead hid everything behind one forgotten yes.
+    // A job whose yes was answered No did not happen, so it is not "done for you" either.
     let waiting: Vec<usize> = decisions
         .iter()
-        .filter(|d| d["status"].as_str() == Some("pending"))
+        .filter(|d| matches!(d["status"].as_str(), Some("pending" | "denied")))
         .filter_map(|d| {
             let thread = d["thread_id"].as_str().filter(|t| !t.is_empty())?;
             let asked = d["ts"].as_u64().unwrap_or(0);

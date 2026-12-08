@@ -41,7 +41,9 @@ pub mod desk;
 pub mod desktop_control;
 pub mod desktop_driver;
 pub mod docs;
+pub mod embed_model;
 pub mod file_history;
+pub mod filing;
 pub mod goal_loops;
 pub mod growth_engine;
 pub mod harness_memory;
@@ -69,6 +71,7 @@ pub use llm::{
     ModelStreamTarget,
 };
 pub mod logging;
+pub mod measure;
 pub mod mcp;
 pub mod allowance;
 pub mod model_gate;
@@ -2645,6 +2648,15 @@ fn names_a_file(r: &str) -> bool {
 
 /// Adds one plain line when the answer states a figure the run never saw, so a made-up number is not read as fact.
 fn with_unseen_note(summary: String, ledger: &WriteLedger, cards: &[crate::contracts::UiCard]) -> String {
+    // People never need the internal id of a request; the card is the handle.
+    let mut summary = summary;
+    for _ in 0..8 {
+        let id = decision_id_in(&summary).to_string();
+        if id.is_empty() {
+            break;
+        }
+        summary = summary.replace(&format!("decision {id}"), "the request");
+    }
     // The cards are the answer too: what they state is checked the same way.
     let on_cards: String = cards.iter().filter(|c| matches!(c, crate::contracts::UiCard::SummaryCard { .. })).map(|c| format!(" {}", c.to_json())).collect();
     let odd = unseen_figures(&format!("{summary}{on_cards}"), &ledger.seen, &ledger.tools_seen);
@@ -3303,6 +3315,9 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "date_math" => "Checking the dates".to_string(),
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
+            Some("categorize") => "Filing a company file".to_string(),
+            Some("delete") => "Removing a company file".to_string(),
+            Some("restore") => "Putting a company file back".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
             _ => "Looking through the company files".to_string(),
         },
@@ -6004,8 +6019,9 @@ fn run_agent_inner(
         &ledger.written,
         &ledger.consumed,
     );
-    // A file on the company's shared drive is not "missing": it is just not in this person's workspace.
-    let shared = shared_files::list(&cfg.data_dir, auth::Role::Admin, "", "");
+    // A file on the company's shared drive (or recently removed from it) is not "missing": it is just not in this person's workspace.
+    let mut shared = shared_files::list(&ctx.root_data_dir, auth::Role::Admin, "", "");
+    shared.extend(shared_files::removed(&ctx.root_data_dir, auth::Role::Admin, ""));
     let missing_named: Vec<_> = missing_named
         .into_iter()
         .filter(|n| !shared.iter().any(|f| f["path"].as_str().is_some_and(|p| p.ends_with(n.as_str()))))
@@ -7856,6 +7872,7 @@ mod answer_source_tests {
     #[test]
     fn the_decision_a_tool_raised_is_found_in_either_wording() {
         assert_eq!(decision_id_in("parked for your person's approval (decision d1796-3): send it"), "d1796-3");
+        assert_eq!(with_unseen_note("Parked (decision d17-3) for you.".into(), &WriteLedger::default(), &[]), "Parked (the request) for you.");
         assert_eq!(decision_id_in("raised as decision d1796698408687-0 in your person's decisions inbox"), "d1796698408687-0");
         assert_eq!(decision_id_in("the decision to wait stands"), "");
     }

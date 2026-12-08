@@ -93,6 +93,58 @@ fn a_name_seen_once_with_a_capital_is_still_taken_out_when_typed_in_lowercase() 
 }
 
 #[test]
+fn a_name_nobody_told_ergon_about_is_taken_out_when_typed_only_in_lowercase_and_everyday_words_stay() {
+    // Nothing is known: no people, no clients, no earlier sighting with a capital letter.
+    for (typed, gone, stays) in [
+        ("chase lakshmi narayanan about the quote", &["lakshmi", "narayanan"][..], &["chase", "quote"][..]),
+        ("tell nakamura the pallets are late and cc okonkwo", &["nakamura", "okonkwo"], &["tell", "pallets", "late"]),
+        ("send priya's invoice to the accountant", &["priya"], &["invoice", "accountant"]),
+        ("email dean and hunter the schedule", &["dean", "hunter"], &["email", "schedule"]),
+        ("didn't you reorder the toner? i can't find follow-up notes", &[], &["didn't", "reorder", "toner", "can't", "follow-up"]),
+    ] {
+        let shape = mistakes::scrub(typed, &[]);
+        let low = shape.to_lowercase();
+        for g in gone {
+            assert!(!low.contains(g), "'{g}' survived in '{shape}'");
+        }
+        for s in stays {
+            assert!(low.contains(s), "'{s}' was lost from '{shape}'");
+        }
+    }
+    // The same through the real capture path: nothing of the name reaches a file.
+    let (c, root) = cfg("unknown-lower");
+    mistakes::note(&c, "retry", "chat", "chase lakshmi narayanan about the quote", &[], Vec::new());
+    let all = everything(&c).to_lowercase();
+    assert!(!all.contains("lakshmi") && !all.contains("narayanan"), "{all}");
+    assert!(all.contains("chase") && all.contains("quote"), "{all}");
+    // A sentence of everyday work comes out as it went in.
+    let plain = "Reorder the toner, update the spreadsheet, and send the invoice to accounting before the meeting";
+    assert_eq!(mistakes::scrub(plain, &[]), plain);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn names_in_the_mail_directory_the_mail_log_and_imported_records_are_taken_out_even_when_they_are_everyday_words() {
+    let (c, root) = cfg("records-lower");
+    let desk = c.data_dir.join("company/desk");
+    let imports = c.data_dir.join("company/imports");
+    std::fs::create_dir_all(&desk).unwrap();
+    std::fs::create_dir_all(&imports).unwrap();
+    std::fs::write(desk.join("directory.json"), json!([{"id": "u1", "name": "Hazel Brook", "email": "hazel@brookside.example"}]).to_string()).unwrap();
+    std::fs::write(desk.join("mail.json"), json!([{"id": "M-0001", "from": "marlow.gold@goldenrod.example", "to": "hazel@brookside.example", "subject": "x"}]).to_string()).unwrap();
+    std::fs::write(imports.join("customers.json"), json!({"source": "customers", "columns": ["Customer", "Status", "Balance"], "rows": 2}).to_string()).unwrap();
+    std::fs::write(imports.join("customers.jsonl"), "{\"Customer\":\"Glover Hardware\",\"Status\":\"paid\",\"Balance\":\"0\"}\n{\"Customer\":\"Rose Lumber\",\"Status\":\"overdue\",\"Balance\":\"9\"}\n").unwrap();
+    mistakes::note(&c, "retry", "chat", "chase hazel brook and marlow gold, then call glover hardware and rose lumber, they are overdue", &[], Vec::new());
+    let all = everything(&c).to_lowercase();
+    // "brook", "gold", "hardware", "rose" and "lumber" are everyday words: only the company's own records can tell they are names here.
+    for private in ["hazel", "brook", "marlow", "gold", "glover", "hardware", "rose", "lumber"] {
+        assert!(!all.contains(private), "'{private}' was kept: {all}");
+    }
+    assert!(all.contains("chase") && all.contains("overdue"), "the kind of work was lost: {all}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn people_and_clients_the_company_knows_are_never_kept_even_in_lowercase() {
     let (c, root) = cfg("known");
     records::create_client(&c.data_dir, &json!({"name": "Doyle Furniture", "contacts": [{"name": "Priya Raman", "email": "priya@doyle.example"}]})).unwrap();
