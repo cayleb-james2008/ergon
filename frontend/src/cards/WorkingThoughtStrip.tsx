@@ -9,6 +9,7 @@ import { TextShimmer } from "@/components/ui/text-shimmer";
 import { Dot } from "@/parts";
 import { scrubUserText, type ThoughtStep } from "@/lib/v050";
 import { cn } from "@/lib/utils";
+import { collapseRepeats } from "@/lib/thinking";
 
 /**
  * One quiet line of what the agent is doing, with no box around it (Cult Expandable + Motion Primitives
@@ -83,7 +84,7 @@ export function WorkingThoughtStrip({
       <ExpandableContent preset="fade">
         <div className="ml-[7px] border-l border-hairline py-1 pl-4">
           <ul className="flex flex-col gap-1.5">
-            {thoughts.map((t) => (
+            {collapseRepeats(thoughts).map((t) => (
               <li key={t.id} className="flex items-start justify-between gap-3 text-xs">
                 <span className="flex min-w-0 items-start gap-2">
                   <Dot
@@ -94,6 +95,7 @@ export function WorkingThoughtStrip({
                   />
                   <span className="min-w-0 text-ink-2">
                     {scrubUserText(t.text)}
+                    {t.times > 1 && <span className="text-ink-3"> ×{t.times}</span>}
                   </span>
                 </span>
                 {(t.elapsed_ms || 0) >= 2000 && (
