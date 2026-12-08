@@ -1148,7 +1148,7 @@ pub fn get_node_lease(node_id: &str) -> Option<NodeWriteLease> {
 fn is_mutating_rpc_method(method: &str) -> bool {
     match method {
         "screen.capture" | "a11y.tree" | "fs.read" | "fs.find" | "fs.list" | "fs.dirs" | "diag.bundle" | "session.status"
-        | "list_windows" | "ticket.sync" | "exec.stop" => false,
+        | "list_windows" | "ticket.sync" | "exec.stop" | "inventory.scan" => false,
         // Any command can change the machine; a caller's `read_only` flag
         // proves nothing about what the command does.
         _ => true,
@@ -1760,6 +1760,14 @@ pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
                                 Err(e) => json!({ "jsonrpc": "2.0", "id": rpc_id, "error": { "code": -32000, "message": e } }),
                             }
                         }
+                        "inventory.report" => {
+                            crate::pc_inventory::on_report(&root_data_dir, &node, &msg["params"]);
+                            json!({ "jsonrpc": "2.0", "id": rpc_id, "result": { "ok": true } })
+                        }
+                        "patch.report" => {
+                            crate::pc_inventory::on_patch_report(&root_data_dir, &node.id, &msg["params"]);
+                            json!({ "jsonrpc": "2.0", "id": rpc_id, "result": { "ok": true } })
+                        }
                         "audit.append" => {
                             let p = &msg["params"];
                             let _ = desktop_control::record_audit_entry(
@@ -2296,6 +2304,8 @@ pub fn connect_and_serve_node_once(
 
     let sim_state = Arc::new(Mutex::new(desktop_driver::sim::VirtualDesktop::default()));
     let (out_tx, out_rx) = mpsc::channel::<Value>();
+    // This PC tells the box what is on it now, and again every few hours, until the connection ends.
+    let _reporting = crate::pc_inventory::spawn_reporter(stop_flag.clone(), out_tx.clone());
     let mut last_hb_sent = std::time::Instant::now();
 
     while !stop_flag.load(Ordering::Acquire) {
@@ -2395,18 +2405,16 @@ pub fn connect_and_serve_node_once(
                     let w_sim = sim_state.clone();
                     let w_tx = out_tx.clone();
                     std::thread::spawn(move || {
-                        let mut sim_guard = w_sim.lock().unwrap_or_else(|p| p.into_inner());
-                        let (res, _) = handle_node_rpc_request(
-                            &w_dir,
-                            &w_ident,
-                            &method,
-                            &w_params,
-                            &w_meta,
-                            &w_tracker,
-                            &mut sim_guard,
-                            None,
-                        );
-                        drop(sim_guard);
+                        // Looking at the PC and patching it do not touch the simulated desktop and may take minutes.
+                        let res = if crate::pc_inventory::is_node_method(&method) {
+                            let res = crate::pc_inventory::node_rpc(&method, &w_params, w_tx.clone());
+                            let (actor, role) = (w_meta["actor_id"].as_str().unwrap_or("hub"), w_meta["actor_role"].as_str().unwrap_or("admin"));
+                            let _ = append_node_audit(&w_dir, actor, role, w_meta["ticket_id"].as_str(), &method, res.is_ok(), None, None);
+                            res
+                        } else {
+                            let mut sim_guard = w_sim.lock().unwrap_or_else(|p| p.into_inner());
+                            handle_node_rpc_request(&w_dir, &w_ident, &method, &w_params, &w_meta, &w_tracker, &mut sim_guard, None).0
+                        };
                         let reply = match res {
                             Ok(val) => json!({ "jsonrpc": "2.0", "id": rpc_id, "result": val }),
                             Err(err) => json!({
