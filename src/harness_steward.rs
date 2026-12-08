@@ -29,7 +29,6 @@ use std::collections::HashSet;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::time::Duration;
 
 const MAX_EXPERIENCES: usize = 200;
@@ -38,17 +37,17 @@ const MAX_RECENT_EVENTS: usize = 50;
 const MAX_RADAR_BYTES: usize = 256 * 1024;
 const MAX_PROMPT_OVERLAY_BYTES: usize = 900;
 
-static STEWARD_LOCK: Mutex<()> = Mutex::new(());
-static PROMO_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_STEWARD_SEQ: AtomicU64 = AtomicU64::new(1);
 
-fn with_steward_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = STEWARD_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+/// One lock per person's harness folder.
+fn with_steward_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(harness_dir(person_data_dir));
     f()
 }
 
-fn with_promo_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = PROMO_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+/// One lock for the company's list of skills waiting to join the shared library.
+fn with_promo_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(library_promotions_path(root_data_dir));
     f()
 }
 
@@ -333,7 +332,7 @@ impl ReconcileReport {
 }
 
 pub fn load_overlay_skills(person_data_dir: &Path) -> Vec<OverlaySkill> {
-    with_steward_lock(|| load_overlay_unlocked(person_data_dir))
+    with_steward_lock(person_data_dir, || load_overlay_unlocked(person_data_dir))
 }
 
 fn load_overlay_unlocked(person_data_dir: &Path) -> Vec<OverlaySkill> {
@@ -355,7 +354,7 @@ fn save_overlay_unlocked(person_data_dir: &Path, items: &[OverlaySkill]) -> Resu
 }
 
 pub fn save_overlay_skill_for_test(person_data_dir: &Path, skill: OverlaySkill) -> Result<(), String> {
-    with_steward_lock(|| {
+    with_steward_lock(person_data_dir, || {
         let mut items = load_overlay_unlocked(person_data_dir);
         if let Some(existing) = items.iter_mut().find(|s| s.id == skill.id) {
             *existing = skill;
@@ -409,7 +408,7 @@ fn upsert_overlay_skill_with_status(
         "skill"
     };
     let clean_desc = scrub_user_text(description);
-    with_steward_lock(|| {
+    with_steward_lock(person_data_dir, || {
         let mut items = load_overlay_unlocked(person_data_dir);
         if let Some(existing) = items.iter_mut().find(|s| s.id == id) {
             let same_source = existing.source == source;
@@ -756,7 +755,7 @@ fn hex_decode(s: &str) -> Result<Vec<u8>, ()> {
 }
 
 pub fn load_promotions(root_data_dir: &Path) -> Vec<Value> {
-    with_promo_lock(|| {
+    with_promo_lock(root_data_dir, || {
         let v = read_json_file(&library_promotions_path(root_data_dir));
         v["promotions"].as_array().cloned().unwrap_or_default()
     })
@@ -768,7 +767,7 @@ pub fn queue_library_promotion(
     skill: &OverlaySkill,
     summary: &str,
 ) -> Result<Option<Value>, String> {
-    with_promo_lock(|| {
+    with_promo_lock(root_data_dir, || {
         let path = library_promotions_path(root_data_dir);
         let v = read_json_file(&path);
         let mut promos = v["promotions"].as_array().cloned().unwrap_or_default();
@@ -970,7 +969,7 @@ impl HarnessSteward {
             }
         }
         let radar_count = radar_entries.len();
-        with_steward_lock(|| {
+        with_steward_lock(&person_cfg.data_dir, || {
             let _ = save_radar_unlocked(&person_cfg.data_dir, now_millis(), &radar_entries);
         });
 
@@ -1007,7 +1006,7 @@ impl HarnessSteward {
         }
 
         // 6. Persist steward_state.json
-        with_steward_lock(|| {
+        with_steward_lock(&person_cfg.data_dir, || {
             let mut st = read_json_file(&steward_state_path(&person_cfg.data_dir));
             let total_reconciles = st["total_reconciles"].as_u64().unwrap_or(0) + 1;
             let auto_applied_count =
@@ -1051,7 +1050,7 @@ impl HarnessSteward {
         entry: &OssRadarEntry,
         origin: &str,
     ) -> Result<bool, String> {
-        let should_skip = with_steward_lock(|| {
+        let should_skip = with_steward_lock(person_data_dir, || {
             let items = load_overlay_unlocked(person_data_dir);
             items.iter().any(|existing| {
                 if existing.id != entry.id {
@@ -1154,7 +1153,7 @@ impl HarnessSteward {
         if distilled.len() > MAX_EXPERIENCES {
             distilled.truncate(MAX_EXPERIENCES);
         }
-        with_steward_lock(|| {
+        with_steward_lock(&person_cfg.data_dir, || {
             let _ = write_json_0600(
                 &experiences_path(&person_cfg.data_dir),
                 &json!({ "version": 1, "entries": distilled }),
@@ -1236,7 +1235,7 @@ impl HarnessSteward {
         reason: &str,
         events: Option<&RunEventBus>,
     ) -> Result<Option<Value>, String> {
-        let res = with_steward_lock(|| {
+        let res = with_steward_lock(person_data_dir, || {
             let mut items = load_overlay_unlocked(person_data_dir);
             let Some(ov) = items.iter_mut().find(|s| s.id == item_id) else {
                 return Ok::<Option<(u32, u32)>, String>(None);
@@ -1285,7 +1284,7 @@ impl HarnessSteward {
         reason: &str,
         events: Option<&RunEventBus>,
     ) -> Option<Value> {
-        let should_rollback = with_steward_lock(|| {
+        let should_rollback = with_steward_lock(person_data_dir, || {
             let mut items = load_overlay_unlocked(person_data_dir);
             let Some(ov) = items.iter_mut().find(|s| s.id == item_id && s.status == "active") else {
                 return false;
@@ -1321,7 +1320,7 @@ pub fn settle_overlay_decision(person_data_dir: &Path, decision: &Value, approve
     }
     let item_id = decision["item_id"].as_str().unwrap_or("");
     let shown = decision["source_sha256"].as_str().unwrap_or("");
-    let outcome = with_steward_lock(|| {
+    let outcome = with_steward_lock(person_data_dir, || {
         let mut items = load_overlay_unlocked(person_data_dir);
         let Some(pos) = items.iter().position(|s| {
             s.id == item_id
@@ -1357,9 +1356,9 @@ pub fn status_json(root_data_dir: &Path, person_data_dir: &Path, person_id: &str
         .into_iter()
         .filter(|p| p["status"].as_str() == Some("pending"))
         .collect();
-    let (_, radar_entries) = with_steward_lock(|| load_radar_unlocked(person_data_dir));
-    let state = with_steward_lock(|| read_json_file(&steward_state_path(person_data_dir)));
-    let rollbacks = with_steward_lock(|| read_json_file(&rollback_log_path(person_data_dir)));
+    let (_, radar_entries) = with_steward_lock(person_data_dir, || load_radar_unlocked(person_data_dir));
+    let state = with_steward_lock(person_data_dir, || read_json_file(&steward_state_path(person_data_dir)));
+    let rollbacks = with_steward_lock(person_data_dir, || read_json_file(&rollback_log_path(person_data_dir)));
     let rollback_count = rollbacks["rollbacks"].as_array().map(|a| a.len()).unwrap_or(0);
     let recent_events = state["recent_events"].as_array().cloned().unwrap_or_default();
 
@@ -1473,7 +1472,7 @@ pub fn execute_steward_tool(cfg: &Config, ctx: &crate::ToolCtx, args: &Value) ->
         }
         "status" => Ok(status_json(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id)),
         "radar" => {
-            let (fetched_ms, entries) = with_steward_lock(|| load_radar_unlocked(&cfg.data_dir));
+            let (fetched_ms, entries) = with_steward_lock(&cfg.data_dir, || load_radar_unlocked(&cfg.data_dir));
             Ok(json!({
                 "ok": true,
                 "fetched_ms": fetched_ms,
