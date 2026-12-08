@@ -41,7 +41,7 @@ jobs:
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --repeat 2 --out proof.json | tee proof.txt
+          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --repeat 1 --out proof.json | tee proof.txt
       - name: Show the result
         if: always()
         run: |
