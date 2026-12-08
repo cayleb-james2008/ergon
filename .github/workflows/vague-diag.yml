@@ -1,0 +1,51 @@
+name: vague-diag
+
+# Temporary: why do the two vague-ask cases fail with the fixes in? Real AI, this branch only; removed before merging.
+on:
+  push:
+    branches: [claude/project-thread-5y9ttn]
+
+permissions:
+  contents: read
+
+jobs:
+  vague:
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build
+        run: cargo build --locked --bin ergon
+      - name: Run the two vague cases, each in a thread of its own
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 - <<'PY'
+          import json
+          cs = json.load(open("evals/regressions.json"))
+          cs = cs["cases"] if isinstance(cs, dict) else cs
+          json.dump([c for c in cs if c["id"] in ("vague-stock", "vague-memo")], open("two.json", "w"))
+          PY
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases two.json --cases-only --case-reps 4 here=target/debug/ergon
+          rm -f "$RUNNER_TEMP/model-key"

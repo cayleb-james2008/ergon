@@ -174,7 +174,7 @@ def run_build(label, binary, key, args):
                 ledger = os.path.join(pdir, "usage_ledger.jsonl")
                 before = len(open(ledger).read().splitlines()) if os.path.exists(ledger) else 0
                 t0 = time.time()
-                st, js = emp.req("POST", "/api/chat", {"thread_id": "main", "message": task})
+                st, js = emp.req("POST", "/api/chat", {"message": task})  # a thread of its own: an earlier ask must not explain a vague one
                 secs = time.time() - t0
                 msgs = js.get("messages", []) if isinstance(js, dict) else []
                 reply = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")
@@ -189,6 +189,8 @@ def run_build(label, binary, key, args):
                       f"{results[-1]['prompt_tokens']:>7} prompt tokens, {results[-1]['calls']} calls", flush=True)
                 if not ok and name.startswith("case "):
                     print(f"       reply: {reply[:240]!r}", flush=True)
+                    for step in steps[-8:]:
+                        print(f"       step: {step!r}", flush=True)
                 # Back to the seeded workspace: drop what the task made, put back what it changed.
                 for f, txt in snapshot(work).items():
                     if f not in RUN["files"]:
