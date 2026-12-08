@@ -16,12 +16,10 @@ use crate::tripwire::sha256_hex;
 use crate::Config;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Mutex;
 
+pub mod measured;
 pub mod mistakes;
 pub mod writers;
-
-static LOCK: Mutex<()> = Mutex::new(());
 
 const DAY_MS: u64 = 86_400_000;
 const MAX_TEXT: usize = 4000;
@@ -64,8 +62,8 @@ fn write(root: &Config, name: &str, v: &Value) {
     }
 }
 
-fn locked<T>(f: impl FnOnce() -> T) -> T {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+fn locked<T>(root: &Config, f: impl FnOnce() -> T) -> T {
+    lock_file!(dir(root));
     f()
 }
 
@@ -82,7 +80,7 @@ fn clip(text: &str, n: usize) -> String {
 // ---------------------------------------------------------------------------
 
 fn audit(root: &Config, event: &str, proposal_id: &str, actor: &str, detail: Value) {
-    locked(|| audit_unlocked(root, event, proposal_id, actor, detail))
+    locked(root, || audit_unlocked(root, event, proposal_id, actor, detail))
 }
 
 fn audit_unlocked(root: &Config, event: &str, proposal_id: &str, actor: &str, detail: Value) {
@@ -129,7 +127,7 @@ pub fn paused(root: &Config) -> bool {
 }
 
 pub fn set_paused(root: &Config, on: bool, actor: &str) {
-    locked(|| {
+    locked(root, || {
         let mut st = read(root, "state.json", json!({}));
         st["paused"] = json!(on);
         write(root, "state.json", &st);
@@ -150,7 +148,7 @@ pub fn record_signal(root: &Config, kind: &str, target: &str, person_id: &str, a
     }
     let note = if contains_secret_pattern(note) || contains_host_path(note) { "[removed]".to_string() } else { clip(note, 200) };
     let path = dir(root).join("signals.jsonl");
-    locked(|| {
+    locked(root, || {
         let _ = std::fs::create_dir_all(dir(root));
         let mut text = std::fs::read_to_string(&path).unwrap_or_default();
         let e = json!({"ts": now_millis(), "kind": kind, "target": clip(target, 80), "person_id": clip(person_id, 80), "arm": arm, "edit_ratio": edit_ratio, "minutes": minutes, "note": note});
@@ -166,7 +164,7 @@ pub fn record_signal(root: &Config, kind: &str, target: &str, person_id: &str, a
 
 /// Remembers which version of a prompt wrote a held draft, so the person's yes or no can score it.
 pub fn track_draft(root: &Config, decision_id: &str, target: &str, arm: &str, person_id: &str) {
-    locked(|| {
+    locked(root, || {
         let mut m = read(root, "drafts.json", json!({}));
         m[decision_id] = json!({"target": target, "arm": arm, "person": person_id});
         write(root, "drafts.json", &m);
@@ -187,7 +185,7 @@ pub fn note_edit(root: &Config, decision_id: &str, before: &str, after: &str) {
 
 /// Call when a decision is settled. Scores a tracked draft; anything else is ignored.
 pub fn note_decision(root: &Config, decision_id: &str, approved: bool) {
-    let t = locked(|| {
+    let t = locked(root, || {
         let mut m = read(root, "drafts.json", json!({}));
         let t = m.as_object_mut().and_then(|o| o.remove(decision_id));
         if t.is_some() {
@@ -235,7 +233,7 @@ pub fn add_case(root: &Config, target: &str, id: &str, input: &str, checks: Valu
     if !matches!(split, "train" | "holdout" | "guard") || id.is_empty() || checks.as_array().is_none_or(|c| c.is_empty()) {
         return Err("a case needs an id, a split of train, holdout or guard, and at least one check".into());
     }
-    locked(|| {
+    locked(root, || {
         let mut all = read(root, "cases.json", json!({}));
         let list = all[target].as_array().cloned().unwrap_or_default();
         let mut list: Vec<Value> = list.into_iter().filter(|c| s(c, "id") != id).collect();
@@ -351,7 +349,7 @@ pub fn get(root: &Config, id: &str) -> Option<Value> {
 }
 
 fn update(root: &Config, id: &str, f: impl FnOnce(&mut Value)) -> Option<Value> {
-    locked(|| {
+    locked(root, || {
         let mut all = proposals(root);
         let p = all.iter_mut().find(|p| s(p, "id") == id)?;
         f(p);
@@ -385,7 +383,7 @@ pub fn propose(root: &Config, source: &str, kind: &str, target: &str, title: &st
         return Err(format!("a proposal needs a title and new text of at most {MAX_TEXT} characters"));
     }
     let now = now_millis();
-    let out = locked(|| {
+    let out = locked(root, || {
         let mut all = proposals(root);
         let open = all.iter().filter(|p| matches!(s(p, "status"), "proposed" | "ready" | "failed")).count();
         if open >= MAX_OPEN {
@@ -545,7 +543,7 @@ pub fn approve(root: &Config, id: &str, admin: &str) -> Result<Value, String> {
     if recent >= MAX_ADOPTIONS_PER_WEEK {
         return Err(format!("{recent} changes to this were adopted this week already; wait"));
     }
-    let out = locked(|| {
+    let out = locked(root, || {
         let mut a = active(root);
         if a[&target]["rollout"].is_object() {
             return Err("another change to this is already being rolled out".to_string());
@@ -577,7 +575,7 @@ pub fn deny(root: &Config, id: &str, admin: &str) -> Result<Value, String> {
 
 fn adopt_everywhere(root: &Config, id: &str, target: &str, actor: &str) {
     let now = now_millis();
-    locked(|| {
+    locked(root, || {
         let mut a = active(root);
         let t = &mut a[target];
         let cand = t["rollout"]["candidate"].as_str().unwrap_or("").to_string();
@@ -628,14 +626,14 @@ pub fn undo(root: &Config, id: &str, admin: &str, reason: &str) -> Result<Value,
     let target = s(&p, "target").to_string();
     match s(&p, "status") {
         "canary" => {
-            locked(|| {
+            locked(root, || {
                 let mut a = active(root);
                 a[&target]["rollout"] = Value::Null;
                 write(root, "active.json", &a);
             });
         }
         "adopted" => {
-            let restored = locked(|| {
+            let restored = locked(root, || {
                 let mut a = active(root);
                 let t = &mut a[&target];
                 let mut hist = t["history"].as_array().cloned().unwrap_or_default();
@@ -692,7 +690,7 @@ pub fn set_auto_approve(root: &Config, scope: &str, on: bool, actor: &str) -> Re
     if !matches!(scope, "company" | "ergon") {
         return Err("scope must be company or ergon".into());
     }
-    locked(|| {
+    locked(root, || {
         let mut st = read(root, "state.json", json!({}));
         let mut off: Vec<Value> = st["auto_approve_off"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| x != scope).collect();
         if !on {
@@ -828,7 +826,7 @@ const ABANDONED_AFTER_MS: u64 = 7 * DAY_MS;
 /// Negative signals on one prompt in a fortnight before Ergon looks at rewriting it.
 const HOT_MIN: usize = 5;
 
-fn cfg_in(root_data_dir: &std::path::Path) -> Config {
+pub(crate) fn cfg_in(root_data_dir: &std::path::Path) -> Config {
     Config { data_dir: root_data_dir.to_path_buf(), workspace_dir: root_data_dir.join("workspace"), memory_path: root_data_dir.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None }
 }
 
@@ -852,6 +850,7 @@ pub fn note_card(root: &Config, card: &Value, person_id: &str, approved: bool) {
     let kind = s(card, "kind");
     if kind != KIND {
         let _ = record_signal(root, if approved { "approve" } else { "deny" }, &format!("card:{kind}"), person_id, None, None, None, "");
+        measured::card_settled(root, card, approved);
         if !approved {
             mistakes::note(root, "deny", &format!("card:{kind}"), s(card, "summary"), &[], Vec::new());
         }
@@ -867,7 +866,7 @@ pub fn note_request(root: &Config, person_id: &str, text: &str) {
     mistakes::learn(root, text);
     let key = sha256_hex(format!("{person_id}|{norm}").as_bytes());
     let now = now_millis();
-    let repeat = locked(|| {
+    let repeat = locked(root, || {
         let mut m = read(root, "recent_requests.json", json!({}));
         let obj = m.as_object_mut().expect("object");
         obj.retain(|_, ts| now.saturating_sub(ts.as_u64().unwrap_or(0)) < RETRY_WINDOW_MS);
@@ -932,7 +931,7 @@ pub fn auto_propose_on(root: &Config) -> bool {
 }
 
 pub fn set_auto_propose(root: &Config, on: bool, actor: &str) {
-    locked(|| {
+    locked(root, || {
         let mut st = read(root, "state.json", json!({}));
         st["auto_propose"] = json!(on);
         write(root, "state.json", &st);
@@ -1081,6 +1080,8 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     if minutes > 0.0 {
         lines.push(format!("Time saved: about {minutes:.0} minutes (modeled from the minutes per task your company set, not measured by a clock)."));
     }
+    let measured = measured::week(root, week);
+    lines.extend(measured::line(root, &measured));
     for p in all.iter().filter(|p| s(p, "status") == "accepted" && log.iter().any(|e| s(e, "event") == "accepted" && s(e, "proposal_id") == s(p, "id"))) {
         lines.push(format!("Sent to the Ergon team: {}.", s(p, "title")));
     }
@@ -1107,7 +1108,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
         lines.push(format!("{waiting} suggestion(s) are waiting for your decision."));
     }
     json!({"generated_ms": now, "proposed": count("proposed"), "adopted": count("adopted"), "denied": count("denied"), "undone": count("undone"), "auto_undone": count("auto_undo"),
-        "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "changes": changes,
+        "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "minutes_saved_measured": measured["minutes_saved"], "measured": measured, "changes": changes,
         "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "mistakes": {"kept": kept, "new": fresh, "runnable": runnable}, "writer": writers::report(root), "text": lines.join("\n")})
 }
 

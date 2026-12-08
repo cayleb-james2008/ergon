@@ -23,7 +23,7 @@ pub fn cases(root: &Config) -> Vec<Value> {
 }
 
 fn update_case(root: &Config, id: &str, f: impl FnOnce(&mut Value)) -> Result<Value, String> {
-    with_lock(|| {
+    with_lock(root, || {
         let mut all = cases(root);
         let c = all.iter_mut().find(|c| s(c, "id") == id).ok_or("unknown lead")?;
         f(c);
@@ -90,7 +90,7 @@ impl Steps {
 pub fn handle(root: &Config, est: &Config, mail: &Mail) -> Result<Value, String> {
     let cfg = read(&config_path(root), Value::Null);
     let desk = estimating::desk_config(root);
-    let id = with_lock(|| {
+    let id = with_lock(root, || {
         let mut all = cases(root);
         let id = format!("LEAD-{:04}", all.len() + 1);
         all.push(json!({"id": id, "ts": records::now_millis(), "from": mail.from, "subject": mail.subject, "status": "working"}));

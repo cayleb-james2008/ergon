@@ -13,12 +13,10 @@ use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 pub const DEFAULT_SYNTHESIS_MAX_AGE_MS: u64 = 86_400_000;
 
-static CONTEXT_OVERRIDES_LOCK: Mutex<()> = Mutex::new(());
 
 pub const CONTEXT_FILES_ORDER: &[(&str, &str)] = &[
     ("identity.md", "Identity & Role"),
@@ -186,10 +184,8 @@ impl ContextFileEntry {
     }
 }
 
-fn with_overrides_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = CONTEXT_OVERRIDES_LOCK
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+fn with_overrides_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(overrides_path(person_data_dir));
     f()
 }
 
@@ -216,7 +212,7 @@ fn save_overrides_unlocked(
 }
 
 pub fn load_context_overrides(person_data_dir: &Path) -> ContextOverrides {
-    with_overrides_lock(|| load_overrides_unlocked(person_data_dir))
+    with_overrides_lock(person_data_dir, || load_overrides_unlocked(person_data_dir))
 }
 
 pub fn normalize_context_section(raw: &str) -> Result<&'static str, String> {
@@ -259,7 +255,7 @@ pub fn pin_context_note(
     })?;
     let now = now_millis();
 
-    with_overrides_lock(|| {
+    with_overrides_lock(person_data_dir, || {
         let mut ov = load_overrides_unlocked(person_data_dir);
         if !ov
             .pinned
@@ -301,7 +297,7 @@ pub fn forget_context_item(
         .ok_or_else(|| "forget item rejected: empty or unsafe content".to_string())?;
     let clean_lc = clean_item.to_ascii_lowercase();
 
-    with_overrides_lock(|| {
+    with_overrides_lock(person_data_dir, || {
         let mut ov = load_overrides_unlocked(person_data_dir);
         ov.pinned.retain(|p| {
             let p_lc = p.note.to_ascii_lowercase();

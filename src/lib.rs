@@ -18,6 +18,7 @@ macro_rules! lock_file {
 }
 
 pub mod agent_identity;
+pub mod app_connect;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
@@ -2420,7 +2421,7 @@ fn system_prompt_for_session(
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - Facts from records only: say a job, quote or invoice is paid, invoiced, shipped, delivered or overdue, give a date, a past price or an invoice number, only when a record you read this run says so; otherwise say \"I found no record of it\" and do not guess from a similar record.\n\
-         - Say a length of time over a year in years (730 days is 2 years), and never print request ids, account ids or a role in brackets after a name.\n\
+         - Say a length of time over a year in years (730 days is 2 years), and never print request ids, account ids or a role in brackets after a name. Call a person by name, or they/them, unless you were told their pronouns.\n\
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
@@ -2489,7 +2490,7 @@ fn system_prompt_for_session(
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
 /// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
-const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
+const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file; by_hand_minutes if they said how long it takes by hand) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
 const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
 
 fn is_new_recurring_work(task: &str) -> bool {
@@ -2846,6 +2847,11 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
         ("publish_website", _) => ("Publish the website?".to_string(), None),
+        // An app the agent connected from its docs: what is asked, in which app, then what it carries.
+        ("run_plugin_action", _) if text("plugin_id").starts_with(app_connect::PREFIX) && result_text.contains(" waits for a yes") => {
+            let asked = result_text.split_once("): ").map_or(result_text, |(_, rest)| rest).split(" waits for a yes").next().unwrap_or("");
+            (format!("{asked}?"), Some(ui_cards::plain_args(args.get("args").filter(|v| v.is_object()).unwrap_or(&json!({})))))
+        }
         ("run_plugin_action" | "invoke_connector", _) => {
             let inner = ["args", "payload"].iter().find_map(|k| args.get(*k).filter(|v| v.is_object()));
             let mut call = inner.unwrap_or(args).clone();
@@ -2911,8 +2917,9 @@ fn credit_writes(
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
         // The app's name, not its id: this line is read by the person.
-        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| {
-            plugin_registry::find_in_catalog(&plugin_registry::embedded_baseline(), id).map_or_else(|| id.to_string(), |p| p.name)
+        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| match id.strip_prefix(app_connect::PREFIX) {
+            Some(app) => app_connect::display_name(&cfg.data_dir, id).unwrap_or_else(|| app.to_string()),
+            None => plugin_registry::find_in_catalog(&plugin_registry::embedded_baseline(), id).map_or_else(|| id.to_string(), |p| p.name),
         }),
         _ => None,
     };
@@ -3326,7 +3333,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             let pname = args["plugin_id"]
                 .as_str()
                 .map(|id| {
-                    id.split('-')
+                    id.strip_prefix(crate::app_connect::PREFIX).unwrap_or(id).split('-')
                         .map(|w| w.get(..1).unwrap_or("").to_uppercase() + w.get(1..).unwrap_or(""))
                         .collect::<Vec<_>>()
                         .join(" ")
@@ -3335,6 +3342,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             if id_is_bridge(args) { "Using your connected tools".to_string() } else { format!("Working in {pname}") }
         }
         "list_plugins" => "Checking which apps are connected".to_string(),
+        "connect_app" => "Learning how to use that app".to_string(),
         "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
@@ -4375,7 +4383,9 @@ fn run_loop(
                         }
                         tripwire::post_tool(&tool, &args, &res);
                         // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
-                        let signal = improve::step_signal(res.is_err(), t_tool.elapsed().as_secs());
+                        // Asking for a key is the flow working, not a failure to improve on.
+                        let waits_for_key = tool == "run_plugin_action" && res.as_ref().err().is_some_and(|e| e.contains("not signed in"));
+                        let signal = improve::step_signal(res.is_err() && !waits_for_key, t_tool.elapsed().as_secs());
                         if let Some(kind) = signal {
                             improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), kind, &format!("tool:{tool}"), &ctx.person_id);
                         }
@@ -4745,7 +4755,7 @@ fn run_loop(
                 ui_cards: ui_cards_acc.clone(),
             });
         }
-        if tool == "request_checkpoint" && ok {
+        if tool == "request_checkpoint" && ok && !result_text.starts_with(tools::ALREADY_WAITING) {
             let cp_pause = tools::parse_checkpoint_tool_args(cfg, &args)?;
             let mut snap_messages: Vec<Value> = messages
                 .iter()
@@ -4883,7 +4893,7 @@ fn run_loop(
             } else {
                 None
             };
-            let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
+            let _ = live_runs::record_step(root, lctx.person_id, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
         if let Some(token_economy::Stuck::Stop(times)) = stuck {
             improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[tool.as_str()]);
@@ -5055,6 +5065,7 @@ pub(crate) static RUNS_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::at
 struct RunGuard {
     live: Option<(LiveRuns, String)>,
     persist_root: Option<PathBuf>,
+    person_id: String,
     run_id: String,
     finished: bool,
 }
@@ -5154,6 +5165,7 @@ impl RunGuard {
         RunGuard {
             live: stored,
             persist_root: persist_root.map(Path::to_path_buf),
+            person_id: live.map(|(_, _, pid)| pid.to_string()).unwrap_or_default(),
             run_id: run_id.to_string(),
             finished: false,
         }
@@ -5173,6 +5185,7 @@ impl RunGuard {
         if let Some(ref root) = self.persist_root {
             let _ = live_runs::record_terminal(
                 root,
+                &self.person_id,
                 &self.run_id,
                 status,
                 written_files,
@@ -6177,6 +6190,9 @@ fn run_agent_inner(
             for art_id in &ledger.used_artifacts {
                 if let Some(item) = lib.get(art_id) {
                     if !item.builtin && matches!(item.kind.as_str(), "skill" | "tool" | "subagent") {
+                        if item.kind == "tool" {
+                            improve::measured::ran(&improve::cfg_in(&ctx.root_data_dir), &item.id, &ctx.person_id, thread_id, run_t0.elapsed().as_secs_f64());
+                        }
                         // A routine is only as good as its steps: one that never got through fails the whole run.
                         let step_failed = item.kind == "subagent"
                             && ledger.failed_artifacts.iter().any(|(t, _)| !ledger.used_artifacts.contains(t) && item.instructions.contains(t.as_str()));
