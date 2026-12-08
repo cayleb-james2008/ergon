@@ -145,6 +145,9 @@ pub(super) fn library_cycle(st: &AppState, now: u64, asked: bool) -> Vec<Value> 
         let root = effective_cfg(st, &runtime_for(st, &Person { id: "default".into(), name: String::new(), role: String::new() }));
         if root.model_configured() {
             crate::upkeep::fix_failing(&root, &st.library);
+            if let Err(e) = super::routes_company::growth_scout(st, now, false) {
+                crate::logging::info("ergon::growth_ideas", &format!("no look this time: {e}"));
+            }
             for (p, dir) in &dirs {
                 if crate::upkeep::due_for_a_look(&st.cfg.data_dir, &p.id, dir, now) {
                     super::routes_company::analyze_and_stage(st, &runtime_for(st, p), &p.id);

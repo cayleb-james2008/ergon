@@ -1361,6 +1361,7 @@ pub(super) fn settle_it_change(
         .or_else(|| crate::desk::orders::settle(&state.cfg, decision, approve))
         .or_else(|| crate::site::settle(&runtime.cfg, decision, approve))
         .or_else(|| crate::box_api::settle(decision, approve))
+        .or_else(|| crate::growth_ideas::settle(&effective_cfg(state, runtime), &ToolCtx { library: state.library.clone(), root_data_dir: state.cfg.data_dir.clone(), person_id: person.id.clone() }, decision, approve))
         .or_else(|| {
             let out = crate::improve::settle(&state.cfg, decision, approve)?;
             crate::improve::open_ticket(&state.cfg, &runtime.cfg.data_dir, person, decision["proposal_id"].as_str().unwrap_or(""));

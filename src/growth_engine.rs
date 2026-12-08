@@ -228,7 +228,7 @@ pub fn experiments_path(root_data_dir: &Path) -> PathBuf {
     crate::company_db::company_dir(root_data_dir).join("growth_experiments.json")
 }
 
-fn check_clean(field: &str, text: &str) -> Result<String, String> {
+pub(crate) fn check_clean(field: &str, text: &str) -> Result<String, String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(format!("{field} cannot be empty"));
