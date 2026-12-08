@@ -5311,7 +5311,7 @@ fn existing_settled_delivery_outcome(data_dir: &Path, decision_id: &str) -> Opti
                     && matches!(d.status.as_str(), "ok" | "delivered" | "denied" | "error" | "blocked")
             })
             .map(|d| match d.status.as_str() {
-                "denied" => "You said no — outbound delivery was cancelled.".to_string(),
+                "denied" => "You said no, so it was not sent.".to_string(),
                 "error" | "blocked" => format!(
                     "Approved, but outbound delivery failed: {}",
                     d.error.as_deref().unwrap_or("delivery failed")

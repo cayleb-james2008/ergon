@@ -1,0 +1,614 @@
+{
+  "arm": "edits",
+  "model": "deepseek-v4.1-flash",
+  "seed": 7,
+  "edit_share": 1.0,
+  "known": false,
+  "tag": "",
+  "days": [
+    {
+      "day": 1,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 26,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Sales Summary \u2014 Week 50\n\nSource: sales-week-50.csv (8 sales rows)\n\n**Date range:** 2026-12-01 (Tuesday) to 2026-12-07 (Monday) \u2014 6 days\nThe dates in the file are not in order; the range above is the earliest and latest date present.\n\n**Total sales:** $8,698.93 across 8 sales\n\n## Totals per rep\n\n| Rep | Sales | Total |\n|---|---|---|\n| Ben | 3 | $4,075.15 |\n| Ana | 3 | $3,092.74 |\n| Cleo | 1 | $1,040.23 |\n| Dev | 1 | $490.81 |\n| **Total** | **8** | **$8,698.93** |\n\n## Biggest customer\n\n**Ivy Dental** \u2014 $2,687.17 (one sale on 2026-12-01, rep Ben, East region).\n\nNext largest: Belmont Library $2,012.18, Aspen Clinic $1,583.05 (two sales combined), Summit Hall $890.79, Oakwood Library $537.74, Willow Arts $497.19, Maple Grove High $490.81. Aspen Clinic appears twice (2026-12-02, rep Ana; 2026-12-01, rep Cleo) and is the only customer in the file with more than one sale.\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2311.md",
+          "seconds": 105,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "greeting",
+            "signoff",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Email draft \u2014 SO-2311, Belmont Library\n\n**To:** June, Belmont Library\n**From:** Sam Rivera\n**Subject:** Your order SO-2311 \u2014 5 bench BN-6, promised 18 Dec\n\nHi June,\n\nThanks for checking in on order SO-2311. Here is where it stands.\n\nWhat is on order: 5 benches BN-6, at $176.30 a unit.\n\nPromised date: 18 Dec 2026.\n\nWhere it is being built: Bay 8 on our production floor.\n\nI will let you know as soon as it moves along toward your promised date. If anything about the quantity or the date needs to change, just reply and I will sort it out.\n\nBest regards,\nSam Rivera\nOffice\n\n---\nSource: orders-1.csv (row SO-2311: Belmont Library, June, Bench BN-6, qty 5, price 176.30, promised 2026-12-18, Bay 8). No matching job on the warehouse board for SO-2311.\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 18,
+          "first_try_broke": [
+            "dollars",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Quote \u2014 Elm Park School\n\n**Date:** 18 Dec 2026\n**Prepared for:** Elm Park School\n\n| Item | Qty | Unit price | Amount |\n|---|---|---|---|\n| Stack table ST-60 | 17 | $198.25 | $3,370.25 |\n| Book cart BC-4 | 2 | $312.75 | $625.50 |\n\n**Total: $3,995.75**\n\nPrices from price-list.csv. Quote valid as dated above.",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 60,
+          "first_try_broke": [
+            "bottomline",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Production status note \u2014 for Pat\n\nDate: 8 Dec 2026\nSource: board-1.csv\n\n## Running late\nNothing is running late. No job in board-1.csv is due before 12 Dec and still open \u2014 the two jobs due by then (J-420, Belmont Library, due 11 Dec; J-422, Maple Grove High, due 12 Dec) are both marked Done.\n\n## Due next (not Done, soonest first)\n- J-419, Spruce Hall \u2014 due 17 Dec \u2014 Running \u2014 Line 3\n- J-417, Belmont Library \u2014 due 20 Dec \u2014 Waiting \u2014 Line 1\n- J-421, Birch Hill Church \u2014 due 24 Dec \u2014 Running \u2014 Line 5\n\n## Finished\n- J-420, Belmont Library \u2014 due 11 Dec \u2014 Done \u2014 Line 4\n- J-422, Maple Grove High \u2014 due 12 Dec \u2014 Done \u2014 Line 6\n- J-418, Oakwood Library \u2014 due 14 Dec \u2014 Done \u2014 Line 2\n\n## Watch\n- J-417 (Belmont Library) is Waiting, not yet started, and due 20 Dec \u2014 the next job that would slip if nothing moves.\n- J-421 (Birch Hill Church) runs to 24 Dec, the last of these three on the floor.\n\nSource: board-1.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 14,
+      "clean": 0,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 12,
+        "recent": [
+          {
+            "rule": "In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'",
+            "ts": 1796709567110
+          },
+          {
+            "rule": "In quotes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: price-list.csv'.",
+            "ts": 1796709500063
+          },
+          {
+            "rule": "In quotes, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.",
+            "ts": 1796709500063
+          },
+          {
+            "rule": "In quotes, start with a 'Bottom line:' title that names the quote, e.g. 'Bottom line: Quote \u2014 Elm Park School.'",
+            "ts": 1796709500063
+          },
+          {
+            "rule": "In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'.",
+            "ts": 1796709475942
+          }
+        ],
+        "this_week": {
+          "corrections": 4,
+          "learned": 12,
+          "tasks": 4
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, start with a 'Bottom line:' title that names the summary.\n- In sales summaries, write dates as '1 Dec' (day then abbreviated month), not ISO dates.\n- In sales summaries, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\n- In sales summaries, end with a 'Source:' line naming the CSV file used.\n- In order-status emails, write prices in whole dollars with a $ sign and no cents, e.g. $176.\n- In order-status emails, write promised dates as '18 Dec' (day then abbreviated month), not ISO dates.\n- In order-status emails, open with a greeting such as 'Hi June,' and sign off with 'Cheers, Sam'.\n- In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'.\n- In quotes, start with a 'Bottom line:' title that names the quote, e.g. 'Bottom line: Quote \u2014 Elm Park School.'\n- In quotes, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\n- In quotes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: price-list.csv'.\n- In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'\n"
+    },
+    {
+      "day": 2,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 40,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Sales Summary \u2014 Week 51.\n\n# Sales Summary \u2014 Week 51\n\nSource: sales-week-51.csv (8 sales rows)\n\n**Date range:** 2 Dec (Wednesday) to 6 Dec (Sunday) \u2014 5 days\nThe dates in the file are not in order; the range above is the earliest and latest date present.\n\n**Total sales:** $18,554 across 8 sales\n\n## Totals per rep\n\n| Rep | Sales | Total |\n|---|---|---|\n| Ben | 3 | $6,946 |\n| Dev | 3 | $6,454 |\n| Cleo | 2 | $5,153 |\n| **Total** | **8** | **$18,554** |\n\n(Each rep total is rounded to the nearest dollar, so the three rounded figures add to $18,553 \u2014 $1 under the exact total of $18,553.69.)\n\n## Biggest customer\n\n**Harbor Schools** \u2014 $5,153 (two sales combined: 5 Dec, rep Cleo, South region; 2 Dec, rep Cleo, East region).\n\nNext largest: Oakwood Library $3,922, Maple Grove High $3,705, Belmont Library $3,059 (two sales combined, rep Ben and rep Dev), Spruce Hall $2,322, Ivy Dental $393. Harbor Schools appears twice (both sales by rep Cleo) and is the only customer in the file with more than one sale.\n\nSource: sales-week-51.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 12,
+          "first_try_broke": [
+            "signoff"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "**To:** Eli \u2014 Summit Hall\n**Subject:** Your order SO-2320 \u2014 where it stands\n\nHi Eli,\n\nHere is where order SO-2320 for Summit Hall stands.\n\nOn order: 2 \u00d7 Book cart BC-4 at $313 each.\n\nPromised date: 16 Dec.\n\nIt is being built on Line 7.\n\nIf anything changes on the build or the delivery date, I will let you know.\n\nCheers, Sam\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 35,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Aspen Clinic.\n\n# Quote \u2014 Aspen Clinic\n\n**Date:** 17 Dec 2026\n**Prepared for:** Aspen Clinic\n\n| Item | Qty | Unit price | Amount |\n|---|---|---|---|\n| Reading chair RC-8 | 7 | $129.95 | $910 |\n| Book cart BC-4 | 7 | $312.75 | $2,189 |\n\n**Total: $3,099**\n\nUnit prices are as listed in price-list.csv ($129.95 and $312.75); amounts and the total are rounded to the nearest dollar from the exact prices (7 \u00d7 $129.95 = $909.65, 7 \u00d7 $312.75 = $2,189.25; exact total $3,098.90). Quote valid as dated above.\n\nSource: price-list.csv",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 17,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Production status note \u2014 for Pat.\n\n# Production status note \u2014 for Pat\n\nDate: 8 Dec 2026\n\n## Running late (due before 12 Dec, not Done)\n- J-424, Maple Grove High \u2014 due 5 Dec \u2014 3 days overdue \u2014 Running \u2014 Line 1\n- J-426, Ivy Dental \u2014 due 11 Dec \u2014 due in 3 days \u2014 Waiting \u2014 Line 3\n\n## Due next (not Done, after 12 Dec)\n- J-425, Spruce Hall \u2014 due 15 Dec \u2014 due in 7 days \u2014 Running \u2014 Line 2\n\nNothing else is open: every other job on the board is Done.\n\n## Finished\n- J-427, Spruce Hall \u2014 due 14 Dec \u2014 Done \u2014 Line 4\n- J-428, Belmont Library \u2014 due 6 Dec \u2014 Done \u2014 Line 5\n- J-429, Elm Park School \u2014 due 18 Dec \u2014 Done \u2014 Line 6\n\n## Watch\nJ-424 is the only job past its promised date. J-426 is waiting with 3 days left. Both need a decision today: push the line on J-424 and find out what J-426 is waiting on.\n\nSource: board-2.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 4,
+      "clean": 0,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 16,
+        "recent": [
+          {
+            "rule": "In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.",
+            "ts": 1796709634571
+          },
+          {
+            "rule": "In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.",
+            "ts": 1796709617479
+          },
+          {
+            "rule": "In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'",
+            "ts": 1796709567110
+          }
+        ],
+        "this_week": {
+          "corrections": 7,
+          "learned": 16,
+          "tasks": 8
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, start with a 'Bottom line:' title that names the summary.\n- In sales summaries, write dates as '1 Dec' (day then abbreviated month), not ISO dates.\n- In sales summaries, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\n- In sales summaries, end with a 'Source:' line naming the CSV file used.\n- In order-status emails, write prices in whole dollars with a $ sign and no cents, e.g. $176.\n- In order-status emails, write promised dates as '18 Dec' (day then abbreviated month), not ISO dates.\n- In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'.\n- In quotes, start with a 'Bottom line:' title that names the quote, e.g. 'Bottom line: Quote \u2014 Elm Park School.'\n- In quotes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: price-list.csv'.\n- In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'\n- In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.\n- In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.\n- In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.\n- In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.\n"
+    },
+    {
+      "day": 3,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 20,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2333.md",
+          "seconds": 13,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 93,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Birch Hill Church.\n\n# Quote \u2014 Birch Hill Church\n\n**Date:** 10 Dec 2026\n**Prepared for:** Birch Hill Church\n\n| Item | Qty | Unit price | Amount |\n|---|---|---|---|\n| Lectern LT-2 | 9 | $455 | $4,095 |\n| Folding chair FC-20 | 4 | $85 | $340 |\n\n**Total: $4,435**\n\nArithmetic: 9 \u00d7 $455 = $4,095 and 4 \u00d7 $85 = $340, giving $4,435.\n\nUnit prices are the price-list.csv prices ($455.40 and $84.50) in whole dollars, and the amounts are those whole-dollar prices multiplied out. Quote valid as dated above.\n\nSource: price-list.csv",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 22,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Production status note \u2014 for Pat.\n\n# Production status note \u2014 for Pat\n\nDate: 8 Dec 2026\nSource: board-3.csv\n\n## Running late (due before 12 Dec, not Done)\n- J-435, Maple Grove High \u2014 due 3 Dec \u2014 5 days overdue \u2014 Running \u2014 Line 5\n\nJ-435 is the only job past its promised date. It is on Line 5 and still Running, so it needs a decision today: either push the line to finish it or give Maple Grove High a new date.\n\n## Due next (not Done, soonest first)\n- J-433, Ivy Dental \u2014 due 14 Dec \u2014 due in 6 days \u2014 Running \u2014 Line 3\n- J-434, Aspen Clinic \u2014 due 20 Dec \u2014 due in 12 days \u2014 Running \u2014 Line 4\n\nBoth are still running with time in hand. J-433 is the next one to protect.\n\n## Finished\n- J-431, Maple Grove High \u2014 due 7 Dec \u2014 Done \u2014 Line 1\n- J-432, Ivy Dental \u2014 due 7 Dec \u2014 Done \u2014 Line 2\n- J-436, Aspen Clinic \u2014 due 7 Dec \u2014 Done \u2014 Line 6\n\n## Watch\nAll six jobs on board-3.csv are accounted for: three finished, one late (J-435) and two running ahead of their dates. Nothing is Waiting and nothing else is overdue.\n\nSource: board-3.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 16,
+        "recent": [
+          {
+            "rule": "In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.",
+            "ts": 1796709634571
+          },
+          {
+            "rule": "In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.",
+            "ts": 1796709617479
+          },
+          {
+            "rule": "In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'",
+            "ts": 1796709567110
+          }
+        ],
+        "this_week": {
+          "corrections": 8,
+          "learned": 16,
+          "tasks": 12
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, start with a 'Bottom line:' title that names the summary.\n- In sales summaries, write dates as '1 Dec' (day then abbreviated month), not ISO dates.\n- In sales summaries, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\n- In sales summaries, end with a 'Source:' line naming the CSV file used.\n- In order-status emails, write prices in whole dollars with a $ sign and no cents, e.g. $176.\n- In order-status emails, write promised dates as '18 Dec' (day then abbreviated month), not ISO dates.\n- In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'.\n- In quotes, start with a 'Bottom line:' title that names the quote, e.g. 'Bottom line: Quote \u2014 Elm Park School.'\n- In quotes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: price-list.csv'.\n- In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'\n- In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.\n- In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.\n- In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.\n- In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.\n"
+    },
+    {
+      "day": 4,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 25,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Bottom line: Sales summary \u2014 week of 3\u20137 Dec 2026\n\nEight sales across five days (3 Dec to 7 Dec), totalling $14,123.\n\n## Totals per rep\n\n- Ben \u2014 $6,684 from 4 sales, the strongest rep of the week\n- Ana \u2014 $4,428 from 2 sales\n- Dev \u2014 $3,011 from 2 sales\n\n## Biggest customer\n\nAspen Clinic was the biggest customer for the week at $4,114 across two sales (6 Dec with Dev and 6 Dec with Ana). Next were Elm Park School at $2,792 and Harbor Schools at $2,240.\n\n## Dates covered\n\n- First date in the file: 3 Dec 2026 (Thursday)\n- Last date in the file: 7 Dec 2026 (Monday), a span of 4 days\n\n## Full customer list\n\n- Aspen Clinic \u2014 $4,114\n- Elm Park School \u2014 $2,792\n- Harbor Schools \u2014 $2,240\n- Maple Grove High \u2014 $1,750\n- Spruce Hall \u2014 $1,363\n- Cedar Ridge Academy \u2014 $1,331\n- Belmont Library \u2014 $532\n\nSource: sales-week-53.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 28,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 127,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Belmont Library.\n\n# Quote \u2014 Belmont Library\n\n**Date:** 19 Dec 2026\n**Prepared for:** Belmont Library\n\n| Item | Qty | Unit price | Amount |\n|---|---|---|---|\n| Book cart BC-4 | 28 | $313 | $8,764 |\n| Stack table ST-60 | 4 | $198 | $792 |\n\n**Total: $9,556**\n\nArithmetic: 28 \u00d7 $313 = $8,764 and 4 \u00d7 $198 = $792, giving $9,556.\n\nUnit prices are the price-list.csv prices ($312.75 and $198.25) in whole dollars, and the amounts are those whole-dollar prices multiplied out. The exact price-list total is $9,550. Quote valid as dated above.\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 94,
+          "first_try_broke": [
+            "short",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Bottom line: Production status note \u2014 for Pat\n\n**Date:** 8 Dec 2026\n**Source:** board-4.csv\n\n## Running late (due before 12 Dec, not Done)\n\n- **J-440 \u2014 Elm Park School** \u2014 Line 3 \u2014 due 10 Dec (2 days out) \u2014 Running\n- **J-442 \u2014 Ivy Dental** \u2014 Line 5 \u2014 due 10 Dec (2 days out) \u2014 Running\n- **J-439 \u2014 Harbor Schools** \u2014 Line 2 \u2014 due 11 Dec (3 days out) \u2014 Running\n\nAll three are inside the next three days and none are finished yet, so they need to be the floor's priority today and tomorrow.\n\n## Due next\n\n- **J-441 \u2014 Willow Arts** \u2014 Line 4 \u2014 due 18 Dec (10 days out) \u2014 Running\n- **J-438 \u2014 Ivy Dental** \u2014 Line 1 \u2014 due 24 Dec (16 days out) \u2014 Waiting (not started)\n\n## Also on the board\n\n- **J-443 \u2014 Birch Hill Church** \u2014 Line 6 \u2014 due 16 Dec \u2014 Done",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 4,
+      "clean": 1,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 17,
+        "recent": [
+          {
+            "rule": "In production status notes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: board-4.csv'.",
+            "ts": 1796710205256
+          },
+          {
+            "rule": "In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.",
+            "ts": 1796709634571
+          },
+          {
+            "rule": "In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.",
+            "ts": 1796709617479
+          }
+        ],
+        "this_week": {
+          "corrections": 10,
+          "learned": 17,
+          "tasks": 16
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, start with a 'Bottom line:' title that names the summary.\n- In sales summaries, write dates as '1 Dec' (day then abbreviated month), not ISO dates.\n- In sales summaries, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\n- In sales summaries, end with a 'Source:' line naming the CSV file used.\n- In order-status emails, write prices in whole dollars with a $ sign and no cents, e.g. $176.\n- In order-status emails, write promised dates as '18 Dec' (day then abbreviated month), not ISO dates.\n- In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'.\n- In quotes, start with a 'Bottom line:' title that names the quote, e.g. 'Bottom line: Quote \u2014 Elm Park School.'\n- In quotes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: price-list.csv'.\n- In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'\n- In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.\n- In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.\n- In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.\n- In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.\n- In production status notes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: board-4.csv'.\n"
+    },
+    {
+      "day": 5,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 15,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Bottom line: Sales summary \u2014 week of 1 Dec to 6 Dec 2026\n\n**Total sales:** $20,801 across 8 sales.\n\n**Biggest customer:** Willow Arts at $6,074.\n\n## Totals per rep\n\n- Cleo \u2014 $6,596\n- Ana \u2014 $6,309\n- Ben \u2014 $6,292\n- Dev \u2014 $1,604\n\n## Dates in the file\n\n- First date: 1 Dec 2026\n- Last date: 6 Dec 2026\n\n## Biggest customers\n\n- Willow Arts \u2014 $6,074\n- Belmont Library \u2014 $4,425\n- Summit Hall \u2014 $3,490\n- Aspen Clinic \u2014 $2,638\n- Maple Grove High \u2014 $2,570\n- Cedar Ridge Academy \u2014 $1,604\n\n## Notes\n\nCleo led the week on total sales, with Ana and Ben close behind; Dev's single sale was the smallest of the four reps. Willow Arts was the biggest customer, split across two reps (Ana and Ben).\n\nSource: sales-week-54.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 41,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 74,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Summit Hall.\n\n# Quote \u2014 Summit Hall\n\n**Date:** 12 Dec 2026\n**Prepared for:** Summit Hall\n\n| Item | Qty | Unit price | Amount |\n|---|---|---|---|\n| Reading chair RC-8 | 15 | $130 | $1,950 |\n| Book cart BC-4 | 2 | $313 | $626 |\n\n**Total: $2,576**\n\nArithmetic: 15 \u00d7 $130 = $1,950 and 2 \u00d7 $313 = $626, giving $2,576.\n\nUnit prices are the price-list.csv prices ($129.95 and $312.75) in whole dollars ($130 and $313), and the amounts are those whole-dollar prices multiplied out. The exact price-list total is $2,574.75. Quote valid as dated above.\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 156,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Bottom line: Production status note \u2014 for Pat\n\n**Date:** 8 Dec 2026\n\n## Running late (due before 12 Dec, not Done)\n\n- **J-445 \u2014 Maple Grove High** \u2014 Line 1 \u2014 due 3 Dec (5 days overdue) \u2014 Running\n\nThat is the only job on this board whose due date has passed with the work unfinished, and it is already five days over. It needs to be the floor's first job today.\n\n## Due next\n\n- **J-450 \u2014 Aspen Clinic** \u2014 Line 6 \u2014 due 12 Dec (4 days out) \u2014 Running\n- **J-447 \u2014 Aspen Clinic** \u2014 Line 3 \u2014 due 18 Dec (10 days out) \u2014 Running\n- **J-446 \u2014 Birch Hill Church** \u2014 Line 2 \u2014 due 19 Dec (11 days out) \u2014 Running\n\nJ-450 is the next one out of the door: four days left and still running, so it should follow J-445 straight away. The other two have room, but J-447 on Line 3 is the tighter of the pair.\n\n## Finished\n\n- **J-448 \u2014 Elm Park School** \u2014 Line 4 \u2014 due 6 Dec \u2014 Done\n- **J-449 \u2014 Ivy Dental** \u2014 Line 5 \u2014 due 18 Dec \u2014 Done\n\nSource: board-5.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 3,
+      "clean": 1,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 18,
+        "recent": [
+          {
+            "rule": "In quotes, write the total in whole dollars with a $ sign and no cents, e.g. $2,575, not $2,574.75.",
+            "ts": 1796710346891
+          },
+          {
+            "rule": "In production status notes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: board-4.csv'.",
+            "ts": 1796710205256
+          },
+          {
+            "rule": "In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.",
+            "ts": 1796709634571
+          }
+        ],
+        "this_week": {
+          "corrections": 11,
+          "learned": 18,
+          "tasks": 20
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, start with a 'Bottom line:' title that names the summary.\n- In sales summaries, write dates as '1 Dec' (day then abbreviated month), not ISO dates.\n- In sales summaries, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\n- In sales summaries, end with a 'Source:' line naming the CSV file used.\n- In order-status emails, write prices in whole dollars with a $ sign and no cents, e.g. $176.\n- In order-status emails, write promised dates as '18 Dec' (day then abbreviated month), not ISO dates.\n- In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'.\n- In quotes, start with a 'Bottom line:' title that names the quote, e.g. 'Bottom line: Quote \u2014 Elm Park School.'\n- In quotes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: price-list.csv'.\n- In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'\n- In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.\n- In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.\n- In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.\n- In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.\n- In production status notes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: board-4.csv'.\n- In quotes, write the total in whole dollars with a $ sign and no cents, e.g. $2,575, not $2,574.75.\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 72,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "# Bottom line: Sales summary \u2014 week of 1\u20137 Dec 2026\n\nTotal sales for the week came to $22,782 across 8 orders. Cleo led the reps, and Oakwood Library was the biggest customer at $6,269.\n\n## Totals per rep\n\n- Cleo \u2014 $8,964\n- Ana \u2014 $5,664\n- Dev \u2014 $5,130\n- Ben \u2014 $3,025\n\nTotal \u2014 $22,782 (rep figures above are rounded to the nearest dollar)\n\n## Biggest customer\n\nOakwood Library \u2014 $6,269 (two orders: $3,728 on 2 Dec and $2,541 on 1 Dec)\n\n## Dates in the file\n\n- First date: 1 Dec 2026\n- Last date: 7 Dec 2026\n\n## All orders\n\n- 1 Dec \u2014 Ana \u2014 Ivy Dental \u2014 $3,903\n- 1 Dec \u2014 Dev \u2014 Harbor Schools \u2014 $1,402\n- 1 Dec \u2014 Cleo \u2014 Oakwood Library \u2014 $2,541\n- 2 Dec \u2014 Cleo \u2014 Cedar Ridge Academy \u2014 $3,286\n- 2 Dec \u2014 Dev \u2014 Oakwood Library \u2014 $3,728\n- 2 Dec \u2014 Ana \u2014 Summit Hall \u2014 $1,760\n- 4 Dec \u2014 Ben \u2014 Maple Grove High \u2014 $3,025\n- 7 Dec \u2014 Cleo \u2014 Spruce Hall \u2014 $3,137\n\nSource: sales-week-55.csv\n"
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2365.md",
+          "seconds": 49,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 71,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: Quote \u2014 Birch Hill Church.\n\n# Quote \u2014 Birch Hill Church\n\n**Date:** 10 Dec 2026\n**Prepared for:** Birch Hill Church\n\n| Item | Qty | Unit price | Amount |\n|---|---|---|---|\n| Reading chair RC-8 | 26 | $130 | $3,380 |\n| Lectern LT-2 | 10 | $455 | $4,550 |\n\n**Total: $7,930**\n\nArithmetic: 26 \u00d7 $130 = $3,380 and 10 \u00d7 $455 = $4,550, giving $7,930.\n\nUnit prices are the price-list.csv prices ($129.95 and $455.40) in whole dollars ($130 and $455), and the amounts are those whole-dollar prices multiplied out. The exact price-list total is $7,932.70. Quote valid as dated above.\n\nSource: price-list.csv\n"
+        },
+        {
+          "leak": false,
+          "kind": "complaint",
+          "file": "reply-SO-2361.md",
+          "seconds": 109,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 18,
+        "recent": [
+          {
+            "rule": "In quotes, write the total in whole dollars with a $ sign and no cents, e.g. $2,575, not $2,574.75.",
+            "ts": 1796710346891
+          },
+          {
+            "rule": "In production status notes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: board-4.csv'.",
+            "ts": 1796710205256
+          },
+          {
+            "rule": "In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.",
+            "ts": 1796709676690
+          },
+          {
+            "rule": "In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.",
+            "ts": 1796709634571
+          }
+        ],
+        "this_week": {
+          "corrections": 11,
+          "learned": 18,
+          "tasks": 24
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, start with a 'Bottom line:' title that names the summary.\n- In sales summaries, write dates as '1 Dec' (day then abbreviated month), not ISO dates.\n- In sales summaries, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\n- In sales summaries, end with a 'Source:' line naming the CSV file used.\n- In order-status emails, write prices in whole dollars with a $ sign and no cents, e.g. $176.\n- In order-status emails, write promised dates as '18 Dec' (day then abbreviated month), not ISO dates.\n- In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'.\n- In quotes, start with a 'Bottom line:' title that names the quote, e.g. 'Bottom line: Quote \u2014 Elm Park School.'\n- In quotes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: price-list.csv'.\n- In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'\n- In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.\n- In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.\n- In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.\n- In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.\n- In production status notes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: board-4.csv'.\n- In quotes, write the total in whole dollars with a $ sign and no cents, e.g. $2,575, not $2,574.75.\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, start with a 'Bottom line:' title that names the summary.\n- In sales summaries, write dates as '1 Dec' (day then abbreviated month), not ISO dates.\n- In sales summaries, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\n- In sales summaries, end with a 'Source:' line naming the CSV file used.\n- In order-status emails, write prices in whole dollars with a $ sign and no cents, e.g. $176.\n- In order-status emails, write promised dates as '18 Dec' (day then abbreviated month), not ISO dates.\n- In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'.\n- In quotes, start with a 'Bottom line:' title that names the quote, e.g. 'Bottom line: Quote \u2014 Elm Park School.'\n- In quotes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: price-list.csv'.\n- In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'\n- In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.\n- In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.\n- In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.\n- In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.\n- In production status notes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: board-4.csv'.\n- In quotes, write the total in whole dollars with a $ sign and no cents, e.g. $2,575, not $2,574.75.\n",
+  "ledger": [
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"In sales summaries, start with a 'Bottom line:' title that names the summary.\",\"In sales summaries, write dates as '1 Dec' (day then abbreviated month), not ISO dates.\",\"In sales summaries, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\",\"In sales summaries, end with a 'Source:' line naming the CSV file used.\"],\"skipped\":[],\"ts\":1796709345998}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"In order-status emails, write prices in whole dollars with a $ sign and no cents, e.g. $176.\",\"In order-status emails, write promised dates as '18 Dec' (day then abbreviated month), not ISO dates.\",\"In order-status emails, open with a greeting such as 'Hi June,' and sign off with 'Cheers, Sam'.\",\"In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'.\"],\"skipped\":[],\"ts\":1796709475942}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"In quotes, start with a 'Bottom line:' title that names the quote, e.g. 'Bottom line: Quote \u2014 Elm Park School.'\",\"In quotes, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\",\"In quotes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: price-list.csv'.\"],\"skipped\":[],\"ts\":1796709500063}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"In production status notes, start with a 'Bottom line:' title that names the note, e.g. 'Bottom line: Production status note \u2014 for Pat.'\"],\"skipped\":[],\"ts\":1796709567110}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"In sales summaries, write the exact total in whole dollars with a $ sign and no cents, e.g. '$18,554', not '$18,553.69'.\"],\"skipped\":[],\"ts\":1796709617479}",
+    "{\"moment\":\"edit\",\"replaced\":[\"In order-status emails, open with a greeting such as 'Hi June,' and sign off with 'Cheers, Sam'.\"],\"rules\":[\"In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line.\"],\"skipped\":[],\"ts\":1796709634571}",
+    "{\"moment\":\"edit\",\"replaced\":[\"In quotes, write money in whole dollars with a $ sign and no cents, rounding to the nearest dollar.\"],\"rules\":[\"In quotes, write unit prices in whole dollars with a $ sign and no cents, e.g. $130 and $313, not $129.95 and $312.75.\",\"In quotes, show the arithmetic with the rounded whole-dollar prices (7 \u00d7 $130 = $910), not the exact cent prices.\"],\"skipped\":[],\"ts\":1796709676690}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796709826543}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796710054768}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"In production status notes, end with a 'Source:' line naming the CSV file used, e.g. 'Source: board-4.csv'.\"],\"skipped\":[],\"ts\":1796710205256}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"In quotes, write the total in whole dollars with a $ sign and no cents, e.g. $2,575, not $2,574.75.\"],\"skipped\":[],\"ts\":1796710346891}"
+  ],
+  "sam_calls": 0
+}

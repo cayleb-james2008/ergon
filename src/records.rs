@@ -355,6 +355,10 @@ fn append_entry(
     engagement_id: Option<&str>,
     usage: Option<&RunUsage>,
 ) {
+    // Ergon making a tool on its own is not work the person did or was done for: nothing in their log, brief or counts sees it.
+    if task.starts_with(crate::proactive_offers::UNASKED) {
+        return;
+    }
     with_records_lock(&cfg.data_dir, || {
         let path = work_path(&cfg.data_dir);
         let mut items = load_array(&path, "entries");
@@ -713,7 +717,7 @@ pub fn resolve_decision(
         let target = items[idx]["path"].as_str().map(|s| s.to_string());
         let outcome = if !approve {
             if kind == "connector_delivery" {
-                "You said no — outbound delivery was cancelled.".to_string()
+                "You said no, so it was not sent.".to_string()
             } else if kind == "budget_gate" {
                 "You said no — the budget limit stays in place.".to_string()
             } else {
@@ -858,6 +862,8 @@ pub fn refresh_offers(cfg: &Config, _suite: &Suite, library: &Library) -> Vec<Va
             .take(500)
             .filter(|e| e["finished"].as_bool() != Some(false))
             .filter(|e| e["answered"].as_bool() != Some(true))
+            // A job that makes a file is the housekeeping look's to turn into a tool; one-tap apps are for jobs with no file.
+            .filter(|e| e["files"].as_array().is_none_or(|f| f.is_empty()))
             .collect();
         let app_templates: Vec<&str> = library
             .items
@@ -1083,6 +1089,7 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
         "pending_decisions": pending_decisions,
         "pending_offers": pending_offers,
         "learned_recently": learned,
+        "learning": crate::desk_learning::stats(&cfg.data_dir),
         "quality_bars": quality_bars_summary,
         // Resolved count: a suite entry whose library item is gone
         // is a ghost and must not inflate the brief (the suite API

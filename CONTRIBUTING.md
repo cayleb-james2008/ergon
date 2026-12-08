@@ -6,7 +6,7 @@ Thank you for helping improve Ergon.
 
 1. Fork the repository and create a topic branch from `main`.
 2. Ensure Rust (stable toolchain) and Node.js 22+ are installed.
-3. Build the frontend assets and touch the embedded asset triggers before running Rust checks:
+3. Build the frontend assets and touch the embedded asset triggers before running Rust checks (this rewrites `assets/` on your machine; never commit it, a workflow rebuilds and commits `assets/` on main after each merge that changes `frontend/`):
 
 ```bash
 cd frontend && npm ci && npm run build && npm run build:web

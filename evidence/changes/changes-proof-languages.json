@@ -1,12 +1,17 @@
 {
   "model": "deepseek-v4.1-flash",
   "set": "languages",
-  "passed": 9,
+  "passed": 12,
   "of": 12,
+  "timing": {
+    "first_in_language_seconds": 11.9,
+    "later_seconds": 5.8
+  },
   "results": [
     {
       "request": "Spanish: add chairs",
-      "ready_seconds": 22.2,
+      "ready_seconds": 9.3,
+      "first_in_language": true,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -31,7 +36,8 @@
     },
     {
       "request": "Spanish: percentage",
-      "ready_seconds": 20.1,
+      "ready_seconds": 4.0,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -56,19 +62,21 @@
     },
     {
       "request": "Spanish: no number, asks",
-      "ready_seconds": 9.6,
+      "ready_seconds": 5.1,
+      "first_in_language": false,
       "checks": {
         "nothing_left_before_yes": true,
-        "asked_in_their_language": false,
+        "asked_in_their_language": true,
         "asked_not_priced": true,
         "has_a_reply_for_the_estimator": true
       },
       "status": "needs_review",
-      "reply": "Hola,\n\nGracias por comunicarse con nosotros. ¿Cuántos estantes de biblioteca (SH-LIB) necesita agregar?\n\nDana Whitfield\nEstimación\n[EST-0003]\n"
+      "reply": "Hola,\n\nGracias por contactarnos. ¿Cuántos estantes para la biblioteca necesitan?\n\nDana Whitfield\nEstimating\n[EST-0003]\n"
     },
     {
       "request": "French: set the total",
-      "ready_seconds": 25.4,
+      "ready_seconds": 10.6,
+      "first_in_language": true,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -93,7 +101,8 @@
     },
     {
       "request": "French: remove shelving",
-      "ready_seconds": 26.3,
+      "ready_seconds": 6.4,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -118,20 +127,22 @@
     },
     {
       "request": "French: item we do not sell, asks",
-      "ready_seconds": 10.8,
+      "ready_seconds": 6.5,
+      "first_in_language": false,
       "checks": {
         "nothing_left_before_yes": true,
-        "asked_in_their_language": false,
+        "asked_in_their_language": true,
         "asked_not_priced": true,
         "has_a_reply_for_the_estimator": true
       },
       "status": "needs_review",
-      "reply": "Bonjour,\n\nMerci de nous avoir contactés. Nous ne proposons pas de tables de conférence. Quel article du catalogue souhaitez-vous ajouter ?\n\nDana Whitfield\nEstimation\n[EST-0006]\n"
+      "reply": "Bonjour,\n\nMerci de nous avoir contactés. Quel article de notre catalogue souhaitez-vous ajouter ?\n\nDana Whitfield\nEstimating\n[EST-0006]\n"
     },
     {
       "request": "German: add desks",
-      "ready_seconds": 16.4,
-      "approve_seconds": 0.2,
+      "ready_seconds": 11.9,
+      "first_in_language": true,
+      "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
         "one_card": true,
@@ -155,8 +166,9 @@
     },
     {
       "request": "German: double the shelving",
-      "ready_seconds": 16.3,
-      "approve_seconds": 0.2,
+      "ready_seconds": 5.8,
+      "first_in_language": false,
+      "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
         "one_card": true,
@@ -180,19 +192,21 @@
     },
     {
       "request": "German: no number, asks",
-      "ready_seconds": 8.5,
+      "ready_seconds": 4.3,
+      "first_in_language": false,
       "checks": {
         "nothing_left_before_yes": true,
-        "asked_in_their_language": false,
+        "asked_in_their_language": true,
         "asked_not_priced": true,
         "has_a_reply_for_the_estimator": true
       },
       "status": "needs_review",
-      "reply": "Hallo,\n\nVielen Dank für Ihre Nachricht. Wie viele zusätzliche Stühle (CH-STK) benötigen Sie?\n\nDana Whitfield\nKalkulation\n[EST-0009]\n"
+      "reply": "Hallo,\n\nVielen Dank für Ihre Nachricht. Wie viele zusätzliche Stühle (CH-STK) benötigen Sie?\n\nDana Whitfield\nEstimating\n[EST-0009]\n"
     },
     {
       "request": "Japanese: add chairs",
-      "ready_seconds": 16.7,
+      "ready_seconds": 12.2,
+      "first_in_language": true,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -217,7 +231,7 @@
     },
     {
       "request": "Spanish thanks, not a change",
-      "ready_seconds": 1.9,
+      "ready_seconds": 1.6,
       "checks": {
         "nothing_left_before_yes": true,
         "left_alone": true
@@ -226,7 +240,7 @@
     },
     {
       "request": "French invoice question, not a change",
-      "ready_seconds": 1.6,
+      "ready_seconds": 1.7,
       "checks": {
         "nothing_left_before_yes": true,
         "left_alone": true

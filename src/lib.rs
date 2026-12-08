@@ -39,6 +39,7 @@ pub mod context_synthesis;
 pub mod contracts;
 pub mod decision_classifier;
 pub mod decision_log;
+pub mod desk_learning;
 pub mod erasure;
 pub mod delegation_audit;
 pub mod desk;
@@ -108,7 +109,6 @@ pub mod phish;
 pub mod playbooks;
 pub mod service;
 pub mod server;
-pub mod session_manager;
 pub mod sigstore;
 pub mod signal_triggers;
 pub mod support_tickets;
@@ -1547,36 +1547,6 @@ impl Store {
         id
     }
 
-    pub fn create_sub_session(
-        &mut self,
-        title: &str,
-        scope: &str,
-        rank: Option<&str>,
-        initial_task: &str,
-    ) -> (String, Value) {
-        self.ensure_main_session();
-        let id = new_thread_id();
-        let mut messages = Vec::new();
-        if !initial_task.trim().is_empty() {
-            messages.push(ChatMessage::simple("user", initial_task.trim()));
-        }
-        let t = Thread {
-            id: id.clone(),
-            title: truncate(title.trim(), 80),
-            kind: "sub_chat".to_string(),
-            parent_session_id: Some("main".to_string()),
-            rank: rank.map(str::to_string),
-            status: "active".to_string(),
-            summary: String::new(),
-            scope: truncate(scope.trim(), 160),
-            messages,
-        };
-        let summary_val = thread_summary_json(&t);
-        self.threads.push(t);
-        self.save();
-        (id, summary_val)
-    }
-
     pub fn set_thread_status(&mut self, id: &str, status: &str) {
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == id) {
             t.status = status.to_string();
@@ -1980,12 +1950,22 @@ pub fn memory_for_prompt(memory: &str) -> String {
     )
 }
 
-fn recent_prefs(memory: &str) -> Vec<String> {
-    let mut prefs = standing_preferences(memory);
-    if prefs.len() > PREFS_IN_PROMPT {
-        prefs.drain(..prefs.len() - PREFS_IN_PROMPT);
+/// The learned preferences a prompt carries. Past 60, the newest 30 stay and the other places go to older ones that
+/// share words with the task (newest first among equals), so what a person taught is not lost to age alone.
+fn recent_prefs(memory: &str, task: Option<&str>) -> Vec<String> {
+    let prefs = standing_preferences(memory);
+    if prefs.len() <= PREFS_IN_PROMPT {
+        return prefs;
     }
-    prefs
+    let split = prefs.len() - PREFS_IN_PROMPT / 2;
+    let words = |s: &str| -> std::collections::HashSet<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4).map(String::from).collect() };
+    let want = words(task.unwrap_or(""));
+    let mut older: Vec<(usize, usize)> = prefs[..split].iter().enumerate().map(|(i, p)| (words(p).intersection(&want).count(), i)).collect();
+    older.sort_by(|a, b| b.cmp(a));
+    older.truncate(PREFS_IN_PROMPT - (prefs.len() - split));
+    let mut keep: Vec<usize> = older.into_iter().map(|(_, i)| i).chain(split..prefs.len()).collect();
+    keep.sort_unstable();
+    keep.into_iter().map(|i| prefs[i].clone()).collect()
 }
 
 pub fn active_engagement_prompt_block(
@@ -2141,7 +2121,7 @@ fn system_prompt_for_session(
     let companion_name = companion.name.clone();
     let identity_block = agent_identity::prompt_block(&companion);
     let full_memory = cfg.read_memory();
-    let prefs = recent_prefs(&full_memory);
+    let prefs = recent_prefs(&full_memory, task);
     let memory = memory_for_prompt(&full_memory);
     let prefs_block = if prefs.is_empty() {
         "(none yet — learn how this person works as you go, and record it with update_memory)".to_string()
@@ -2218,20 +2198,27 @@ fn system_prompt_for_session(
     }
     format_suite_items(
         &mut suite_block,
-        "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
+        "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id; when one does the task, call it instead of doing the task by hand):\n",
         &kept_tools,
     );
     // What a coworker taught lives in the company library, not this person's suite: name the closest matches so it gets reused, not redone by hand.
     // Only an existing library: loading a missing one would write the seed file from a prompt build.
     if let Some(t) = task.filter(|t| !t.trim().is_empty() && library::Library::path(&root_dir).is_file()) {
         let lib = library::Library::load(&root_dir);
-        let matches: Vec<&library::LibraryItem> = lib
+        let (mine, matches): (Vec<&library::LibraryItem>, Vec<&library::LibraryItem>) = lib
             .ranked(t)
             .into_iter()
-            .filter(|(n, i)| *n >= 2 && !i.builtin && !suite_items.iter().any(|s| s.id == i.id))
-            .take(3)
+            .filter(|(n, i)| *n >= 2 && !i.builtin)
             .map(|(_, i)| i)
-            .collect();
+            .partition(|i| suite_items.iter().any(|s| s.id == i.id));
+        // A tool already in their suite that fits the task is named first: an agent with a habit of doing it by hand needs to be told.
+        let mine: Vec<&library::LibraryItem> = mine.into_iter().filter(|i| i.kind == "tool").take(2).collect();
+        format_suite_items(
+            &mut suite_block,
+            "\n         YOUR SUITE ALREADY HAS A TOOL FOR THIS TASK (call it first, by id, then check its answer; do not do the task by hand):\n",
+            &mine,
+        );
+        let matches: Vec<&library::LibraryItem> = matches.into_iter().take(3).collect();
         format_suite_items(
             &mut suite_block,
             "\n         COMPANY LIBRARY TOOLS THAT MAY ALREADY DO THIS TASK (install_item, then call by id, before doing it by hand):\n",
@@ -2261,30 +2248,6 @@ fn system_prompt_for_session(
         growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
     ) + &playbooks::render_for_prompt(&root_dir, task);
     let method_pack_block = library::render_method_pack_for_prompt();
-    let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
-        Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
-        Some(tid) => {
-            let store = Store::load(&cfg.data_dir.join("threads.json"));
-            if let Some(t) = store.threads.iter().find(|t| t.id == tid) {
-                if t.kind == "main" {
-                    session_manager::render_main_coordination_prompt(&cfg.data_dir)
-                } else if t.rank.is_some() || !t.scope.is_empty() {
-                    session_manager::render_sub_chat_prompt(
-                        tid,
-                        t.parent_session_id.as_deref().unwrap_or("main"),
-                        &t.scope,
-                        t.rank.as_deref(),
-                    )
-                } else {
-                    // A person's own chat is not a worker: nothing to report to `main`.
-                    String::new()
-                }
-            } else {
-                String::new()
-            }
-        }
-        None => String::new(),
-    };
     let subagents: Vec<&library::LibraryItem> = suite_items
         .iter()
         .filter(|i| i.kind == "subagent")
@@ -2367,7 +2330,7 @@ fn system_prompt_for_session(
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|provider|patch|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"of\": \"chat|mail|files\", \"pc\": \"a PC or person, or all\", \"when\": \"tonight|now\", \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user; this is how erasing is done, so file it straight away, the checklist is where your person confirms), set how many days chat, mail copies or files are kept for everyone (retention: of chat|mail|files, days, 0 keeps all), record that data training is off in the AI provider's account, which is how Box Health's privacy check turns green (provider kind, nothing else needed), install the updates waiting on company PCs (patch: pc, when; tonight is the default; ask query_company_db table pcs first to see which PCs are behind and why), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|restore_backup|export|erase|retention|provider|patch|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"backup\": \"latest|2026-12-08\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"of\": \"chat|mail|files\", \"pc\": \"a PC or person, or all\", \"when\": \"tonight|now\", \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user, a person only, never a backup), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user; this is how erasing is done, so file it straight away, the checklist is where your person confirms), set how many days chat, mail copies or files are kept for everyone (retention: of chat|mail|files, days, 0 keeps all), record that data training is off in the AI provider's account, which is how Box Health's privacy check turns green (provider kind, nothing else needed), install the updates waiting on company PCs (patch: pc, when; tonight is the default; ask query_company_db table pcs first to see which PCs are behind and why), put the whole company back to a backup (restore_backup: backup \"latest\" for last night's, a date like 2026-12-08, a date and time like \"2026-12-08 10:40\" to pick one of several, or \"undo\" to go back to just before the last restore; when they want an older one or you do not know which exist, ask with backup \"list\" first: it files nothing and names every backup, so you never tell them there is only one without looking; everything made since is replaced and accounts made since are removed, after a safety copy is saved, so file it as soon as they ask and let them read the checklist; never run anything else to restore a backup), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
         admin_tools.push_str("- map_company {\"domain\": \"optional: how the company's own mail addresses end, e.g. acme.com\"} — administrators only. Draw the company's first picture from the mail, calendar and company files already brought in (read-only): who works there and what each does, clients and suppliers, tools in use, jobs that come round again. Call it when they ask to set up, map or get to know the company, or once the first mail and calendar are in (import_records, or a saved source of kind outlook or outlook_calendar). One card asks for their yes; nothing is sent or changed before it.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
@@ -2428,7 +2391,7 @@ fn system_prompt_for_session(
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
-         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
@@ -2448,7 +2411,6 @@ fn system_prompt_for_session(
             lessons_block = lessons_block,
             hindsight_block = hindsight_block,
             method_pack_block = method_pack_block,
-            session_block = session_block,
             identity_block = identity_block,
             program_tools = program_tools,
             tools_a = tool_registry::prompt_lines(0),
@@ -3050,7 +3012,7 @@ fn subagent_system_prompt(
             .map(|b| format!("\n\n         {b}"))
             .unwrap_or_default();
     let memory = cfg.read_memory();
-    let prefs = recent_prefs(&memory);
+    let prefs = recent_prefs(&memory, None);
     let prefs_block = if prefs.is_empty() {
         "(none yet)".to_string()
     } else {
@@ -4400,9 +4362,6 @@ fn run_loop(
                             Ok(r) => {
                                 read_cache.invalidate_if_mutated(&tool);
                                 read_cache.record(&tool, &args, local_steps, &r);
-                                if matches!(tool.as_str(), "spawn_sub_session" | "send_to_sub_session") {
-                                    store.lock().unwrap().reload();
-                                }
                                 (r, true)
                             }
                             Err(e) => {
@@ -6041,7 +6000,7 @@ fn run_agent_inner(
     for c in &loop_out.ui_cards {
         let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &assistant_msg_id, c);
     }
-    if thread_id != "main" && !summary.trim().is_empty() {
+    if thread_id != "main" && !summary.trim().is_empty() && !task.starts_with(proactive_offers::UNASKED) {
         let digest = format!(
             "Sub-chat '{}' completed: {}",
             truncate(task, 120),
@@ -6187,15 +6146,10 @@ fn run_agent_inner(
             engagement_id.as_deref(),
             Some(&run_usage),
         );
-        quality_bar_val = Some(quality_bar::record_task_run(
-            &cfg.data_dir,
-            &cfg.workspace_dir,
-            task,
-            None,
-            &run_id,
-            &summary,
-            &ledger.written,
-        ));
+        // Ergon's own tool building has no standard of the person's to meet.
+        quality_bar_val = (!task.starts_with(proactive_offers::UNASKED)).then(|| {
+            quality_bar::record_task_run(&cfg.data_dir, &cfg.workspace_dir, task, None, &run_id, &summary, &ledger.written)
+        });
     }
     let mut rollback_events: Vec<Value> = Vec::new();
     improve::measured::close_asks(&improve::cfg_in(&ctx.root_data_dir), &ctx.person_id, thread_id, records::now_millis().saturating_sub(run_t0.elapsed().as_millis() as u64));

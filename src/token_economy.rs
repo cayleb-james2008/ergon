@@ -1035,8 +1035,6 @@ impl SessionReadCache {
                     | "inspect_library_item"
                     | "browse_library"
                     | "list_plugins"
-                    | "list_sub_sessions"
-                    | "read_session_board"
                     | "read_company_memory"
                     | "query_company_db"
                     | "discover_software"
