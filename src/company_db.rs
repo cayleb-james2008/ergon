@@ -775,10 +775,16 @@ pub fn query_company_db(
 
     match table_norm.as_str() {
         "people" => {
+            // Whether an account is turned off is for administrators only: it is how "who was shut down?" gets its answer.
+            let off: Vec<String> = if role.is_admin() {
+                crate::auth::AuthStore::load(root_data_dir).list_users().iter().filter(|u| u.disabled).map(|u| u.person_id.clone()).collect()
+            } else {
+                Vec::new()
+            };
             let rows: Vec<Value> = people
                 .people
                 .iter()
-                .map(|p| json!({ "id": p.id, "name": p.name, "role": p.role }))
+                .map(|p| if off.contains(&p.id) { json!({ "id": p.id, "name": p.name, "role": p.role, "account": "turned off" }) } else { json!({ "id": p.id, "name": p.name, "role": p.role }) })
                 .collect();
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "people", "total": total, "limit": limit, "rows": rows }))
