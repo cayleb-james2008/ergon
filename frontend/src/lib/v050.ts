@@ -1,11 +1,13 @@
 import { call, type Person, type Res, type SupportTicket, type WorkspaceFile } from "@/lib/api";
 
 // Scrub internal engine jargon (#155) before rendering any user-facing text.
+/** The approval's internal number, which an agent copies from a tool result into its prose and cards. */
+export const hideDecisionNumbers = (text: string): string =>
+  text.replace(/\s*\(decision d[\w-]+\)/gi, "").replace(/\b(decision) d\d[\w-]*/gi, "$1");
+
 /** Hides tags the agent adds to its OWN prose (request ids, "(member)"). Never for what a person typed or what will be sent. */
 export function hideAgentTags(text: string): string {
-  return text
-    .replace(/\s*\(decision d[\w-]+\)/gi, "")
-    .replace(/\b(decision) d\d[\w-]*/gi, "$1")
+  return hideDecisionNumbers(text)
     .replace(/\s*\(role: \w+\)/gi, "")
     .replace(/\s*\((?:member|admin|administrator|manager|project manager|pm|estimator|owner|ae|viewer)(?: account)?(?:, turned off)?\)/gi, "")
     .replace(/\s*\(\w+,? id [\w-]+\)/gi, "");
