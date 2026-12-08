@@ -20,7 +20,7 @@ Agent tool prompt: 18,217 bytes, against a ceiling of 19,500 that a test (`tool_
 | Consolidate memory | `memory_reflect`, `harness_steward reflect` | `harness_steward` | `memory_reflect` hidden |
 | Look something up | `memory_recall`, `recall_lessons`, `read_company_memory` | `memory_recall` (person's memories, company lessons, company memory) | the other two hidden; a recall that returns colleagues' company memory counts as outside content |
 | Write a lesson or fact | `update_memory`, `record_lesson`, `write_company_memory` | `update_memory` with `scope` (`me`, `company`, `role:`, `client:`) and `when` for a lesson | the other two hidden; shared notes still go through the same checks and stay main-agent only |
-| Work side by side | `delegate`, five sub-chat tools, `swarm` | `delegate` for one job, `swarm` for several | sub-chat tools hidden; they are named only inside a sub-chat that already exists |
+| Work side by side | `delegate`, five sub-chat tools, `swarm` | `delegate` for one job, `swarm` for several | The sub-chat tools, the `/api/sessions/*` routes, the session board and the main chat's sub-chat block are removed (no longer just hidden). A chat an older box opened that way still opens, as an ordinary chat. Real-model pick check: `scripts/helpers_proof.py` |
 
 ## Looked at and left as they are
 
