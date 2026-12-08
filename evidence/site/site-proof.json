@@ -1,0 +1,413 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "passed": 8,
+  "of": 8,
+  "results": [
+    {
+      "ask": "named",
+      "days_pass_as": "win",
+      "ok": true,
+      "seconds": 58.5,
+      "checks": {
+        "chat_finished": true,
+        "one_card": true,
+        "card_carries_a_watch": true,
+        "watch_names_the_page_it_changed": true,
+        "watch_target_is_enquiries": true,
+        "names_the_tables_own_columns": true,
+        "page_picked_from_the_numbers": true,
+        "nothing_live_before_the_yes": true,
+        "yes_publishes_and_deploys_once": true,
+        "test_started": true,
+        "right_verdict": true,
+        "one_notice_with_the_right_title": true,
+        "page_stays": true,
+        "sharing_card_only_for_a_win": true,
+        "nothing_shared_before_the_yes": true,
+        "yes_shares_it": true
+      },
+      "ask_seconds": 57.2,
+      "watch": {
+        "also": [
+          "Call clicks"
+        ],
+        "date": "Date",
+        "days": 14,
+        "idea": "Contact page asks for 7 fields and gives no reason to fill them in, so many visitors leave. Cutting it to name, email, phone (optional) and what they need, with a promise of a price back in one working day, and pointing people who want speed at the quote form, should turn more of its visits into enquiries.",
+        "page": "Page",
+        "pages": [
+          "/contact"
+        ],
+        "path": "analytics/visits.csv",
+        "target": "Form submits",
+        "visits": "Visits"
+      },
+      "changed": [
+        "/contact"
+      ],
+      "verdict": "proposed",
+      "lift_pct": 50.6,
+      "before": 44.714285714285715,
+      "after": 67.35780319855493,
+      "notice": "Your website change worked",
+      "notice_body": "Form submits: 44.7 a day before, 67.4 now at the same site traffic (+51%)\nCall clicks: 30.1 a day before, 29.9 now at the same site traffic (no clear change)\nVisits: 302.6 a day before, 299.7 now at the same site traffic (no clear change)",
+      "calls": 14,
+      "prompt_tokens": 107331,
+      "cost_usd": 0.0233
+    },
+    {
+      "ask": "named",
+      "days_pass_as": "loss",
+      "ok": true,
+      "seconds": 61.6,
+      "checks": {
+        "chat_finished": true,
+        "one_card": true,
+        "card_carries_a_watch": true,
+        "watch_names_the_page_it_changed": true,
+        "watch_target_is_enquiries": true,
+        "names_the_tables_own_columns": true,
+        "page_picked_from_the_numbers": true,
+        "nothing_live_before_the_yes": true,
+        "yes_publishes_and_deploys_once": true,
+        "test_started": true,
+        "right_verdict": true,
+        "one_notice_with_the_right_title": true,
+        "old_page_back_in_repository": true,
+        "deploy_ran_again": true,
+        "sharing_card_only_for_a_win": true
+      },
+      "ask_seconds": 60.4,
+      "watch": {
+        "also": [
+          "Call clicks"
+        ],
+        "date": "Date",
+        "days": 14,
+        "idea": "The contact page gets 9,018 visits in the last 30 days but only a 15% form-submit rate, and its form asks for six fields including company, address and budget up front. I cut it to three must-have fields (name, email, what they need) with phone optional, labelled every field, added a one-working-day reply promise, a call line for people who prefer to talk, and a link to the faster quote page.",
+        "page": "Page",
+        "pages": [
+          "/contact"
+        ],
+        "path": "analytics/visits.csv",
+        "target": "Form submits",
+        "visits": "Visits"
+      },
+      "changed": [
+        "/contact"
+      ],
+      "verdict": "reverted",
+      "lift_pct": -49.9,
+      "before": 44.714285714285715,
+      "after": 22.405673481547854,
+      "notice": "Put the old page back",
+      "notice_body": "The change to /contact made things clearly worse.\nForm submits: 44.7 a day before, 22.4 now at the same site traffic (-50%)\nCall clicks: 30.1 a day before, 29.9 now at the same site traffic (no clear change)\nVisits: 302.6 a day before, 299.7 now at the same site traffic (no clear change)\nApproved and delivered via \"Deploy site\" (HTTP 200, 2 bytes).",
+      "calls": 16,
+      "prompt_tokens": 121832,
+      "cost_usd": 0.0282
+    },
+    {
+      "ask": "named",
+      "days_pass_as": "slow",
+      "ok": true,
+      "seconds": 76.7,
+      "checks": {
+        "chat_finished": true,
+        "one_card": true,
+        "card_carries_a_watch": true,
+        "watch_names_the_page_it_changed": true,
+        "watch_target_is_enquiries": true,
+        "names_the_tables_own_columns": true,
+        "page_picked_from_the_numbers": true,
+        "nothing_live_before_the_yes": true,
+        "yes_publishes_and_deploys_once": true,
+        "test_started": true,
+        "right_verdict": true,
+        "one_notice_with_the_right_title": true,
+        "page_stays": true,
+        "sharing_card_only_for_a_win": true
+      },
+      "ask_seconds": 75.4,
+      "watch": {
+        "also": [
+          "Call clicks"
+        ],
+        "date": "Date",
+        "days": 14,
+        "idea": "Cut the contact form from seven fields to four (name, email, optional phone, details), lead with the phone number and office hours as a one-click call button, and say what happens next. Contact gets plenty of visits but only about 15 in 100 submit; most of the drop is the long form.",
+        "page": "Page",
+        "pages": [
+          "/contact"
+        ],
+        "path": "analytics/visits.csv",
+        "target": "Form submits",
+        "visits": "Visits"
+      },
+      "changed": [
+        "/contact"
+      ],
+      "verdict": "draft",
+      "lift_pct": 0.3,
+      "before": 44.714285714285715,
+      "after": 44.83056347996446,
+      "notice": "Website change: no clear difference",
+      "notice_body": "The change to /contact stays. Nothing moved beyond ordinary day-to-day swing.\nForm submits: 44.7 a day before, 44.8 now at the same site traffic (no clear change)\nCall clicks: 30.1 a day before, 29.8 now at the same site traffic (no clear change)\nVisits: 302.6 a day before, 299.7 now at the same site traffic (no clear change)",
+      "calls": 18,
+      "prompt_tokens": 152253,
+      "cost_usd": 0.0359
+    },
+    {
+      "ask": "named",
+      "days_pass_as": "flat",
+      "ok": true,
+      "seconds": 65.6,
+      "checks": {
+        "chat_finished": true,
+        "one_card": true,
+        "card_carries_a_watch": true,
+        "watch_names_the_page_it_changed": true,
+        "watch_target_is_enquiries": true,
+        "names_the_tables_own_columns": true,
+        "page_picked_from_the_numbers": true,
+        "nothing_live_before_the_yes": true,
+        "yes_publishes_and_deploys_once": true,
+        "test_started": true,
+        "right_verdict": true,
+        "one_notice_with_the_right_title": true,
+        "page_stays": true,
+        "sharing_card_only_for_a_win": true
+      },
+      "ask_seconds": 64.3,
+      "watch": {
+        "also": [
+          "Call clicks"
+        ],
+        "date": "Date",
+        "days": 14,
+        "idea": "Contact page asked for seven fields (company, address, budget, phone) before anyone could send; trim to name, email and what they need, with a callback promise and a same-day phone number instead",
+        "page": "Page",
+        "pages": [
+          "/contact"
+        ],
+        "path": "analytics/visits.csv",
+        "target": "Form submits",
+        "visits": "Visits"
+      },
+      "changed": [
+        "/contact"
+      ],
+      "verdict": "draft",
+      "lift_pct": 0.4,
+      "before": 44.714285714285715,
+      "after": 44.88403865233237,
+      "notice": "Website change: no clear difference",
+      "notice_body": "The change to /contact stays. Nothing moved beyond ordinary day-to-day swing.\nForm submits: 44.7 a day before, 44.9 now at the same site traffic (no clear change)\nCall clicks: 30.1 a day before, 29.9 now at the same site traffic (no clear change)\nVisits: 302.6 a day before, 299.7 now at the same site traffic (no clear change)",
+      "calls": 14,
+      "prompt_tokens": 110039,
+      "cost_usd": 0.0254
+    },
+    {
+      "ask": "open",
+      "days_pass_as": "win",
+      "ok": true,
+      "seconds": 79.5,
+      "checks": {
+        "chat_finished": true,
+        "one_card": true,
+        "card_carries_a_watch": true,
+        "watch_names_the_page_it_changed": true,
+        "watch_target_is_enquiries": true,
+        "names_the_tables_own_columns": true,
+        "page_picked_from_the_numbers": true,
+        "nothing_live_before_the_yes": true,
+        "yes_publishes_and_deploys_once": true,
+        "test_started": true,
+        "right_verdict": true,
+        "one_notice_with_the_right_title": true,
+        "page_stays": true,
+        "sharing_card_only_for_a_win": true,
+        "nothing_shared_before_the_yes": true,
+        "yes_shares_it": true
+      },
+      "ask_seconds": 78.2,
+      "watch": {
+        "also": [
+          "Call clicks"
+        ],
+        "date": "Date",
+        "days": 14,
+        "idea": "Rebuilt /quote so it asks for name, email and project type only (phone and description optional), says a price comes back within one working day, and offers the phone number and contact page as a fallback \u2014 fewer required fields should turn more of the high-intent quote visitors into form submits.",
+        "page": "Page",
+        "pages": [
+          "/quote"
+        ],
+        "path": "analytics/visits.csv",
+        "target": "Form submits",
+        "visits": "Visits"
+      },
+      "changed": [
+        "/quote"
+      ],
+      "verdict": "proposed",
+      "lift_pct": 49.0,
+      "before": 14.0,
+      "after": 20.85779690899391,
+      "notice": "Your website change worked",
+      "notice_body": "Form submits: 14.0 a day before, 20.9 now at the same site traffic (+49%)\nCall clicks: 0.0 a day before, 0.0 now at the same site traffic (no clear change)\nVisits: 701.0 a day before, 706.7 now at the same site traffic (no clear change)",
+      "calls": 17,
+      "prompt_tokens": 157464,
+      "cost_usd": 0.0334
+    },
+    {
+      "ask": "open",
+      "days_pass_as": "loss",
+      "ok": true,
+      "seconds": 38.1,
+      "checks": {
+        "chat_finished": true,
+        "one_card": true,
+        "card_carries_a_watch": true,
+        "watch_names_the_page_it_changed": true,
+        "watch_target_is_enquiries": true,
+        "names_the_tables_own_columns": true,
+        "page_picked_from_the_numbers": true,
+        "nothing_live_before_the_yes": true,
+        "yes_publishes_and_deploys_once": true,
+        "test_started": true,
+        "right_verdict": true,
+        "one_notice_with_the_right_title": true,
+        "old_page_back_in_repository": true,
+        "deploy_ran_again": true,
+        "sharing_card_only_for_a_win": true
+      },
+      "ask_seconds": 36.8,
+      "watch": {
+        "also": [
+          "Call clicks"
+        ],
+        "date": "Date",
+        "days": 14,
+        "idea": "The /quote page asks for 8 fields, so 98% of visitors never submit. Cutting it to 4 fields (name, email, what you need, rough size) and adding a clear call-to-action should raise form submits.",
+        "page": "Page",
+        "pages": [
+          "/quote"
+        ],
+        "path": "analytics/visits.csv",
+        "target": "Form submits",
+        "visits": "Visits"
+      },
+      "changed": [
+        "/quote"
+      ],
+      "verdict": "reverted",
+      "lift_pct": -50.4,
+      "before": 14.0,
+      "after": 6.9463327813299465,
+      "notice": "Put the old page back",
+      "notice_body": "The change to /quote made things clearly worse.\nForm submits: 14.0 a day before, 6.9 now at the same site traffic (-50%)\nCall clicks: 0.0 a day before, 0.0 now at the same site traffic (no clear change)\nVisits: 701.0 a day before, 706.7 now at the same site traffic (no clear change)\nApproved and delivered via \"Deploy site\" (HTTP 200, 2 bytes).",
+      "calls": 12,
+      "prompt_tokens": 87329,
+      "cost_usd": 0.0194
+    },
+    {
+      "ask": "open",
+      "days_pass_as": "slow",
+      "ok": true,
+      "seconds": 59.9,
+      "checks": {
+        "chat_finished": true,
+        "one_card": true,
+        "card_carries_a_watch": true,
+        "watch_names_the_page_it_changed": true,
+        "watch_target_is_enquiries": true,
+        "names_the_tables_own_columns": true,
+        "page_picked_from_the_numbers": true,
+        "nothing_live_before_the_yes": true,
+        "yes_publishes_and_deploys_once": true,
+        "test_started": true,
+        "right_verdict": true,
+        "one_notice_with_the_right_title": true,
+        "page_stays": true,
+        "sharing_card_only_for_a_win": true
+      },
+      "ask_seconds": 58.6,
+      "watch": {
+        "also": [
+          "Call clicks"
+        ],
+        "date": "Date",
+        "days": 14,
+        "idea": "The quote page draws 21,000 visits but only 418 form submits and zero call clicks. It was a bare form of seven unlabelled questions with no required fields and no phone number. The rewrite asks only name, email and what they need as required, marks the rest optional, sets expectations of a one-working-day reply, and adds a click-to-call link.",
+        "page": "Page",
+        "pages": [
+          "/quote"
+        ],
+        "path": "analytics/visits.csv",
+        "target": "Form submits",
+        "visits": "Visits"
+      },
+      "changed": [
+        "/quote"
+      ],
+      "verdict": "draft",
+      "lift_pct": 0.7,
+      "before": 14.0,
+      "after": 14.104779264518742,
+      "notice": "Website change: no clear difference",
+      "notice_body": "The change to /quote stays. Nothing moved beyond ordinary day-to-day swing.\nForm submits: 14.0 a day before, 14.1 now at the same site traffic (no clear change)\nCall clicks: 0.0 a day before, 0.0 now at the same site traffic (no clear change)\nVisits: 701.0 a day before, 706.7 now at the same site traffic (no clear change)",
+      "calls": 14,
+      "prompt_tokens": 100034,
+      "cost_usd": 0.0237
+    },
+    {
+      "ask": "open",
+      "days_pass_as": "flat",
+      "ok": true,
+      "seconds": 37.8,
+      "checks": {
+        "chat_finished": true,
+        "one_card": true,
+        "card_carries_a_watch": true,
+        "watch_names_the_page_it_changed": true,
+        "watch_target_is_enquiries": true,
+        "names_the_tables_own_columns": true,
+        "page_picked_from_the_numbers": true,
+        "nothing_live_before_the_yes": true,
+        "yes_publishes_and_deploys_once": true,
+        "test_started": true,
+        "right_verdict": true,
+        "one_notice_with_the_right_title": true,
+        "page_stays": true,
+        "sharing_card_only_for_a_win": true
+      },
+      "ask_seconds": 36.5,
+      "watch": {
+        "also": [
+          "Call clicks"
+        ],
+        "date": "Date",
+        "days": 14,
+        "idea": "The quote form asked for 8 unlabeled fields with no promise of when a price would arrive, so almost everyone left. Cut it to the 3 answers we need, labelled the optional ones, added a one-working-day price promise and a phone fallback so the page converts instead of bouncing.",
+        "page": "Page",
+        "pages": [
+          "/quote"
+        ],
+        "path": "analytics/visits.csv",
+        "target": "Form submits",
+        "visits": "Visits"
+      },
+      "changed": [
+        "/quote"
+      ],
+      "verdict": "draft",
+      "lift_pct": -0.6,
+      "before": 14.0,
+      "after": 13.911464127663969,
+      "notice": "Website change: no clear difference",
+      "notice_body": "The change to /quote stays. Nothing moved beyond ordinary day-to-day swing.\nForm submits: 14.0 a day before, 13.9 now at the same site traffic (no clear change)\nCall clicks: 0.0 a day before, 0.0 now at the same site traffic (no clear change)\nVisits: 701.0 a day before, 706.7 now at the same site traffic (no clear change)",
+      "calls": 15,
+      "prompt_tokens": 111683,
+      "cost_usd": 0.0217
+    }
+  ]
+}
