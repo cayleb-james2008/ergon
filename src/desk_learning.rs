@@ -67,14 +67,22 @@ impl Moment {
     }
 }
 
+/// `off` turns it all off, `edits` keeps only what the agent cannot see (file edits, cards turned down); both exist for A/B proofs.
+fn mode() -> String {
+    std::env::var("ERGON_DESK_LEARNING").unwrap_or_default()
+}
+
 fn enabled() -> bool {
-    std::env::var("ERGON_DESK_LEARNING").map_or(true, |v| v != "off")
+    mode() != "off"
 }
 
 const CUES: [&str; 10] = ["always", "never", "from now on", "going forward", "i prefer", "i like", "i want", "next time", "don't", "instead"];
 
 /// A person's message to their agent: a correction when it follows an answer, or a plain statement of how they like things.
 pub fn from_chat(cfg: &Config, history: &[Value], said: &str) {
+    if mode() == "edits" {
+        return;
+    }
     let last = history.iter().rev().find(|m| m["role"] == "assistant").and_then(|m| m["content"].as_str()).unwrap_or("");
     let low = said.to_lowercase();
     if !last.is_empty() || CUES.iter().any(|c| low.contains(c)) {

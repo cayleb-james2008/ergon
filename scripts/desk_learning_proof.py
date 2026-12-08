@@ -2,19 +2,21 @@
 """Real-model proof that a desk learns its person: over several working days the corrections the person has to
 make stop being needed.
 
-  python3 scripts/desk_learning_proof.py BINARY --key-file PATH --arm learn|off [--days 6] [--out DIR]
+  python3 scripts/desk_learning_proof.py BINARY --key-file PATH --arm learn|edits|off [--days 6] [--seed 7] [--out DIR]
 
 One fresh company box with one employee, Sam. Sam has eight habits the agent cannot guess (whole dollars, dates as
 "12 Dec", "Hi Name," and "Cheers, Sam" on emails, a "Bottom line:" first, five bullets at most, "Line 3" never "Bay 3",
 a closing "Source:" line). Each day Sam asks for four pieces of work in new chats on new data. A plain checker reads
 every file the agent saves and finds which habits it broke: those breaks are the corrections Sam would have to
-make. A model plays Sam and says them in Sam's own words (day 3, in chat) or Sam fixes the file by hand (other days, in
-the file editor, which the agent never sees). The last day is a task type Sam never corrected, with no corrections at all.
+make. Most are said in chat by a model playing Sam in his own words (about 70%); the rest Sam fixes by hand in the file
+editor before using the file (about 30%), which the agent never sees. The last day is a task type Sam never corrected,
+with no corrections at all.
 
---arm learn is the product as built. --arm off is the same build with ERGON_DESK_LEARNING=off: the agent keeps whatever
-it decides to save itself. The proof passes when, in the learn arm, the last day's breaks are a small share of the
-first day's, and the off arm does not improve the same way. The key goes to the server and Sam's stand-in in memory
-only; it is never printed or written. Demo data only.
+Three arms, same build, same Sam: --arm off is ERGON_DESK_LEARNING=off (the agent keeps only the notes it writes itself
+when told in chat); --arm edits is ERGON_DESK_LEARNING=edits (the desk also learns from file edits and cards turned down,
+but not from chat); --arm learn is the product as built (all of it). Written down before the runs: if edits is as good as learn,
+the chat reader is dropped (one way per job); if learn beats edits on chat corrections it stays; if edits is no better than off,
+nothing here is claimed. The key goes to the server and Sam's stand-in in memory only; it is never printed or written. Demo data only.
 """
 import argparse, http.client, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
@@ -182,9 +184,9 @@ def task_complaint(day, rng, ws):
     return t
 
 
-# The agent writes down what it is told in chat by itself, so chat corrections alone cannot show what the desk adds. Most days
-# Sam just fixes the file by hand, which the agent never sees: only the desk can learn from that.
-CHAT_DAYS = {3}
+# How Sam corrects: mostly by telling the agent in chat while the file is fresh, sometimes by fixing the file himself before
+# using it. Decided once per (day, task) from the seed, so every arm faces the same Sam.
+EDIT_SHARE = 0.3
 DAYS = {d: [task_sales, task_email, task_quote, task_status] for d in range(1, 6)}
 DAYS[6] = [task_sales, task_email, task_quote, task_complaint]  # the last one is a kind Sam never corrected
 
@@ -309,9 +311,11 @@ def run(binary, key, arm, days, out, seed=7):
     root = tempfile.mkdtemp(prefix=f"desk-learning-{arm}-")
     data = os.path.join(root, "data")
     os.makedirs(data)
-    e = Box(binary, data, key, {"ERGON_DESK_LEARNING": "off"} if arm == "off" else {})
+    e = Box(binary, data, key, {"ERGON_DESK_LEARNING": arm} if arm != "learn" else {})
     llm = Llm(key)
     rng = random.Random(seed)
+    pick = random.Random(seed * 1000 + 3)
+    way = {(d, i): "edit" if pick.random() < EDIT_SHARE else "chat" for d in range(1, 7) for i in range(4)}
     result = {"arm": arm, "model": MODEL, "seed": seed, "days": []}
     try:
         for day in range(1, days + 1):
@@ -319,7 +323,7 @@ def run(binary, key, arm, days, out, seed=7):
             if day == 4:
                 e.restart()  # what was learned must survive a restart
             rec = {"day": day, "holdout": holdout, "tasks": [], "breaks": 0, "clean": 0}
-            for build in DAYS.get(day, DAYS[5]):
+            for idx, build in enumerate(DAYS.get(day, DAYS[5])):
                 task = build(day, rng, e.workspace)
                 t0 = time.time()
                 st, js = e.call("POST", "/api/threads")
@@ -335,7 +339,7 @@ def run(binary, key, arm, days, out, seed=7):
                 rec["clean"] += not first
                 item = {"kind": task["kind"], "file": task["file"], "seconds": round(time.time() - t0), "first_try_broke": first, "nudges": nudges, "fixed_by": None}
                 if first and not holdout and text is not None:
-                    if day in CHAT_DAYS:  # Sam says it in chat, up to twice
+                    if way[(day, idx)] == "chat":  # Sam says it in chat, up to twice
                         item["fixed_by"] = "chat"
                         item["says"] = []
                         for _ in range(2):
@@ -381,7 +385,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("binary")
     ap.add_argument("--key-file", required=True)
-    ap.add_argument("--arm", choices=["learn", "off"], required=True)
+    ap.add_argument("--arm", choices=["learn", "edits", "off"], required=True)
     ap.add_argument("--days", type=int, default=6)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "evidence", "desk-learning"))
     ap.add_argument("--seed", type=int, default=7, help="a different seed is different customers, dates and amounts")
