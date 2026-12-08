@@ -819,7 +819,7 @@ pub fn execute_plugin_action(
 ) -> Result<(String, &'static str), String> {
     // Both misses say what to do next, so a model does not keep guessing at apps Ergon cannot reach.
     let spec = find_plugin_for_person(&cfg.data_dir, plugin_id).ok_or_else(|| {
-        format!("unknown plugin: {plugin_id}. Ergon has no connection to that app yet. If it has a web API, call connect_app with its docs address and then use it here; otherwise work from files your person exports from it (CSV or Excel), or call learn_task to build a way to do this.")
+        format!("unknown plugin: {plugin_id}. Ergon has no connection to that app, so stop trying it by this name. If it has a web API, call connect_app once with its docs address and use what that connects; otherwise work from files your person exports from it (CSV or Excel), or call learn_task to build a way to do this.")
     })?;
     let act_spec = spec.actions.iter().find(|a| a.name == action).ok_or_else(|| {
         let has: Vec<String> = spec.actions.iter().map(|a| format!("{} ({})", a.name, a.description)).collect();
