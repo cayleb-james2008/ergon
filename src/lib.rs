@@ -2382,9 +2382,9 @@ fn system_prompt_for_session(
     } else if !connectors::mail_send_enabled() {
         "\nSending from Ergon is switched off for this company, so nothing can go out from here: call an email you write a draft for them to send from their own mail, and never ask for a yes to send it."
     } else if own_address {
-        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve on the card here in this chat, so tell them the card here is waiting for their yes."
+        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press \"Yes, go ahead\" on the card here in this chat, so tell them the card here is waiting for their yes."
     } else {
-        "\nWhen they ask you to reply, send or tell someone by email, call run_plugin_action send_mail with the whole message: it is held until they press Approve on the card here in this chat, so tell them the card here is waiting for their yes. Only draft without sending when they ask for a draft."
+        "\nWhen they ask you to reply, send or tell someone by email, call run_plugin_action send_mail with the whole message: it is held until they press \"Yes, go ahead\" on the card here in this chat, so tell them the card here is waiting for their yes. Only draft without sending when they ask for a draft."
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);

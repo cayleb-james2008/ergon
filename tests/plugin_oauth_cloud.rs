@@ -745,7 +745,7 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     assert!(!mock.hits.lock().unwrap().iter().any(|h| h.path == "/me/sendMail"));
     std::env::set_var("ERGON_MAIL_SEND", "on");
     let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
-    assert!(prompt.contains("held until they press Approve") && !prompt.contains("switched off"), "{prompt}");
+    assert!(prompt.contains("held until they press \"Yes, go ahead\"") && !prompt.contains("switched off"), "{prompt}");
     // They signed in while sending was off, so Microsoft never gave send permission: the agent is told, and no yes is asked for.
     let ctx = ergon_rs::ToolCtx { library: Default::default(), root_data_dir: td.cfg.data_dir.clone(), person_id: "default".into() };
     let held = ergon_rs::execute_tool_full(&td.cfg, &ctx, "run_plugin_action", &json!({ "plugin_id": "outlook-mail", "action": "send_mail", "args": { "to": "cfo@contoso.test", "subject": "s", "body": "b" } }));
