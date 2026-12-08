@@ -13,12 +13,15 @@ itself from the newest release (see README, "Versions and updates").
 - **A figure, invoice number or status the run never saw is flagged**, and a card that carries a warning says so in its summary line.
 
 ### Changed
+- **It remembers a dead end:** when one tool keeps failing on a job and the answer says something was left undone, your assistant keeps a short note of it (just for you) and reads it next time. A search or a file that simply was not there does not count. The most repeated notes come first, only two are shown, and a job that hits the same one in three runs is told to leave it at once.
+- **Settings** folds account and device into one summary line.
 - **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
 - **Website is a Library app** that a company's preset adds, instead of a part of the Workspace panel.
 - **Today's header** is a city skyline that follows the time of day.
 - **A vague request** gets one short "which one?" question instead of a long search.
 
 ### Fixed
+- **A busy AI means a short wait, not a failure**: a request the service turns away gives its place back and stands in line again, the line narrows right away to what the service is taking, and you see that yours is waiting. Before, a crowd on one key could be told "the AI is busy" after a dozen tries.
 - **A restart or a dropped connection in the middle of a request**: the app waits and shows the answer, instead of telling you to send it again, and the request no longer runs twice.
 - **An approved email that did not go says "Not sent"** and what to do about it, on the card and in the chat, instead of showing "Approved" with the mail service's own error under it. One that did go says who it went to.
 - **No more "approve it to send" with nothing to approve**: with sending switched off the agent calls the email a draft; with sending on it asks for your yes right away. An email written with no email connected is called a draft too.
