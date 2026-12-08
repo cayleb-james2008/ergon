@@ -569,7 +569,8 @@ def reliable(box):
             runs.append((name, rep, ok, secs, len(calls), len(cards), ruled, right))
             checks[f"{name} #{rep + 1}: one card with each idea's rule and row count, numbers right ({secs:.0f} s, {len(calls)} model calls)"] = ok
             lines.append(f"### {name} #{rep + 1}\n- {len(cards)} card(s), {ruled} idea line(s) with a rule and rows, numbers {'right' if right else 'NOT right'}, {secs:.0f} s, {len(calls)} model calls\n- asked: {ASKS[name][:120]!r}\n"
-                         f"- the card: ```{' | '.join(card.splitlines()[:7]) or 'none'}```\n- the chat said: {' '.join(said.split())[:300]}")
+                         f"- the card: ```{' | '.join(card.splitlines()[:7]) or 'none'}```\n- the chat said: {' '.join(said.split())[:300]}\n"
+                         f"- main agent, step by step: {' ; '.join(a[:110] for c in calls if 'Growth experiment exp-' not in flat(c) for a in actions(c))[:1800]}")
     secs = sorted(r[3] for r in runs)
     return checks, ["## Summary\n\n" + f"{sum(r[2] for r in runs)} of {len(runs)} runs ended in the one card with every rule and row count. Seconds per run: median {secs[len(secs) // 2]:.0f}, slowest {secs[-1]:.0f}. "
                     f"Model calls per run: median {sorted(r[4] for r in runs)[len(runs) // 2]}.", "## Runs\n\n" + "\n\n".join(lines)]
