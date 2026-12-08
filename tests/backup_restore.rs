@@ -1210,6 +1210,80 @@ fn a_restore_needs_no_write_access_next_to_the_data_folder() {
     assert_eq!(std::fs::read_dir(&volume).unwrap().count(), 1, "nothing was written beside the data folder");
 }
 
+/// What the running server holds in memory must follow the files a restore puts back: an account made after
+/// the backup is gone, one the backup holds is back, and a session that was ended on purpose never comes back
+/// just because the backup's file still lists it.
+#[test]
+fn a_restore_brings_back_the_accounts_it_holds_and_never_revives_an_ended_session() {
+    use ergon_rs::auth::AuthStore;
+    let tmp = TempDir::new("accounts");
+    let data = tmp.path().join("data");
+    let cfg = test_config(&data);
+    cfg.ensure_dirs().unwrap();
+    let people = std::sync::RwLock::new(PeopleState::load(&cfg));
+    let auth = AuthStore::load(&data);
+    let add = |name: &str, role: &str| auth.create_user(name, "A-long-password-1!", role, Some(name), None, &people, &cfg).unwrap();
+    let (ada, bo) = (add("ada", "admin"), add("bo", "office"));
+    let (ada_session, _) = auth.create_session(&ada, "password").unwrap();
+    let (bo_old, _) = auth.create_session(&bo, "password").unwrap();
+    let made = backup::run_backup_with_config(&data, &BackupConfig { enabled: true, ..Default::default() }, None).unwrap();
+
+    // After the backup: Bo signs out, signs in again, and Cy is added and signs in.
+    assert!(auth.revoke_session(&bo_old));
+    let (bo_new, _) = auth.create_session(&bo, "password").unwrap();
+    let cy = add("cy", "office");
+    let (cy_session, _) = auth.create_session(&cy, "password").unwrap();
+    backup::restore_backup(&data.join("backups").join(&made.filename), &data, true).unwrap();
+    assert!(auth.validate_session_token(&cy_session).is_some(), "until the server reloads, it still holds the old accounts");
+
+    auth.reload_from_disk();
+    let names: Vec<String> = auth.list_users().into_iter().map(|u| u.username).collect();
+    assert_eq!(names, ["ada", "bo"], "the accounts the backup holds, and no others");
+    assert!(auth.validate_session_token(&cy_session).is_none(), "an account the restore removed cannot stay signed in");
+    assert!(auth.validate_session_token(&bo_old).is_none(), "an ended session is not revived by the backup's file");
+    assert!(auth.validate_session_token(&ada_session).is_some() && auth.validate_session_token(&bo_new).is_some(), "everyone still an account stays signed in");
+    // The next account change must not write the removed account back.
+    add("di", "member");
+    let on_disk: Vec<String> = AuthStore::load(&data).list_users().into_iter().map(|u| u.username).collect();
+    assert_eq!(on_disk, ["ada", "bo", "di"]);
+}
+
+/// `ergon restore` tells Box Health what happened, like the screen and the agent do, and a refusal to overwrite
+/// without --force is not a failed restore.
+#[test]
+fn ergon_restore_tells_box_health_how_it_went() {
+    let tmp = TempDir::new("cli_health");
+    let data = tmp.path().join("data");
+    let zip = tmp.path().join("b.zip");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    std::fs::write(data.join("workspace/notes.txt"), "before").unwrap();
+    let ergon = |args: &[&str]| Command::new(ergon_bin()).args(args).arg("--data").arg(&data).output().unwrap();
+    assert!(ergon(&["backup", "--out", zip.to_str().unwrap()]).status.success());
+    let record = || serde_json::from_slice::<Value>(&std::fs::read(data.join("watch_restore.json")).unwrap_or_default()).unwrap_or(Value::Null);
+    assert_eq!(record(), Value::Null);
+
+    // Without --force over data that is there: refused, and that is not a restore that failed.
+    let refused = ergon(&["restore", zip.to_str().unwrap()]);
+    assert!(!refused.status.success());
+    assert_eq!(record(), Value::Null, "a refusal says nothing to Box Health");
+
+    std::fs::write(data.join("workspace/notes.txt"), "after").unwrap();
+    let done = ergon(&["restore", zip.to_str().unwrap(), "--force"]);
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    assert_eq!(std::fs::read_to_string(data.join("workspace/notes.txt")).unwrap(), "before");
+    let line = record();
+    assert_eq!((&line["ok"], &line["asked"], &line["name"]), (&json!(true), &json!(true), &json!("b.zip")), "{line}");
+    assert!(String::from_utf8_lossy(&done.stdout).contains("Restart Ergon"), "a running server must be told to restart: {}", String::from_utf8_lossy(&done.stdout));
+
+    let mut bytes = std::fs::read(&zip).unwrap();
+    bytes[80] ^= 0xFF;
+    std::fs::write(&zip, bytes).unwrap();
+    assert!(!ergon(&["restore", zip.to_str().unwrap(), "--force"]).status.success());
+    let line = record();
+    assert_eq!(line["ok"], false, "{line}");
+    assert!(line["error"].as_str().unwrap().contains("failed verification"), "{line}");
+}
+
 fn peak_rss_mib() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     status

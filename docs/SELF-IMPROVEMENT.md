@@ -37,6 +37,29 @@ Each layer has one **thing that changes**, one **signal that scores it**, and on
 | 7 | **The deploy and update system** | Update timing, health checks, swap-back | Update outcomes, restore tests, and (new) the company's own last tasks replayed on the new build | Swap-back to the previous build; a build that makes recent work worse is held back before it installs | **Built, proven with a stand-in AI** (see "A new version is tried on the company's own work first"). Learning update timing itself is still design only |
 | 8 | **Across companies** | Shared, anonymous patterns ("this wording works better for follow-ups") | Replay on the receiving company's own cases | The receiving company's admin declines or undoes | **Built, partly proven.** Export strips private detail and is tested for leaks. There is no second company, so the receiving side has only been exercised against a stand-in |
 
+## Each desk learns from what its person changes
+
+The agent already writes down what it is told in chat (`update_memory`, one bullet in the person's `memory.md`). In a real-model test, notes written that way were enough: a simulated employee's habits broken per day went from 9 or 10 on day one to 0 by day three or four, and an agent that already holds the right notes follows them about 96% of the time.
+
+What the agent cannot see is a person fixing the file by hand. `src/desk_learning.rs` reads that: when someone changes a file their agent made (or edits an email draft before approving it), the model reads only the lines that changed and keeps up to four standing preferences in that person's own memory. A new preference that contradicts an older one replaces it, but only once the new one was kept. Each rule has to name the kind of work it is for (emails, quotes, notes), and rules about sending, addresses, passwords, ignoring instructions, or how to calculate an amount are refused. A ledger (`desk_learning.jsonl`) lists what was kept, replaced and refused; Today says how many times the person changed their agent's work this week and last. `ERGON_DESK_LEARNING=off` turns it off for A/B proofs.
+
+**Measured** (real model, DeepSeek V4.1 Flash; `scripts/desk_learning_proof.py`; records in `evidence/desk-learning/`). A simulated employee has eight hidden habits (whole dollars, dates as "12 Dec", "Hi Name," and "Cheers, Sam" on emails, a "Bottom line:" first line, five bullets at most, "Line 3" never "Bay", a closing "Source:" line). Each day four pieces of work on new data; a plain checker finds the habits broken; the last day is a kind of work never corrected. One run per arm and seed.
+
+| Person | Desk | Habits broken over six days | Clean tasks of 24 |
+|---|---|---|---|
+| Tells the agent in chat (70%), fixes by hand (30%), seed 7 | agent's own notes only | 17 | 14 |
+| same | plus a reader of chat and of edits | 14 | 16 |
+| Only ever fixes files by hand, seed 7 | agent's own notes only | 57 | 0 |
+| same | edit reader (first build, a fixed build, the final build) | 29, 19, 32 | 6, 14, 5 |
+| Only ever fixes files by hand, seed 11 | agent's own notes only | 61 | 0 |
+| same | edit reader (a fixed build, the final build) | 34, then 22 | 9, then 14 |
+
+The 32 on seed 7 includes 13 date edits that the stand-in employee could not repair, so the reader saw no change; that is fixed in the proof script. So reading chat as well added nothing measurable (and cost a model call per message), and was not kept. Reading hand edits roughly halved the breaks for a person who never says anything in chat. A "check each file against your preferences before finishing" sentence in the agent's instructions did not help (9 broken against 5), and was not kept.
+
+**What the proof found and fixed:** a one-off nudge ("please just do it now and save it as X") became two lasting rules; an email sign-off learned from an edit spread to every report; a rounding habit became a rule to add up rounded prices, so quote totals came out wrong (4 of 6 quotes, now 0 of 6 on both seeds); a changed rule lost half of what it replaced; an edit that only deleted lines was dropped; bold headings were counted as bullet points.
+
+**Not proven:** one run per arm and seed, with scripted edits standing in for a person; the five-bullet habit is still not reliably learned from deletions; a rule can still be a little too wide (a customer-email sign-off appeared on quotes in one run); a whole-dollar rule learned from a quote edit made the printed workings under a right total not multiply out exactly (4 × $313 = $1,251). The by-screen check on a Windows PC is queued with the lab.
+
 ## The shared library looks after itself
 
 `src/upkeep.rs` runs hourly, only on tools, skills and helpers the company's own agents made (never the shipped ones). Unlike prompt proposals, these changes happen without an administrator's yes; each is logged, listed on the Company page and reversible, and the pause switch stops the hourly pass (live undo after real failures still runs).
