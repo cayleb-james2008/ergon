@@ -1034,6 +1034,9 @@ pub fn prepare_batch(
     if !measure.is_object() {
         return Err("run_experiments needs \"measure\": where the number lives, e.g. {\"path\": \"orders.csv\", \"fn\": \"avg\", \"col\": \"Total\"}, and \"baseline_where\" for the normal rows".to_string());
     }
+    if !baseline_where.is_array() {
+        return Err("send \"baseline_where\": the filters that pick the normal rows, the ones with none of these ideas ([] if every row is normal)".to_string());
+    }
     let role = crate::auth::resolve_person_role(root, &ctx.person_id);
     let base = crate::measure::measure(cfg, root, role, measure, baseline_where).map_err(|e| format!("could not work out the starting number: {e}"))?;
     crate::measure::agrees(stated_before, &base)?;

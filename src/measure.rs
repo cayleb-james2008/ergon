@@ -96,7 +96,9 @@ fn filters(columns: &[String], list: &Value) -> Result<Vec<(usize, String, Vec<S
 fn keeps(cell: &str, op: &str, value: &str) -> bool {
     // shortcut: ranges compare numbers, else text, so dates only order when written YYYY-MM-DD.
     let order = || match (crate::import::number(cell), crate::import::number(value)) {
-        (Some(a), Some(b)) if !value.contains('-') => a.partial_cmp(&b),
+        (Some(a), Some(b)) if !value.trim().trim_start_matches('-').contains('-') => a.partial_cmp(&b),
+        // "n/a" is neither more nor less than a number.
+        (None, Some(_)) if !cell.contains(|c: char| c.is_ascii_digit()) => None,
         _ => Some(cell.trim().cmp(value.trim())),
     };
     match op {
@@ -220,6 +222,9 @@ mod tests {
         assert_eq!(run(&weekly, json!(null)).unwrap().value, 2.5);
         let either = run(&spec, json!([{"col": "Promo", "op": "in", "value": ["qr receipt", "none such"]}, {"col": "order total", "op": ">", "value": 900}])).unwrap();
         assert_eq!((either.value, either.rows), (1200.0, 1));
+        // The "leave non-numbers out" filter query_table suggests means the same here.
+        let numbers = run(&spec, json!([{"col": "order total", "op": "gte", "value": -999999999999i64}])).unwrap();
+        assert_eq!((numbers.rows, numbers.skipped), (3, 0));
         assert!(run(&spec, json!([{"col": "Promo", "value": "poster"}])).unwrap_err().contains("no rows"));
         assert!(run(&spec, json!([{"col": "Campaign", "value": "x"}])).unwrap_err().contains("Columns:"));
         assert_eq!(in_words(&spec), "the average order total in orders.csv, only rows where Status is completed");
