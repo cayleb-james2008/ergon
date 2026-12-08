@@ -436,12 +436,14 @@ pub fn render_main_coordination_prompt(person_data_dir: &Path) -> String {
         })
         .collect();
 
+    // New parallel work goes to delegate and swarm; this block is only for sub-chats that already exist.
+    if subs.is_empty() && board_lines.is_empty() {
+        return String::new();
+    }
     let mut out = String::from(
-        "\n\n         MAIN SESSION COORDINATION (you are the persistent `main` teammate session):",
+        "\n\n         MAIN SESSION COORDINATION (you are the persistent `main` teammate session). Reach a sub-chat with send_to_sub_session {\"session_id\": \"...\", \"message\": \"...\"}; read_session_board shows their reports.",
     );
-    if subs.is_empty() {
-        out.push_str("\n         - Active sub-chats: (none yet — use spawn_sub_session when parallel focused work helps)");
-    } else {
+    if !subs.is_empty() {
         out.push_str("\n         Active/recent sub-chats:\n");
         out.push_str(&subs.join("\n"));
     }
@@ -465,6 +467,6 @@ pub fn render_sub_chat_prompt(
         format!(" Focus scope: {}.", scope.trim())
     };
     format!(
-        "\n\n         MANAGED SUB-CHAT IDENTITY:\n         You are a managed sub-chat (`{session_id}`) under the main agent session (`{parent_id}`, role: `{r}`).{scope_note} You keep full access to all tools and shared memory. Report `[done]`, `[verified]`, or `[blocked]` back to `main` via `post_session_board`."
+        "\n\n         MANAGED SUB-CHAT IDENTITY:\n         You are a managed sub-chat (`{session_id}`) under the main agent session (`{parent_id}`, role: `{r}`).{scope_note} You keep full access to all tools and shared memory. Report `[done]`, `[verified]`, or `[blocked]` back to `main` via `post_session_board` {{\"to_session\": \"main\", \"tag\": \"done\", \"text\": \"...\"}}."
     )
 }

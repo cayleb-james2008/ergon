@@ -26,6 +26,10 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
                 .filter(|(status, _)| *status != "pending");
             if let Some((status, outcome)) = ended {
                 card["status"] = json!(card_end(status, outcome));
+                // "Nothing happens until you say yes" is no longer true once it is answered.
+                if card["impact"].as_str().is_some_and(|i| i.to_ascii_lowercase().contains("until you say yes")) {
+                    card["impact"] = json!("");
+                }
                 // The title was written while the question was open.
                 if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
                     card["title"] = json!(if status == "approved" { "Approved" } else { "Not approved" });
@@ -55,10 +59,7 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             }
             // Wording written before the answer ("Nothing has changed yet") is no longer true.
             let stale = card["kind"] == "SummaryCard"
-                && card["summary"].as_str().is_some_and(|s| {
-                    let s = s.to_ascii_lowercase();
-                    ["nothing has changed yet", "nothing happens until", "nothing is deleted until", "nothing deleted until", "until you approve", "waiting on your yes", "waiting for your yes", "awaiting your approval", "waiting for your approval"].iter().any(|w| s.contains(w))
-                });
+                && card["summary"].as_str().is_some_and(records::says_still_waiting);
             if stale {
                 card["summary"] = json!(if approved { "You said yes." } else { "You said no, so nothing was changed." });
             }
@@ -905,6 +906,14 @@ pub(super) fn try_route_runs_and_chat(
                 list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
                 list.into_iter().map(|(_, rid, tid)| (rid, tid)).collect()
             };
+            // A stopped task's questions stop asking: nobody is waiting on the answer any more.
+            for (_, thread) in &matched {
+                for d in records::load_decisions(&runtime.cfg.data_dir) {
+                    if d["status"] == "pending" && d["thread_id"] == thread.as_str() && matches!(d["kind"].as_str(), Some("question" | "checkpoint")) {
+                        records::expire_decision(&runtime.cfg.data_dir, d["id"].as_str().unwrap_or(""), "Stopped before you answered.");
+                    }
+                }
+            }
             // Stopping a run mid-way says the work was heading the wrong way.
             for (_, thread) in &matched {
                 improve::signal_in(&root_cfg.data_dir, "retry", "chat", &person.id);

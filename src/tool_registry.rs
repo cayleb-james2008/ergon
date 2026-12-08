@@ -22,6 +22,27 @@ fn has(name: &str, flag: char) -> bool {
     get(name).is_some_and(|t| t.flags.contains(flag))
 }
 
+/// One door per job: a note for colleagues arrives as `update_memory` and is carried out by the tool that
+/// guards shared data. Called before any rule is checked, so a helper cannot slip past those rules.
+pub fn route(name: String, args: &mut serde_json::Value) -> String {
+    let scope = args["scope"].as_str().unwrap_or("").trim().to_string();
+    if name != "update_memory" || scope.is_empty() || scope == "me" {
+        return name;
+    }
+    let note = ["note", "content", "text"].iter().find_map(|k| args[*k].as_str()).unwrap_or("").to_string();
+    match args["when"].as_str().map(str::to_string) {
+        Some(when) if scope == "company" => {
+            args["cue"] = when.into();
+            args["lesson"] = note.into();
+            "record_lesson".to_string()
+        }
+        _ => {
+            args["content"] = note.into();
+            "write_company_memory".to_string()
+        }
+    }
+}
+
 pub fn main_agent_only(name: &str) -> bool {
     has(name, 'm')
 }
@@ -57,7 +78,7 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "search_vault", slot: 0, flags: "", doc: r####"{"query": "renewal notice period", "path_prefix": "", "mode": "hybrid", "limit": 10} — hybrid BM25 + semantic search across every page, slide, section and Excel sheet in the workspace; ranked chunks cite [path:Lstart-Lend], #Sheet, Page N."#### },
     Tool { name: "edit_cells", slot: 0, flags: "o", doc: r####"{"path": "Job list.xlsx", "find_column": "Job", "find_value": "26142", "set": {"Status": "Installed"}} — change cells of one row of an existing Excel workbook in place (the row is found by the value in one column, cells by their column header); everything else in the file stays as it was. Use this, not a new copy, when asked to update a spreadsheet."#### },
     Tool { name: "move_file", slot: 0, flags: "o", doc: r####"{"from": "a.txt", "to": "archive/a.txt"} — move or rename a workspace file."#### },
-    Tool { name: "update_memory", slot: 0, flags: "o", doc: r####"{"note": "..."} — record something you learned about this person (a preference or fact) into their long-term memory (built-in workflow)."#### },
+    Tool { name: "update_memory", slot: 0, flags: "o", doc: r####"{"note": "...", "scope": "me|company|role:<role>|client:<client_id>", "when": "optional, for a how-to: when X happens"} — write down something learned. "me" (default) is your person's private memory; any other scope is read by colleagues' agents, and "company" with "when" files it as a lesson."#### },
     Tool { name: "reconcile_ledger", slot: 0, flags: "", doc: r####"{"source_files": ["expenses.csv"], "output_title": "Q4 Reconciliation"} — reconcile one or more expense/invoice ledgers (CSV or Excel; "book.xlsx#Sheet" for a sheet) with penny-exact totals, duplicate-reference, possible-double-charge and missing-receipt flags, and vendor rollups (built-in workflow)."#### },
     Tool { name: "summarize_meeting", slot: 0, flags: "", doc: r####"{"notes_file": "notes.md", "output_title": "Meeting Summary"} — extract decisions, owners, due dates, blockers, and follow-up drafts from meeting notes (.md, .txt, Word, PDF or a PowerPoint deck) (built-in workflow)."#### },
     Tool { name: "audit_contract", slot: 0, flags: "", doc: r####"{"contract_file": "msa.md", "required_clauses": ["termination", "liability"], "output_title": "Contract Audit"} — audit a contract (.md, Word or PDF) for renewal dates, missing clauses, and line-cited risk redlines (built-in workflow)."#### },
@@ -69,8 +90,8 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "browse_library", slot: 0, flags: "m", doc: r####"{"query": "spreadsheet"} or {"item_id": "..."} — search the company-wide library of skills, subagents and apps shared by every person's agent, or inspect one item: its code, parameters, version history, recent outcomes and tests."#### },
     Tool { name: "install_item", slot: 0, flags: "mo", doc: r####"{"item_id": "daily-log"} — add a library item to this person's suite, so it is yours to use from the next task on."#### },
     Tool { name: "publish_skill", slot: 0, flags: "moh", doc: r####"{"name": "...", "description": "...", "params": ["entry"], "source": "<workflow script>"} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are workflow scripts whose main takes the declared params as strings in order and returns a string (or "file:<name>" after writing a file through host_workspace_write). A script that does not compile is refused."#### },
-    Tool { name: "read_company_memory", slot: 0, flags: "", doc: r####"{"query": "optional"} — read authorized company-wide shared memory entries (separate from this person's private memory.md)."#### },
-    Tool { name: "write_company_memory", slot: 0, flags: "mo", doc: r####"{"category": "fact|procedure|preference|policy", "scope": "company|role:<role>|client:<client_id>", "content": "..."} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths)."#### },
+    Tool { name: "read_company_memory", slot: 0, flags: "h", doc: r####"{"query": "optional"} — read authorized company-wide shared memory entries (separate from this person's private memory.md)."#### },
+    Tool { name: "write_company_memory", slot: 0, flags: "moh", doc: r####"{"category": "fact|procedure|preference|policy", "scope": "company|role:<role>|client:<client_id>", "content": "..."} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths)."#### },
     Tool { name: "query_company_db", slot: 0, flags: "", doc: r####"{"table": "people|roles|clients|work|receipts|tools|outcomes|memory|mail|imports|imported|prices|waiting|summary", "query": "optional", "limit": 50} — query company-wide structured database tables scoped to your role. mail holds the office desk emails, quotes and website leads: look there first when asked what a customer wrote or where a quote stands. prices is the one price book: quote from it. waiting is mail not yet answered plus jobs on hold: use it for \"what needs an answer today\"."#### },
     Tool { name: "import_records", slot: 0, flags: "mo", doc: r####"{"source": "quickbooks-2023", "file": "export.csv"} or {"source": "...", "columns": [...], "rows": [[...]]} — put a company's older data (csv/xlsx/json/pdf/txt export, a scanned PDF or photo of a table with "sheet": "table", or rows you read from any other app or database) into the shared company database for managers' agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add "key": "<id column>" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office)."#### },
     Tool { name: "board", slot: 0, flags: "", doc: r####"{"action": "get|find|save|set_status|remove", "line": "A", "title": "...", "details": "...", "status": "open|hold|ready|done", "id": "...", "text": "..."} — read or change the warehouse board (production lines A to S, each holding jobs). get shows every line; find filters by text, line or status; save adds a job or edits one (id); set_status moves a job; remove only when asked to. ready_to_ship/boxing say if boxes cover the order: quote, never add up. Read before you change, and pass expected_revision from what you read when editing so you never overwrite someone else's change. Say "line", never "bay"."#### },
@@ -90,24 +111,24 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "request_checkpoint", slot: 0, flags: "mto", doc: r####"{"prompt": "...", "input_mode": "approve_reject|choice|text", "choices": [...], "inspect_files": [...]} — pause for a human decision: your person can inspect files and answer, then the run resumes. A yes-or-no prompt is one plain sentence under 200 characters."#### },
     Tool { name: "schedule_task", slot: 0, flags: "o", doc: r####"{"task": "what to do each time, in your person's words", "when": "daily 08:30|weekdays 08:30|weekly mon 08:30|every 2h|off"} — when your person asks for something to happen regularly, set it up so it runs on its own ("off" stops it; asking again about the same task changes it, and "replaces": "old task text" names which one)."#### },
     Tool { name: "record_workflow", slot: 0, flags: "o", doc: r####"{"title": "...", "trigger_pattern": "...", "steps": ["..."], "conventions": ["..."], "approved_commands": ["..."]} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging."#### },
-    Tool { name: "desktop_action", slot: 1, flags: "mt", doc: r####"{"action": "windows|open_app|read_window|click|type_text|press|screenshot", "window", "element", "text", "key", "program", "args": ["URL or file"]} — Windows apps, in background."#### },
+    Tool { name: "desktop_action", slot: 1, flags: "mt", doc: r####"{"action": "windows|open_app|read_window|click|type_text|press|screenshot", "window", "element", "text", "key", "program", "args": ["URL or file"]} — Windows apps, in background, when no app connection does the job."#### },
     Tool { name: "desktop_action", slot: 1, flags: "mt", doc: r####"{"action": "find_files", "query": "job list", "path": "optional folder"} / {"action": "read_file", "path": "S:/Job list.xlsx"} / {"action": "put_file", "from": "Quote.docx", "path": "C:/Users/me/Documents/Quote.docx"} — find files on that same computer by words in the name (no path looks in their own folders and drives); read one (PDF, Word, Excel and "#Sheet2" as in read_file; a copy lands in the workspace for the table tools); put a finished workspace file there."#### },
     Tool { name: "desktop_action", slot: 1, flags: "mt", doc: r####"{"action": "run", "program": "python", "args": ["report.py"], "cwd": "optional"} / {"action": "write_file", "path": "...", "content": "..."} — run a program or save text there. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting."#### },
     Tool { name: "add_my_phone", slot: 2, flags: "mo", doc: r####"{"code": "the link or code the phone's Tailscale sign-in page shows"} — put your person's own phone (or laptop) on the company network so Ergon opens on it. First they set the Tailscale app's server to the company network address and press sign in."#### },
     Tool { name: "publish_website", slot: 2, flags: "mot", doc: r####"{"deploy_connector": "optional connector id that deploys the site"} — after you edit files in the website/ folder of your files, ask to put the changes on the live website. Your person sees what changed and decides; nothing goes live before their yes."#### },
     Tool { name: "suggest_improvement", slot: 2, flags: "mo", doc: r####"{"where": "screen or area", "title": "...", "why": "what went wrong and how often", "suggestion": "what would help"} — when you notice or your person reports a bug or rough edge in Ergon itself, file a change request. Nothing changes by itself."#### },
     Tool { name: "file_support_ticket", slot: 2, flags: "mto", doc: r####"{"title": "...", "description": "...", "category": "machine|permission|software|network|other", "severity": "low|normal|high|urgent", "recent_failure": "optional"} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure."#### },
-    Tool { name: "recall_lessons", slot: 2, flags: "o", doc: r####"{"query": "...", "domain": "optional", "top": 5} — search shared company experience lessons before starting unfamiliar or tricky work."#### },
-    Tool { name: "record_lesson", slot: 2, flags: "mo", doc: r####"{"domain": "...", "slug": "...", "cue": "when X happens", "lesson": "do Y", "evidence": "verified run/test output", "confidence": 0.9, "verdict": "helped|hurt|no_observed_effect"} — save a verified, secret-free lesson to the company experience library."#### },
+    Tool { name: "recall_lessons", slot: 2, flags: "oh", doc: r####"{"query": "...", "domain": "optional", "top": 5} — search shared company experience lessons before starting unfamiliar or tricky work."#### },
+    Tool { name: "record_lesson", slot: 2, flags: "moh", doc: r####"{"domain": "...", "slug": "...", "cue": "when X happens", "lesson": "do Y", "evidence": "verified run/test output", "confidence": 0.9, "verdict": "helped|hurt|no_observed_effect"} — save a verified, secret-free lesson to the company experience library."#### },
     Tool { name: "inspect_library_item", slot: 2, flags: "h", doc: r####"{"item_id": "..."} — inspect the implementation, parameters, instructions, version history, recent outcomes, and replay tests of any shared company tool, skill, or specialist subagent."#### },
     Tool { name: "improve_library_item", slot: 2, flags: "mo", doc: r####"{"item_id": "...", "description": "optional", "source": "optional", "instructions": "optional", "tests": [...], "note": "what bug was fixed or improved"} — iterate, debug, and upgrade a shared company tool, skill, or specialist subagent in place; runs all existing + new regression tests in sandbox and promotes v(N+1) across the company only on zero regressions."#### },
-    Tool { name: "spawn_sub_session", slot: 2, flags: "mt", doc: r####"{"title": "...", "scope": "...", "rank": "knight|scout|sentinel|tactician", "task": "..."} — create a managed sub-chat under `main` (keeps 100% of tools & memory) for parallel focused work."#### },
-    Tool { name: "list_sub_sessions", slot: 2, flags: "", doc: r####"{} — inspect `main` and all managed sub-chats with their rank, status, scope, and summary."#### },
-    Tool { name: "post_session_board", slot: 2, flags: "mto", doc: r####"{"to_session": "main", "tag": "done|verified|blocked|update", "text": "..."} — post a structured update or handoff message onto the employee's internal session board."#### },
-    Tool { name: "read_session_board", slot: 2, flags: "", doc: r####"{"since": 0} — read internal coordination updates across `main` and sub-chats."#### },
-    Tool { name: "send_to_sub_session", slot: 2, flags: "mt", doc: r####"{"session_id": "...", "message": "..."} — send a directive or follow-up task into a managed sub-chat."#### },
+    Tool { name: "spawn_sub_session", slot: 2, flags: "mth", doc: r####"{"title": "...", "scope": "...", "rank": "knight|scout|sentinel|tactician", "task": "..."} — create a managed sub-chat under `main` (keeps 100% of tools & memory) for parallel focused work."#### },
+    Tool { name: "list_sub_sessions", slot: 2, flags: "h", doc: r####"{} — inspect `main` and all managed sub-chats with their rank, status, scope, and summary."#### },
+    Tool { name: "post_session_board", slot: 2, flags: "mtoh", doc: r####"{"to_session": "main", "tag": "done|verified|blocked|update", "text": "..."} — post a structured update or handoff message onto the employee's internal session board."#### },
+    Tool { name: "read_session_board", slot: 2, flags: "h", doc: r####"{"since": 0} — read internal coordination updates across `main` and sub-chats."#### },
+    Tool { name: "send_to_sub_session", slot: 2, flags: "mth", doc: r####"{"session_id": "...", "message": "..."} — send a directive or follow-up task into a managed sub-chat."#### },
     Tool { name: "memory_retain", slot: 2, flags: "mtoh", doc: r####"{"kind": "world|experience|opinion|mental_model", "content": "...", "entities": [...], "confidence": 0.9, "occurred": "optional: 2026-03-04, March 2026, or 2026-03-01..2026-03-05"} — persist a structured Hindsight memory fact, experience, or opinion."#### },
-    Tool { name: "memory_recall", slot: 2, flags: "o", doc: r####"{"query": "...", "kind": "optional", "top": 5} — recall memories by meaning, names and time ('yesterday')."#### },
+    Tool { name: "memory_recall", slot: 2, flags: "o", doc: r####"{"query": "...", "kind": "optional", "top": 5} — search everything remembered: your person's memories (by meaning, names and time such as 'yesterday'), company lessons and company memory. Do this before unfamiliar work."#### },
     Tool { name: "memory_reflect", slot: 2, flags: "oh", doc: r####"{"topic": "...", "query": "optional"} — consolidate retained facts, experiences, and opinions into a durable mental model."#### },
     Tool { name: "goal_progress", slot: 2, flags: "moh", doc: r####"{"goal_id": "...", "note": "one plain line", "done": false} — report a milestone on a tracked goal you were given (done: true when it is really finished)."#### },
     Tool { name: "publish_helper", slot: 2, flags: "moh", doc: r####"{"name": "...", "description": "...", "instructions": "..."} — share a helper profile you made (the instructions a good worker brief used) with the company library so every agent can draw on it."#### },
@@ -120,6 +141,7 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "harness_steward", slot: 2, flags: "", doc: r####"{"action": "reconcile|status|radar|reflect"} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills."#### },
     Tool { name: "growth_loop", slot: 2, flags: "t", doc: r####"{"action": "list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|run_experiments|list_playbooks|share_breakthrough", ...} — experiments and playbooks. Comparing ideas on data we have? Call run_experiments first: {"goal": "", "metric_name": "", "ideas": [every one named, 2-8, as worded], "budget_usd": 1, "measure": {"path"|"source": "", "fn": "avg|sum|count", "col": "", "where": [{"col": "status", "value": "paid"}]}, "baseline_where": [normal rows]}. Ergon does the numbers; no cleaning."#### },
     Tool { name: "run_cli_adapter", slot: -1, flags: "mt", doc: r####""#### },
+    Tool { name: "map_company", slot: -1, flags: "mto", doc: r####""#### },
     Tool { name: "request_it_change", slot: -1, flags: "mto", doc: r####""#### },
     Tool { name: "manage_box", slot: -1, flags: "mt", doc: r####""#### },
     Tool { name: "discover_software", slot: -1, flags: "o", doc: r####""#### },
@@ -143,10 +165,20 @@ mod tests {
     #[test]
     fn one_tool_per_job_in_the_prompt_and_old_names_still_resolve() {
         let prompt: String = (0..=2).map(prompt_lines).collect();
-        for old in ["test_tool", "memory_retain", "memory_reflect", "aggregate_vault", "inspect_library_item", "publish_skill", "write_document", "search_files", "research"] {
+        for old in ["read_company_memory", "write_company_memory", "recall_lessons", "record_lesson", "spawn_sub_session", "list_sub_sessions", "post_session_board", "read_session_board", "send_to_sub_session", "test_tool", "memory_retain", "memory_reflect", "aggregate_vault", "inspect_library_item", "publish_skill", "write_document", "search_files", "research"] {
             assert!(get(old).is_some(), "{old} must still dispatch");
             assert!(!prompt.contains(&format!("- {old} ")), "{old} must not be in the prompt");
         }
         assert!(prompt.len() < 19_500, "tool prompt grew to {} bytes: fold a duplicate instead", prompt.len());
+        let call = |mut args: serde_json::Value| {
+            let name = route("update_memory".to_string(), &mut args);
+            (name, args)
+        };
+        assert_eq!(call(serde_json::json!({"note": "likes mornings"})).0, "update_memory");
+        let (name, args) = call(serde_json::json!({"note": "ask for the PO first", "scope": "company", "when": "a supplier invoice is short"}));
+        assert_eq!((name.as_str(), args["cue"].as_str(), args["lesson"].as_str()), ("record_lesson", Some("a supplier invoice is short"), Some("ask for the PO first")));
+        let (name, args) = call(serde_json::json!({"note": "net 30", "scope": "role:office", "when": "billing"}));
+        assert_eq!((name.as_str(), args["content"].as_str(), args["scope"].as_str()), ("write_company_memory", Some("net 30"), Some("role:office")));
+        assert!(main_agent_only("write_company_memory") && main_agent_only("record_lesson"));
     }
 }

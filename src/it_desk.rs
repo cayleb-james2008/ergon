@@ -558,7 +558,7 @@ fn plan_erase(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     steps.push(Step { id: "account", text: format!("Delete {name}'s account, so the email address can be used again"), later: false });
     let held = backups_holding(ctx.root, &person.id);
     if held > 0 {
-        steps.push(Step { id: "backups", text: format!("Take {name}'s files, name and email address out of the {held} earlier backup{} that hold them. The backups stay, so every restore point is kept", plural(held)), later: false });
+        steps.push(Step { id: "backups", text: format!("Take {name}'s files, name and email address out of the {held} earlier backup{} that {} them. The backups stay, so every restore point is kept", plural(held), if held == 1 { "holds" } else { "hold" }), later: false });
     }
     if backup::load_backup_config(&ctx.root.data_dir).offsite.kind == "s3" {
         steps.push(Step { id: "offsite", text: format!("Backups in your S3 bucket are out of Ergon's reach: delete the ones that hold {name}'s data there, or set the bucket to expire old backups"), later: true });
