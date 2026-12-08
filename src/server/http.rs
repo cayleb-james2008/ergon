@@ -1360,6 +1360,7 @@ pub(super) fn settle_it_change(
     if let Some(outcome) = crate::it_duties::settle(&state.cfg, decision, approve)
         .or_else(|| crate::desk::orders::settle(&state.cfg, decision, approve))
         .or_else(|| crate::site::settle(&runtime.cfg, decision, approve))
+        .or_else(|| crate::company_map::settle(&state.cfg, decision, approve))
         .or_else(|| crate::box_api::settle(decision, approve))
         .or_else(|| {
             let out = crate::improve::settle(&state.cfg, decision, approve)?;

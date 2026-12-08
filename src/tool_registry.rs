@@ -120,6 +120,7 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "harness_steward", slot: 2, flags: "", doc: r####"{"action": "reconcile|status|radar|reflect"} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills."#### },
     Tool { name: "growth_loop", slot: 2, flags: "", doc: r####"{"action": "list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|run_experiments|list_playbooks|share_breakthrough", ...} — track company bottlenecks, log experiments with measured lift, or browse/share Company Playbook breakthroughs. To test several ideas at once use run_experiments {"goal": "...", "metric_name": "...", "metric_before": 0, "ideas": [every one named, 2-8, as worded], "budget_usd": 1}: they run in parallel under that cap and the person gets one card to approve the winner."#### },
     Tool { name: "run_cli_adapter", slot: -1, flags: "mt", doc: r####""#### },
+    Tool { name: "map_company", slot: -1, flags: "mto", doc: r####""#### },
     Tool { name: "request_it_change", slot: -1, flags: "mto", doc: r####""#### },
     Tool { name: "manage_box", slot: -1, flags: "mt", doc: r####""#### },
     Tool { name: "discover_software", slot: -1, flags: "o", doc: r####""#### },
