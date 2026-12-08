@@ -11,7 +11,7 @@ itself from the newest release (see README, "Versions and updates").
 - **"Update Ergon" is a plain request to the agent**: an approval card, then the try runs on its own; Box Health shows how it went and the chat where it was asked says so too. A held version can still be installed by asking ("install the held update anyway"), on a card that repeats why it was held.
 
 ### Changed
-- **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, and turns down a figure that does not match the data. Idea tests can also be started over the web.
+- **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, compares it with the rows none of the ideas used, and turns down a figure that does not match the data. Idea tests can also be started over the web.
 - **Every mistake becomes a permanent test.** A no, a changed draft, a repeated ask, a Stop, a run that ends without an answer or an unreadable AI reply now leaves one scrubbed case on the box (kind of request, tools, what went wrong, a check where the kind says what "fixed" is). Names, amounts, addresses, links and file names are taken out before anything is kept. The nightly real-model check runs the saved cases (`evals/regressions.json`) and turns red when a steady one fails twice, what edits taught joins the replay of changes to the same wording, and the weekly page says how many were kept. No new screen.
 - When you say no to a step your agent wants to take in an app, Ergon itself now blocks it for that conversation. A step you approved is not repeated, and web addresses open without getting stuck.
 
