@@ -2352,6 +2352,10 @@ pub fn execute_tool_full(
                 "parked for your person's approval (decision {id}): deleting is a consequential action, so {rel} has NOT been deleted yet. It will be deleted only if they approve it in their decisions inbox. Do NOT call delete_file again for {rel}. Continue with any remaining work or reply now with {{\"done\": true, \"summary\": \"...\"}} noting that the deletion is awaiting their decision."
             ))
         }
+        "flag_decision" | "request_checkpoint" if {
+            let card = format!("{} {} {}", args["summary"], args["prompt"], args["choices"]);
+            crate::desktop_control::asks_again(&records::load_decisions(&cfg.data_dir), args["_thread"].as_str().unwrap_or(""), &card)
+        } => Err("blocked: your person said NO to that. Do not ask again: say what stays undone and finish.".to_string()),
         "flag_decision" => {
             let summary = args["summary"]
                 .as_str()
