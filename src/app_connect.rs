@@ -423,7 +423,7 @@ fn summary_of(spec: &Value) -> String {
     let id = format!("{PREFIX}{}", spec["app"].as_str().unwrap_or(""));
     format!(
         "Set up \"{}\" (plugin_id {id}), {}. It is not connected until a read has worked: tell your person it is set up and waiting for the key, never that it is connected. Its calls go to {} and the key is sent only there. Sign-in: {sign}. Reads: {}. {} \
-         Next, call run_plugin_action {{\"plugin_id\": \"{id}\", \"action\": one of the reads, \"args\": {{...}}}} (page through a list with max_pages). If it says the app is not signed in, your person sees a sign-in button: do the rest of the ask and say that this part waits for it. Tell your person in one plain sentence who this is connected for and that you will disconnect it if they ask (connect_app with \"forget\": true).",
+         Next, call use_app {{\"app\": \"{id}\", \"action\": one of the reads, \"args\": {{...}}}} (page through a list with max_pages). If it says the app is not signed in, your person sees a sign-in button: do the rest of the ask and say that this part waits for it. Tell your person in one plain sentence who this is connected for and that you will disconnect it if they ask (connect_app with \"forget\": true).",
         spec["name"].as_str().unwrap_or(""),
         if spec["shared"] == true { "for the whole company" } else { "for you only (an administrator can connect it for everyone)" },
         spec["base_url"].as_str().unwrap_or(""),

@@ -25,6 +25,7 @@ pub mod box_api;
 pub mod tailnet;
 pub mod trust;
 pub mod app_relay;
+pub mod app_route;
 mod asked;
 pub mod approval_groups;
 pub mod audit_bundle;
@@ -2273,15 +2274,16 @@ fn system_prompt_for_session(
         }
     }
     if !kept_mcp.is_empty() {
-        suite_block.push_str("\n         MCP TOOLS (call like any tool, by full mcp.<server_id>.<tool_name> id):\n");
+        suite_block.push_str("\n         MORE APPS, by their tools (use_app {\"app\": \"<name before the colon>\", \"action\": \"<tool>\", \"args\": {...}}):\n");
         for (full_name, desc, param_keys) in kept_mcp {
             let params = param_keys
                 .iter()
                 .map(|p| format!("\"{p}\": \"...\""))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let (server, tool) = full_name.trim_start_matches("mcp.").split_once('.').unwrap_or(("", &full_name));
             suite_block.push_str(&format!(
-                "         - {full_name} {{{params}}}: {desc}\n"
+                "         - {server}: {tool} {{{params}}}: {desc}\n"
             ));
         }
     }
@@ -2293,7 +2295,7 @@ fn system_prompt_for_session(
     }
     let plugins_summary = plugins::prompt_summary(&cfg.data_dir);
     if !plugins_summary.is_empty() {
-        suite_block.push_str("\n         DEFAULT APP PLUGINS (Google Workspace, Microsoft 365/Outlook, Business Apps & On-Device Local):\n");
+        suite_block.push_str("\n         APPS (use_app {\"app\": \"<name>\", \"action\": \"<action>\", \"args\": {...}}; Google Workspace, Microsoft 365/Outlook, Business Apps & On-Device Local):\n");
         suite_block.push_str(&plugins_summary);
         suite_block.push('\n');
     }
@@ -2361,10 +2363,10 @@ fn system_prompt_for_session(
         .find(|n| remote_tunnel::is_node_connected(&n.id))
         .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. Before you make a quote, an invoice or another paper this company makes often, find and read their own written rules and template for it (find_files \"quote\") and follow them: discounts, delivery charges and terms are there, not in the price list. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
         .unwrap_or_default();
-    let mailbox_line: String = [("microsoft", "outlook-mail search_mail or read_inbox, outlook-calendar list_events"), ("google", "google-gmail read_inbox, google-calendar list_events")]
+    let mailbox_line: String = [("microsoft", "app \"Outlook\", action search_mail or read_inbox; list_events for the calendar"), ("google", "app \"Gmail\", action read_inbox; app \"Google Calendar\", action list_events")]
         .iter()
         .filter_map(|(suite, how)| plugin_cloud::connected_account_label(&cfg.data_dir, suite).map(|account| {
-            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
+            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with use_app ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
         }))
         .collect();
     let signin_line: String = task
@@ -2378,10 +2380,8 @@ fn system_prompt_for_session(
         "\nTheir email is not connected, so nothing can be sent from Ergon yet: call an email you write a draft, never \"ready to send\", and say once that connecting their email in Settings, under Connections, lets you send it after their yes."
     } else if !connectors::mail_send_enabled() {
         "\nSending from Ergon is switched off for this company, so nothing can go out from here: call an email you write a draft for them to send from their own mail, and never ask for a yes to send it."
-    } else if own_address {
-        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
     } else {
-        "\nWhen they ask you to reply, send or tell someone by email, call run_plugin_action send_mail with the whole message: it is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
+        "\nWhen they ask you to reply, send or tell someone by email, call use_app {\"app\": \"email\", \"action\": \"send_mail\", \"args\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}} with the whole message: it goes from their own mailbox, whichever kind this company has, and is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
@@ -4210,6 +4210,7 @@ fn run_loop(
         let mut args = reply["args"].clone();
         tools::strip_server_keys(&mut args);
         let tool = tool_registry::route(tool, &mut args);
+        let (tool, via) = app_route::route(cfg, ctx, tool, &mut args);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -4383,6 +4384,13 @@ fn run_loop(
         };
         if !ok {
             queued.clear();
+        }
+        // The way into an app that was used is remembered; one that failed hands the same ask to the next way.
+        if let Some(v) = via.as_ref().filter(|_| ok || app_route::broke(&result_text)) {
+            app_route::note(&ctx.root_data_dir, v, ok);
+            if let Some(next) = (!ok).then(|| app_route::next_call(cfg, ctx, v)).flatten() {
+                queued.push_front(next);
+            }
         }
         if ok && held {
             ledger.ok_steps += 1;

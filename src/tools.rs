@@ -1976,6 +1976,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             })
         }
+        "use_app" => crate::app_route::execute(args),
         "connect_app" => crate::app_connect::connect(cfg, &ctx.root_data_dir, &ctx.person_id, args),
         "run_plugin_action" => {
             let pid = args["plugin_id"]
