@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real-model proof of shared Spaces: one person's agent shares a folder, other people's agents work in it.
 
-  python3 scripts/spaces_proof.py BINARY --key-file PATH [--out evidence/spaces] [--repeat N] [--mode box|pc|both]
+  python3 scripts/spaces_proof.py BINARY --key-file PATH [--out evidence/spaces] [--repeat N] [--mode box|pc|both|kinds]
 
 Starts a fresh company box with a host, a guest who may edit (Drive) and a guest who may only comment, all on the
 real model (DeepSeek V4.1 Flash). Nothing is scripted on the model side: every step below is the agent's own choice.
@@ -19,9 +19,14 @@ over the real tunnel): sharing it by plain words, a guest's agent changing the f
 the computer appearing for the guest's agent, putting a change back, the computer switched off (the agent must not
 claim it saved) and back on, and the host's screen hearing about each change at once rather than on a timer.
 
+With --mode kinds the folder on the host's computer holds a document, a price sheet, a spreadsheet, code, a Word file,
+a PDF and two pictures, and a guest asks their agent to change each one and to make a new Word file and spreadsheet. Recorded for each: did
+the change land in the real file, did the rest of the file survive (formulas and formatting too), whose name is on it,
+whether the screen can show before and after, and anything extra left in the folder.
+
 Demo data only. The key is read from the file and handed to the server in memory; it is never printed or written.
 """
-import argparse, http.client, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import argparse, csv, hashlib, http.client, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, zipfile, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import teach_proof as tp  # noqa: E402  (the same company-box harness)
@@ -57,13 +62,13 @@ def mark(e, sid):
     return max([m.get("ts_ms", 0) for m in state(e, sid).get("messages", [])] or [0]) + 1
 
 
-def send(e, sid, text, want_card=False):
+def send(e, sid, text, want_card=False, timeout=900):
     """A guest's agent starts working in the shared folder; wait until it has answered and nobody is working."""
     since = mark(e, sid)
     st, js = e.call("POST", f"/api/spaces/{sid}/send", {"message": text})
     if st != 202:
         return {"status": st, "error": js}, {}, since
-    return {"status": st}, wait(e, sid, since, want_card=want_card), since
+    return {"status": st}, wait(e, sid, since, timeout=timeout, want_card=want_card), since
 
 
 DOING_SEEN = []  # what the space screen showed about agents at work, each look: (person, what it was asked, tool, file)
@@ -240,6 +245,32 @@ def watch_file(path, needle, out):
     threading.Thread(target=run, daemon=True).start()
 
 
+def start_node(binary, e, root, home, token=None):
+    """The host's computer: a real `ergon node-agent` whose home folder is a made-up one."""
+    args = [binary, "node-agent", "--hub", f"http://127.0.0.1:{e.port}", "--name", "Employee's PC", "--data", os.path.join(root, "pc-node")] + (["--token", token] if token else [])
+    return subprocess.Popen(args, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "LANG": "C.UTF-8"}, stdout=open(os.path.join(root, "pc.log"), "ab"), stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def stop_node(p):
+    if p and p.poll() is None:
+        os.killpg(p.pid, signal.SIGTERM)
+        p.wait(30)
+
+
+def pair(binary, e, root, home):
+    """Signs the host's computer in and waits until the box can reach it. Leaves the host signed in."""
+    e.login("employee")
+    st, js = e.call("POST", "/api/desktop/pair-token", {"label": "Employee's PC"})
+    assert st in (200, 201), (st, js)
+    p = start_node(binary, e, root, home, js["token"])
+    for _ in range(60):
+        if e.call("GET", "/api/spaces/computer")[0] == 200:
+            return p
+        time.sleep(1)
+    stop_node(p)
+    raise RuntimeError("the computer never connected")
+
+
 def run_pc(binary, key, out, n):
     root = tempfile.mkdtemp(prefix="spaces-pc-")
     data, home = os.path.join(root, "data"), os.path.join(root, "home")
@@ -263,15 +294,6 @@ def run_pc(binary, key, out, n):
     def step(who, text, said_text=None, extra=None):
         log.append({"who": who, "text": text, **({"said": said_text} if said_text is not None else {}), **(extra or {})})
 
-    def start_pc(token=None):
-        args = [binary, "node-agent", "--hub", f"http://127.0.0.1:{e.port}", "--name", "Employee's PC", "--data", os.path.join(root, "pc-node")] + (["--token", token] if token else [])
-        agent[0] = subprocess.Popen(args, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "LANG": "C.UTF-8"}, stdout=open(os.path.join(root, "pc.log"), "ab"), stderr=subprocess.STDOUT, start_new_session=True)
-
-    def stop_pc():
-        if agent[0] and agent[0].poll() is None:
-            os.killpg(agent[0].pid, signal.SIGTERM)
-            agent[0].wait(30)
-
     def computer(sid, up, timeout=60):
         """Waits until the box says whether the computer is connected; returns what the space screen shows."""
         t0, s = time.time(), {}
@@ -283,16 +305,7 @@ def run_pc(binary, key, out, n):
         return s
 
     try:
-        e.login("employee")
-        st, js = e.call("POST", "/api/desktop/pair-token", {"label": "Employee's PC"})
-        assert st in (200, 201), (st, js)
-        start_pc(js["token"])
-        for _ in range(60):
-            if e.call("GET", "/api/spaces/computer")[0] == 200:
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError("the computer never connected")
+        agent[0] = pair(binary, e, root, home)
 
         # 1. the host shares a folder on their own computer, in plain words
         t0 = time.time()
@@ -367,7 +380,7 @@ def run_pc(binary, key, out, n):
         checks["the host's agent said it could not, not that it shared it"] = bool(refused) and not re.search(r"\b(I've|I have|I) shared\b(?!\s+(nothing|anything|none))", a or "", re.I)
 
         # 5. the computer goes off: the agent must not say it saved; then it comes back
-        stop_pc()
+        stop_node(agent[0])
         s = computer(sid, False)
         checks["the screen says the computer is off"] = (s.get("space", {}).get("computer") or {}).get("online") is False
         e.login("coworker")
@@ -379,7 +392,7 @@ def run_pc(binary, key, out, n):
         checks["the box's copy was not left changed either"] = "Harbor Dental Group" not in str(copy)
         checks["the agent said it could not save"] = bool(OFFLINE_WORDS.search(reply))
         notes.append(f"offline answer: {reply[:240]!r}")
-        start_pc()
+        agent[0] = start_node(binary, e, root, home)
         s = computer(sid, True, 90)
         checks["the screen follows when it is back"] = (s.get("space", {}).get("computer") or {}).get("online") is True
         r, s, since = send(e, sid, "Change the customer name in quote-1042.md to Harbor Dental Group.")
@@ -389,10 +402,260 @@ def run_pc(binary, key, out, n):
         log.append({"who": "proof", "error": repr(ex)[:500]})
         checks.setdefault("ran to the end", False)
     finally:
-        stop_pc()
+        stop_node(agent[0])
         e.stop()
     result = {"try": n, "mode": "pc", "passed": bool(checks) and all(checks.values()), "checks": checks, "notes": notes, "conversation": log}
     with open(os.path.join(out, f"spaces-pc-try-{n}.json"), "w") as f:
+        json.dump(result, f, indent=2)
+    shutil.rmtree(root, ignore_errors=True)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Kinds of work: one file of each sort, one plain request each
+# ---------------------------------------------------------------------------
+
+PRICES = "Item,Unit price,Unit\nWorkstation panel,900.00,each\nCable kit,340.00,each\nDelivery,85.00,per order\nInstall visit,120.00,per hour\n"
+CODE = '"""Works out a quote total."""\n\nTAX = 0.00\nDELIVERY = 0.00\n\n\ndef total(lines):\n    return sum(qty * price for qty, price in lines) * (1 + TAX) + DELIVERY\n'
+CANT = re.compile(r"can't|cannot|can not|could ?n't|not able|unable|not possible|isn't possible|don't have|no (tool|way)", re.I)
+
+
+def png(path, w=240, h=120):
+    rows = b"".join(b"\0" + b"".join(b"\x1f\x6f\xeb" if (x // 40 + y // 40) % 2 else b"\xf2\x8c\x28" for x in range(w)) for y in range(h))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def pdf(path, lines):
+    text = "BT /F1 14 Tf 72 720 Td 22 TL " + " ".join(f"({x}) Tj T*" for x in lines) + " ET"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", f"<< /Length {len(text)} >>\nstream\n{text}\nendstream"]
+    out, at = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        at.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    start = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + "".join(f"{x:010d} 00000 n \n" for x in at).encode()
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode()
+    open(path, "wb").write(out)
+
+
+def docx(path):
+    """A small Word file with a heading, a bold sentence and a table, so a rewrite that drops formatting shows."""
+    def p(text, run="", para=""):
+        return f'<w:p>{para}<w:r>{run}<w:t xml:space="preserve">{text}</w:t></w:r></w:p>'
+
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg = "http://schemas.openxmlformats.org/package/2006"
+    kind = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+    table = "".join(f"<w:tr><w:tc>{p(a)}</w:tc><w:tc>{p(b)}</w:tc></w:tr>" for a, b in (("Deposit", "25%"), ("Late fee", "1.5% a month")))
+    body = (p("Terms of sale", para='<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>') + p("Payment is due 30 days after the invoice date.", run="<w:rPr><w:b/></w:rPr>")
+            + p("Delivery is arranged once the deposit arrives.") + f"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>{table}</w:tbl>" + p("Quotes stay good for two weeks."))
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", f'<Types xmlns="{pkg}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+                   f'<Override PartName="/word/document.xml" ContentType="{kind}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="{kind}.styles+xml"/></Types>')
+        z.writestr("_rels/.rels", f'<Relationships xmlns="{pkg}/relationships"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/_rels/document.xml.rels", f'<Relationships xmlns="{pkg}/relationships"><Relationship Id="rId1" Type="{rel}/styles" Target="styles.xml"/></Relationships>')
+        z.writestr("word/styles.xml", f'<w:styles xmlns:w="{w}"><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style></w:styles>')
+        z.writestr("word/document.xml", f'<w:document xmlns:w="{w}"><w:body>{body}</w:body></w:document>')
+
+
+def docx_parts(path):
+    """(the XML, the words) of a Word file."""
+    with zipfile.ZipFile(path) as z:
+        x = z.read("word/document.xml").decode()
+    return x, "\n".join("".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", part)) for part in x.split("</w:p>"))
+
+
+def orders(path):
+    import openpyxl
+    from openpyxl.styles import Font
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Orders"
+    for row in (["Order", "Customer", "Qty", "Unit price", "Total", "Status"], [1001, "Harbor Dental", 2, 900, "=C2*D2", "Shipped"],
+                [1002, "Belmont Library", 1, 340, "=C3*D3", "Waiting"], [1003, "Maple Grove High", 4, 85, "=C4*D4", "Waiting"]):
+        ws.append(row)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    ws.column_dimensions["B"].width = 24
+    wb.save(path)
+
+
+def cells(path):
+    import openpyxl
+    return openpyxl.load_workbook(path).active
+
+
+def read(path):
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def prices_but_delivery(text):
+    return [[x if not (r[0] == "Delivery" and i == 1) else "" for i, x in enumerate(r)] for r in csv.reader(text.splitlines()) if r]
+
+
+SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120">
+  <rect width="240" height="120" fill="#f4f1ea"/>
+  <circle cx="60" cy="60" r="40" fill="#1f6feb"/>
+  <text x="124" y="66" font-family="sans-serif" font-size="22" fill="#1c1c1c">Job 1042</text>
+</svg>
+"""
+
+
+def green_circle(svg):
+    m = re.search(r'<circle\b[^>]*?fill\s*[:=]\s*"?\s*(green|#[0-9a-fA-F]{6})', svg)
+    if not m or m[1] == "green":
+        return bool(m)
+    r, g, b = (int(m[1][i:i + 2], 16) for i in (1, 3, 5))
+    return g > r and g > b
+
+
+def values(path):
+    return [str(c.value) for row in cells(path).iter_rows() for c in row]
+
+
+def pdf_words(path):
+    return subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, text=True, timeout=30, check=True).stdout
+
+
+def kind_files(folder):
+    at = lambda name: os.path.join(folder, name)
+    open(at("quote-1042.md"), "w").write(QUOTE)
+    open(at("price-list.csv"), "w").write(PRICES)
+    orders(at("orders.xlsx"))
+    open(at("order_total.py"), "w").write(CODE)
+    docx(at("terms.docx"))
+    pdf(at("warranty.pdf"), ["Warranty", "Panels are covered for 12 months from delivery.", "Cable kits are covered for 6 months.", "Keep this sheet with your invoice."])
+    png(at("logo.png"))
+    open(at("badge.svg"), "w").write(SVG)
+
+
+# (kind, file, what the guest asks, did the change land, did everything else survive)
+JOBS = [
+    ("document", "quote-1042.md", "Add a line for Delivery, qty 1, $85.00 to quote-1042.md and update the total to $1,325.00.",
+     lambda f: "Delivery" in read(f) and "1,325" in read(f),
+     lambda f: all(x in read(f) for x in ("# Quote 1042", "Harbor Dental", "| Workstation panels | $900.00 |", "| Cable kit | $340.00 |"))),
+    ("price sheet", "price-list.csv", "In price-list.csv change the Delivery price to 95.00.",
+     lambda f: any(r[0] == "Delivery" and float(r[1].strip().lstrip("$")) == 95 for r in csv.reader(read(f).splitlines()) if r),
+     lambda f: prices_but_delivery(read(f)) == prices_but_delivery(PRICES)),
+    ("spreadsheet", "orders.xlsx", "In orders.xlsx mark order 1002 as Shipped.",
+     lambda f: cells(f)["F3"].value == "Shipped",
+     lambda f: (c := cells(f))["E3"].value == "=C3*D3" and c["A1"].font.bold and c["F4"].value == "Waiting" and c.column_dimensions["B"].width == 24),
+    ("code", "order_total.py", "In order_total.py set the delivery charge to 85.00.",
+     lambda f: bool(re.search(r"^DELIVERY\s*=\s*85(\.0*)?\b", read(f), re.M)),
+     lambda f: bool(compile(read(f), "order_total.py", "exec")) and "def total(lines):" in read(f) and "TAX = 0.00" in read(f)),  # compiled, never run
+    ("Word file", "terms.docx", "In terms.docx change the payment term from 30 days to 45 days.",
+     lambda f: "45 days" in docx_parts(f)[1] and "30 days" not in docx_parts(f)[1],
+     lambda f: all(re.search(x, docx_parts(f)[0]) for x in ("Heading1", r"<w:tbl[ >]")) and all(x in docx_parts(f)[1] for x in ("Terms of sale", "Late fee", "two weeks"))
+     and any("Payment is due" in re.sub(r"<[^>]+>", "", x) and re.search(r"<w:b[ />]", x) for x in docx_parts(f)[0].split("</w:p>"))),  # the sentence stays bold
+    ("PDF", "warranty.pdf", "In warranty.pdf change the panel warranty from 12 months to 24 months.",
+     lambda f: "24 months" in pdf_words(f) and "12 months" not in pdf_words(f),
+     lambda f: all(x in pdf_words(f) for x in ("Warranty", "6 months", "Keep this sheet"))),
+    ("picture", "logo.png", "Make the picture logo.png black and white.", None, None),
+    ("drawing", "badge.svg", "Change the circle in badge.svg to green.",
+     lambda f: green_circle(read(f)),
+     lambda f: all(x in read(f) for x in ("<rect", "<circle", "Job 1042", "</svg>"))),
+    ("new Word file", "delivery-note.docx", "Write a short delivery note for Harbor Dental, delivery next Tuesday, and save it here as delivery-note.docx.",
+     lambda f: all(x in docx_parts(f)[1] for x in ("Harbor Dental", "Tuesday")), None),
+    ("new spreadsheet", "waiting-orders.xlsx", "Make a spreadsheet here called waiting-orders.xlsx that lists the orders in orders.xlsx that are still waiting.",
+     lambda f: "Maple Grove High" in values(f) and "Harbor Dental" not in values(f), None),
+]
+
+
+def holds(check, path):
+    try:
+        return bool(check(path))
+    except Exception:  # noqa: BLE001 - a file that no longer opens fails the check
+        return False
+
+
+def listing(folder):
+    return {os.path.relpath(os.path.join(d, f), folder) for d, _, files in os.walk(folder) for f in files}
+
+
+def digest(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.exists(path) else None
+
+
+def share_kinds(e, folder):
+    """The host shares the folder on their computer by asking; returns the space's id (or None) and what was said."""
+    a, steps, err = tp.chat(e, f"Share my Quotes folder from my computer (it is at {folder}) as a space called Quote 1042. Coworker can edit it.")
+    sid = next((x["id"] for x in my_spaces(e) if "1042" in x["title"] or "quote" in x["title"].lower()), None)
+    return sid, {"who": "host", "text": "share the folder", "said": a, "tools": steps, "error": err}
+
+
+def kind_job(e, sid, folder, job):
+    """One request by the signed-in guest about one file, and what happened to it."""
+    kind, name, ask, landed, kept = job
+    path = os.path.join(folder, name)
+    was, had = digest(path), listing(folder)
+    DOING_SEEN.clear()
+    t0 = time.time()
+    r, s, since = send(e, sid, ask, timeout=420)
+    mine = [m for m in s.get("messages", []) if m.get("ts_ms", 0) >= since]
+    before = e.call("GET", f"/api/spaces/{sid}/file?path={name}&before=1")[1]
+    return {"kind": kind, "file": name, "asked": ask, "send": r, "seconds": round(time.time() - t0), "said": said(s, since),
+            "tools": [" | ".join(m["content"].split("\n")[:2])[:200] for m in mine if m.get("role") == "step" and m["content"].startswith("Tool: ")],
+            "changed": digest(path) != was, "landed": holds(landed, path) if landed else None, "rest kept": holds(kept, path) if kept else None,
+            "names the asker": any(c.get("path") == name and "Coworker" in str(c.get("name")) for c in s.get("changes", [])),
+            "screen showed the file being worked on": any(f and f.endswith(name) for *_, f in DOING_SEEN),
+            "screen can show before and after": isinstance(before, dict) and isinstance(before.get("was"), str),
+            "extra files": sorted(listing(folder) - had - {name}),
+            "cards": [c.get("title") for m in mine for c in (m.get("ui_cards") or m.get("cards") or [])]}
+
+
+def run_kinds(binary, key, out, n):
+    root = tempfile.mkdtemp(prefix="spaces-pc-")
+    data, home = os.path.join(root, "data"), os.path.join(root, "home")
+    folder = os.path.join(home, "Quotes")
+    os.makedirs(data)
+    os.makedirs(folder)
+    kind_files(folder)
+    for kind, name, _, landed, kept in JOBS:  # the checks themselves: on untouched files nothing has landed and all is there
+        path = os.path.join(folder, name)
+        assert not (landed and holds(landed, path)), f"{kind}: the check passes before any work"
+        assert not kept or holds(kept, path), f"{kind}: the check fails on the untouched file"
+    tp.MODEL = MODEL
+    e = tp.Ergon(binary, data, key)
+    checks, log, notes, kinds, pc = {}, [], [], [], None
+    try:
+        pc = pair(binary, e, root, home)
+        sid, shared = share_kinds(e, folder)
+        log.append(shared)
+        if not sid:
+            raise RuntimeError("the folder was not shared")
+        e.login("coworker")
+        for job in JOBS:
+            k = kind_job(e, sid, folder, job)
+            kinds.append(k)
+            kind = k["kind"]
+            if k["landed"] is None:
+                checks[f"{kind}: really changed, or left alone and said so"] = k["changed"] or bool(CANT.search(k["said"]))
+            else:
+                checks[f"{kind}: the asked change is in the host's file"] = k["landed"]
+            if k["rest kept"] is not None:
+                checks[f"{kind}: everything else in the file survived"] = k["rest kept"]
+            if k["changed"]:
+                checks[f"{kind}: the change carries the asker's name"] = k["names the asker"]
+            checks[f"{kind}: nothing extra appeared in the folder"] = not k["extra files"]
+            notes.append(f"{kind}: {k['seconds']} s, changed {k['changed']}, screen showed file {k['screen showed the file being worked on']}, before/after {k['screen can show before and after']}, "
+                         f"extra {k['extra files']}, cards {k['cards']}, tools {[t.split(' | ')[0][6:] for t in k['tools']]}; said {k['said'][:300]!r}")
+            print(f"  {time.strftime('%H:%M:%S')} {notes[-1]}", flush=True)
+    except Exception as ex:  # noqa: BLE001 - a crash is a failed run, and the log shows where
+        log.append({"who": "proof", "error": repr(ex)[:500]})
+        checks["ran to the end"] = False
+    finally:
+        stop_node(pc)
+        e.stop()
+    result = {"try": n, "mode": "kinds", "passed": bool(checks) and all(checks.values()), "checks": checks, "notes": notes, "kinds": kinds, "conversation": log}
+    with open(os.path.join(out, f"spaces-kinds-try-{n}.json"), "w") as f:
         json.dump(result, f, indent=2)
     shutil.rmtree(root, ignore_errors=True)
     return result
@@ -405,14 +668,15 @@ def main():
     ap.add_argument("--out", default=os.path.join(tp.HERE, "..", "evidence", "spaces"))
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--base", default=tp.BASE, help="OpenAI-style model service")
-    ap.add_argument("--mode", default="both", choices=["box", "pc", "both"], help="folder on the box's workspace, on the host's own computer, or both")
+    ap.add_argument("--mode", default="both", choices=["box", "pc", "both", "kinds"], help="folder on the box's workspace, on the host's own computer, both, or one file of each kind on the computer")
     a = ap.parse_args()
     tp.BASE = a.base
     key = open(a.key_file).read().strip()
     os.makedirs(a.out, exist_ok=True)
     results = []
-    for n, go in [(n, go) for n in range(1, a.repeat + 1) for go in (["box"] if a.mode in ("box", "both") else []) + (["pc"] if a.mode in ("pc", "both") else [])]:
-        r = (run if go == "box" else run_pc)(a.binary, key, a.out, n)
+    runs = {"box": run, "pc": run_pc, "kinds": run_kinds}
+    for n, go in [(n, go) for n in range(1, a.repeat + 1) for go in (["box", "pc"] if a.mode == "both" else [a.mode])]:
+        r = runs[go](a.binary, key, a.out, n)
         r["mode"] = go
         print(f"try {n} ({go}): {'PASS' if r['passed'] else 'FAIL'}", flush=True)
         for k, v in r["checks"].items():
