@@ -129,13 +129,15 @@ for (const [w, h, label] of [[1440, 900, "desk"], [390, 844, "phone"]]) for (con
       const o = await s.locator("option").evaluateAll((x) => x.map((y) => y.value)), cur = await s.inputValue(), other = o.find((v) => v !== cur);
       if (other) { await s.selectOption(other).catch(() => {}); await p.waitForTimeout(800); }
     }
-    for (const f of await fa.locator("form").all()) {
-      if (saved()) break;
+    for (const f of await fa.locator("form").all()) { // every form is sent, even when a dropdown already saved something: a form may tell someone
       for (const i of await f.locator("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea").all()) { const t = (await i.getAttribute("type")) || "text"; await i.fill(t === "date" ? "2026-12-20" : t === "number" ? "3" : t === "time" ? "09:30" : t === "email" ? "pat@company.example" : "Proof entry").catch(() => {}); }
       for (const s of await f.locator("select").all()) { const o = await s.locator("option").evaluateAll((x) => x.map((y) => y.value).filter(Boolean)); if (o.length) await s.selectOption(o[o.length - 1]).catch(() => {}); }
+      for (const c of await f.locator("input[type=checkbox]:visible").all()) await c.check().catch(() => {});
       await f.locator("[type=submit],button:not([type=button])").first().click().catch(() => {});
       await p.waitForTimeout(900);
     }
+    for (const c of await fa.locator("input[type=checkbox]:visible").all()) await c.check().catch(() => {}); // a checklist is ticked through, then signed
+    await p.waitForTimeout(400);
     for (const b of await fa.locator("button:visible").all()) { // never ones that remove or clear
       if (saved()) break;
       const label2 = ((await b.innerText().catch(() => "")) + (await b.getAttribute("aria-label").catch(() => ""))).toLowerCase();
