@@ -15,7 +15,6 @@ use std::time::Instant;
 
 const MAX_RELAY_SESSIONS: usize = 200;
 const MAX_AGENT_MESSAGE_BYTES: usize = 8192;
-static APP_RELAY_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn app_relays_path(person_data_dir: &Path) -> PathBuf {
     person_data_dir.join("app_relays.json")
@@ -237,7 +236,7 @@ pub fn relay_app_session(
     }
 
     {
-        let _guard = APP_RELAY_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(app_relays_path(person_data_dir));
         let mut ids = load_relayed_ids_unlocked(person_data_dir);
         if ids.iter().any(|existing| existing == session_id) {
             return Ok(json!({

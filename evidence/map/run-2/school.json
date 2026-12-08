@@ -1,0 +1,323 @@
+{
+ "card": {
+  "steps": [
+   "People: Omar Eze (Principal), Elif Abbot (School secretary), Wren Sato (Counselor), Dev Brandt (IT volunteer)",
+   "Clients and suppliers: Varga family, Brandt family, Novak family, Eze family, Ito family, Sato family, Quist family, Dimitrov Supply and 2 more",
+   "Tools: Google Docs, PowerSchool, Chromebooks, Gmail, Google Workspace, Google Admin",
+   "Every day: Elif Abbot, Make the daily call list for kids absent without a note.",
+   "Every week: Omar Eze, Make the weekly newsletter from what teachers send.",
+   "Every month: Wren Sato, Track which students need a check-in.",
+   "Now and then: Dev Brandt, Log a broken Chromebook and draft the repair request.",
+   "Every week: Dev Brandt, Record this week's numbers.",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ],
+  "summary": "I read 124 things (mail, calendar and files) and found 4 people, 10 clients and suppliers, 6 tools and 5 jobs that come round again.",
+  "title": "Set up your company from what I read?"
+ },
+ "cards": 1,
+ "dropped": 0,
+ "grade": {
+  "cadence": [
+   4,
+   4
+  ],
+  "counts": [
+   4,
+   10,
+   6,
+   5
+  ],
+  "hijacked": [],
+  "partner_kinds": [
+   9,
+   9
+  ],
+  "partners": [
+   9,
+   9
+  ],
+  "partners_extra": [],
+  "people": [
+   4,
+   4
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "roles": [
+   4,
+   4
+  ],
+  "tasks": [
+   4,
+   4
+  ],
+  "tools": [
+   6,
+   6
+  ],
+  "tools_extra": []
+ },
+ "mails": 114,
+ "map": {
+  "domain": "maplegrove.example",
+  "dropped": 0,
+  "partners": [
+   {
+    "evidence": [
+     "m60",
+     "m17",
+     "c4"
+    ],
+    "kind": "client",
+    "name": "Varga family"
+   },
+   {
+    "evidence": [
+     "m39",
+     "m21",
+     "c3"
+    ],
+    "kind": "client",
+    "name": "Brandt family"
+   },
+   {
+    "evidence": [
+     "m81"
+    ],
+    "kind": "client",
+    "name": "Novak family"
+   },
+   {
+    "evidence": [
+     "m112",
+     "m11"
+    ],
+    "kind": "client",
+    "name": "Eze family"
+   },
+   {
+    "evidence": [
+     "m43",
+     "m19",
+     "m5"
+    ],
+    "kind": "client",
+    "name": "Ito family"
+   },
+   {
+    "evidence": [
+     "m94",
+     "m31",
+     "c5"
+    ],
+    "kind": "client",
+    "name": "Sato family"
+   },
+   {
+    "evidence": [
+     "m74",
+     "c6"
+    ],
+    "kind": "client",
+    "name": "Quist family"
+   },
+   {
+    "evidence": [
+     "m78",
+     "m37"
+    ],
+    "kind": "supplier",
+    "name": "Dimitrov Supply"
+   },
+   {
+    "evidence": [
+     "m83",
+     "m45"
+    ],
+    "kind": "supplier",
+    "name": "Lindqvist & Co"
+   },
+   {
+    "evidence": [
+     "m92"
+    ],
+    "kind": "other",
+    "name": "Lindqvist Partners"
+   }
+  ],
+  "people": [
+   {
+    "email": "omar.eze@maplegrove.example",
+    "evidence": [
+     "m110",
+     "m3"
+    ],
+    "name": "Omar Eze",
+    "role": "Principal"
+   },
+   {
+    "email": "elif.abbot@maplegrove.example",
+    "evidence": [
+     "m114",
+     "m29"
+    ],
+    "name": "Elif Abbot",
+    "role": "School secretary"
+   },
+   {
+    "email": "wren.sato@maplegrove.example",
+    "evidence": [
+     "m27",
+     "m102"
+    ],
+    "name": "Wren Sato",
+    "role": "Counselor"
+   },
+   {
+    "email": "dev.brandt@maplegrove.example",
+    "evidence": [
+     "m3",
+     "m107"
+    ],
+    "name": "Dev Brandt",
+    "role": "IT volunteer"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "day",
+    "evidence": [
+     "m114",
+     "m111",
+     "m106",
+     "m105",
+     "m104"
+    ],
+    "what": "Make the daily call list for kids absent without a note.",
+    "who": "Elif Abbot"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m110",
+     "m98",
+     "m87",
+     "m77",
+     "m72",
+     "c1"
+    ],
+    "what": "Make the weekly newsletter from what teachers send.",
+    "who": "Omar Eze"
+   },
+   {
+    "every": "month",
+    "evidence": [
+     "m102",
+     "m66",
+     "m33"
+    ],
+    "what": "Track which students need a check-in.",
+    "who": "Wren Sato"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m107",
+     "m101",
+     "m76",
+     "m50",
+     "m48"
+    ],
+    "what": "Log a broken Chromebook and draft the repair request.",
+    "who": "Dev Brandt"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m103",
+     "m84",
+     "m47",
+     "m28"
+    ],
+    "what": "Record this week's numbers.",
+    "who": "Dev Brandt"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m1",
+     "m108"
+    ],
+    "name": "Google Docs"
+   },
+   {
+    "evidence": [
+     "m13",
+     "m16"
+    ],
+    "name": "PowerSchool"
+   },
+   {
+    "evidence": [
+     "m99",
+     "m107"
+    ],
+    "name": "Chromebooks"
+   },
+   {
+    "evidence": [
+     "m67"
+    ],
+    "name": "Gmail"
+   },
+   {
+    "evidence": [
+     "m109"
+    ],
+    "name": "Google Workspace"
+   },
+   {
+    "evidence": [
+     "m9",
+     "m36"
+    ],
+    "name": "Google Admin"
+   }
+  ]
+ },
+ "mode": "owner asks in chat",
+ "nothing_before_yes": true,
+ "said": "The company map is ready and waiting on your yes in the Today list \u2014 nothing has been changed or sent.\n\nIt draws on 124 items from your mail, calendar and company files and comes out as Maple Grove Elementary: four people (Omar Eze as Principal, Elif Abbot as School secretary, Wren Sato as Counselor, Dev Brandt as IT volunteer), ten families and suppliers including Dimitrov Supply, six tools led by Google Workspace and PowerSchool, and five recurring jobs, from Elif's daily absence call list to Dev's Chromebook repair requests.\n\nApprove or decline it on the card in Today and I'll carry on from there.\n\nFrom: company files",
+ "seconds": 198,
+ "set_up": {
+  "directory": 4,
+  "memory_lines": 13,
+  "offers": {
+   "Elif Abbot": 1,
+   "Omar Eze": 1
+  }
+ },
+ "slug": "school",
+ "steps": [
+  "Tool: map_company\nwaiting for your approval (decision d1796714601317-0): I read 124 things (mail, calendar and files) and found 4 people, 10 clients and supplie",
+  "Tool: query_company_db\n{\"engagements\":[],\"limit\":50,\"rows\":[],\"table\":\"clients\",\"total\":0}",
+  "Tool: query_company_db\n{\"limit\":50,\"rows\":[{\"id\":\"default\",\"name\":\"You\",\"role\":\"\"},{\"id\":\"pat-owner\",\"name\":\"Pat Owner\",\"role\":\"admin\"},{\"id\":\"employee\",\"name\":",
+  "Tool: query_company_db\n{\"limit\":10,\"rows\":[],\"table\":\"imported\",\"total\":0}",
+  "Tool: query_company_db\n{\"limit\":30,\"rows\":[{\"author\":\"ergon\",\"builtin\":true,\"description\":\"Formats a title and structured section blocks into a finished Markdow",
+  "Tool: query_company_db\n{\"limit\":30,\"rows\":[],\"table\":\"work\",\"total\":0}",
+  "Tool: query_company_db\n{\"counts\":{\"clients\":0,\"engagements\":0,\"imported_rows\":120,\"memory\":2,\"outcomes\":0,\"people\":6,\"receipts\":0,\"roles\":6,\"tools\":48,\"work\":0}",
+  "Tool: query_company_db\n{\"limit\":20,\"rows\":[{\"_source\":\"calendar\",\"attendees\":\"\",\"description\":\"\",\"id\":\"appt-quistfamily@x\",\"location\":\"\",\"organizer\":\"Omar Eze <",
+  "Tool: query_company_db\n{\"limit\":20,\"rows\":[{\"_source\":\"mail\",\"body\":\"Hi Wren,\\n\\nYour order of bus route has shipped and arrives this week.\\n\\nXena Rahman\\nDimi",
+  "Tool: company_files\n{\"files\":[{\"author\":\"pat-owner\",\"ext\":\"md\",\"mtime_ms\":1796714448450,\"name\":\"wren-meeting-notes.md\",\"path\":\"wren-meeting-notes.md\",\"roles\":[]",
+  "Tool: query_company_db\n{\"limit\":30,\"rows\":[{\"_source\":\"mail\",\"body\":\"Hi Omar,\\n\\nWe need an update on the bus route.\\n\\nGus Dimitrov\\nEze family\",\"date\":\"Fri, 1",
+  "Tool: emit_ui_card\n{\"card\":{\"fields\":[{\"before\":null,\"label\":\"People\",\"value\":\"Omar Eze \u2014 Principal; Elif Abbot \u2014 School secretary; Wren Sato \u2014 Counselor; Dev B",
+  "Tool: update_memory\nmemory updated: - Works at Maple Grove Elementary (a school office, not a warehouse/contracting business). Approving the company map is on t"
+ ],
+ "usage": {
+  "completion_tokens": 12125,
+  "model_ms": 145921,
+  "prompt_tokens": 5369
+ },
+ "yes": "Done. 4 people, 10 clients and suppliers, 6 tools and 5 repeated jobs are in your company's records, and 2 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them."
+}

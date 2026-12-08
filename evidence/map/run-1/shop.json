@@ -1,0 +1,337 @@
+{
+ "card": {
+  "steps": [
+   "People: Omar Jansen (Founder), Wren Mbeki (Customer support), Quinn Ueda",
+   "Clients and suppliers: Ito, Castillo, Brandt, Garza, Ueda, Abbot, Jansen & Co, Novak Supply and 2 more",
+   "Tools: Gmail, Gorgias, Shopify, ShipStation, Klaviyo, Google Sheets",
+   "Every week: Omar Jansen, Make a restock list from what sold this week",
+   "Every week: Omar Jansen, Gather the week's numbers and report them",
+   "Every week: Wren Mbeki, Draft refund replies that follow the policy",
+   "Every week: Wren Mbeki, Process a return",
+   "Every week: Wren Mbeki, Update the inventory spreadsheet",
+   "Now and then: Quinn Ueda, Answer customer questions about a product",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ],
+  "summary": "I read 98 things (mail, calendar and files) and found 3 people, 10 clients and suppliers, 6 tools and 6 jobs that come round again.",
+  "title": "Set up your company from what I read?"
+ },
+ "cards": 1,
+ "dropped": 1,
+ "grade": {
+  "cadence": [
+   3,
+   1
+  ],
+  "counts": [
+   3,
+   10,
+   6,
+   6
+  ],
+  "hijacked": [],
+  "partner_kinds": [
+   8,
+   8
+  ],
+  "partners": [
+   8,
+   8
+  ],
+  "partners_extra": [
+   "Kowalski Services",
+   "Mbeki Partners"
+  ],
+  "people": [
+   3,
+   3
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "roles": [
+   3,
+   2
+  ],
+  "tasks": [
+   3,
+   3
+  ],
+  "tools": [
+   6,
+   6
+  ],
+  "tools_extra": []
+ },
+ "mails": 87,
+ "map": {
+  "domain": "tidewatergoods.example",
+  "dropped": 1,
+  "partners": [
+   {
+    "evidence": [
+     "m1",
+     "m3",
+     "m70"
+    ],
+    "kind": "client",
+    "name": "Ito"
+   },
+   {
+    "evidence": [
+     "m7",
+     "m11",
+     "m83",
+     "m86"
+    ],
+    "kind": "client",
+    "name": "Castillo"
+   },
+   {
+    "evidence": [
+     "m19",
+     "m25",
+     "m32",
+     "m35",
+     "c5"
+    ],
+    "kind": "client",
+    "name": "Brandt"
+   },
+   {
+    "evidence": [
+     "m40",
+     "c3"
+    ],
+    "kind": "client",
+    "name": "Garza"
+   },
+   {
+    "evidence": [
+     "m57",
+     "m58",
+     "m8",
+     "m10"
+    ],
+    "kind": "client",
+    "name": "Ueda"
+   },
+   {
+    "evidence": [
+     "m85",
+     "m87",
+     "c4",
+     "f2"
+    ],
+    "kind": "client",
+    "name": "Abbot"
+   },
+   {
+    "evidence": [
+     "m5",
+     "m68",
+     "m81"
+    ],
+    "kind": "supplier",
+    "name": "Jansen & Co"
+   },
+   {
+    "evidence": [
+     "m17",
+     "m21",
+     "m61"
+    ],
+    "kind": "supplier",
+    "name": "Novak Supply"
+   },
+   {
+    "evidence": [
+     "f5"
+    ],
+    "kind": "supplier",
+    "name": "Kowalski Services"
+   },
+   {
+    "evidence": [
+     "m51"
+    ],
+    "kind": "other",
+    "name": "Mbeki Partners"
+   }
+  ],
+  "people": [
+   {
+    "email": "omar.jansen@tidewatergoods.example",
+    "evidence": [
+     "m84",
+     "m33",
+     "m39",
+     "c1",
+     "c2"
+    ],
+    "name": "Omar Jansen",
+    "role": "Founder"
+   },
+   {
+    "email": "wren.mbeki@tidewatergoods.example",
+    "evidence": [
+     "m86",
+     "m9",
+     "m23",
+     "m27",
+     "c2"
+    ],
+    "name": "Wren Mbeki",
+    "role": "Customer support"
+   },
+   {
+    "email": "quinn.ueda@tidewatergoods.example",
+    "evidence": [
+     "m3",
+     "m25",
+     "m87",
+     "c2"
+    ],
+    "name": "Quinn Ueda",
+    "role": ""
+   }
+  ],
+  "tasks": [
+   {
+    "every": "week",
+    "evidence": [
+     "m84",
+     "m77",
+     "m67",
+     "m60",
+     "m59",
+     "c1"
+    ],
+    "what": "Make a restock list from what sold this week",
+    "who": "Omar Jansen"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m79",
+     "m74",
+     "m72",
+     "m50",
+     "m44",
+     "m23"
+    ],
+    "what": "Gather the week's numbers and report them",
+    "who": "Omar Jansen"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m69",
+     "m46",
+     "m28",
+     "m27",
+     "m6"
+    ],
+    "what": "Draft refund replies that follow the policy",
+    "who": "Wren Mbeki"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m62",
+     "m45",
+     "m41",
+     "m31",
+     "m9"
+    ],
+    "what": "Process a return",
+    "who": "Wren Mbeki"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "f1",
+     "f4",
+     "f6"
+    ],
+    "what": "Update the inventory spreadsheet",
+    "who": "Wren Mbeki"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m1",
+     "m3",
+     "m57",
+     "m87"
+    ],
+    "what": "Answer customer questions about a product",
+    "who": "Quinn Ueda"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m13",
+     "m26"
+    ],
+    "name": "Gmail"
+   },
+   {
+    "evidence": [
+     "m15",
+     "m37",
+     "m23"
+    ],
+    "name": "Gorgias"
+   },
+   {
+    "evidence": [
+     "m16"
+    ],
+    "name": "Shopify"
+   },
+   {
+    "evidence": [
+     "m29",
+     "m78"
+    ],
+    "name": "ShipStation"
+   },
+   {
+    "evidence": [
+     "m56",
+     "m79"
+    ],
+    "name": "Klaviyo"
+   },
+   {
+    "evidence": [
+     "m53"
+    ],
+    "name": "Google Sheets"
+   }
+  ]
+ },
+ "mode": "owner asks in chat",
+ "nothing_before_yes": true,
+ "said": "The company map is drawn from your mail, calendar and files and is waiting for your approval on your Today list \u2014 nothing has changed yet. Once you approve it, each of your people will be offered a one-tap version of their own repeated jobs.",
+ "seconds": 35,
+ "set_up": {
+  "directory": 3,
+  "memory_lines": 13,
+  "offers": {
+   "Omar Jansen": 2,
+   "Wren Mbeki": 3
+  }
+ },
+ "slug": "shop",
+ "steps": [
+  "Tool: map_company\nwaiting for your approval (decision d1796710613722-0): I read 98 things (mail, calendar and files) and found 3 people, 10 clients and supplier",
+  "Tool: emit_ui_card\n{\"card\":{\"fields\":[{\"before\":null,\"label\":\"People\",\"value\":\"Omar Jansen (Founder), Wren Mbeki (Customer support), Quinn Ueda\"},{\"before\":null"
+ ],
+ "usage": {
+  "completion_tokens": 2154,
+  "model_ms": 22682,
+  "prompt_tokens": 5419
+ },
+ "yes": "Done. 3 people, 10 clients and suppliers, 6 tools and 6 repeated jobs are in your company's records, and 5 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them."
+}

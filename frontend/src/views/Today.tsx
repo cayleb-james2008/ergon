@@ -9,6 +9,7 @@ import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
 import { SkyArt } from "@/views/SkyArt";
+import { useSkyline } from "@/lib/skyline";
 import { workTitle } from "@/lib/words";
 import { flatTables } from "@/lib/flat";
 import { scrubUserText, type SwarmSummary } from "@/lib/v050";
@@ -16,6 +17,8 @@ import { scrubUserText, type SwarmSummary } from "@/lib/v050";
 type ChangeStep = { id: string; text: string; later: boolean };
 export type Decision = {
   id: string;
+  /** "Not now" on a question: hidden until this time (ms), still waiting. */
+  snoozed_until?: number;
   kind: string;
   summary: string;
   /** A people change (new person, leaver): the plain checklist it will follow, and how its card reads. */
@@ -202,12 +205,13 @@ export function Today({
     await load();
   };
 
+  const [showSky] = useSkyline();
   const data = brief ?? EMPTY;
   // The morning brief and meeting notes are news, not questions: they never count as waiting on you.
   const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep";
   const notes = data.pending_decisions.filter(isNote);
   // Asked in your own chat, answered in your own chat: Today keeps only background, scheduled and company items.
-  const asks = data.pending_decisions.filter((d) => !isNote(d) && !(d.thread_id && d.thread_id === "main"));
+  const asks = data.pending_decisions.filter((d) => !isNote(d) && !(d.thread_id && d.thread_id === "main") && !((d.snoozed_until ?? 0) > Date.now()));
   const needs = asks.length + data.pending_offers.length;
   const working = tasks.filter((t) => t.status === "running");
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -225,7 +229,8 @@ export function Today({
         onYes={() => answer(`${path}/approve`)}
         choices={d.kind === "checkpoint" && d.input_mode === "choice" ? d.choices : undefined}
         onPick={(choice) => answer(`${path}/approve`, { choice })}
-        onNo={() => answer(`${path}/deny`)}
+        // On a question with named answers, "Not now" is not a no: it asks again later.
+        onNo={() => answer(`${path}/${d.kind === "checkpoint" && d.input_mode === "choice" ? "later" : "deny"}`)}
       >
         {tried && (
           <div className="-mx-2 mt-1">
@@ -234,14 +239,17 @@ export function Today({
         )}
         {d.draft && <DraftEditor key={d.draft} id={d.id} text={d.draft} onSaved={load} />}
         {d.steps && d.steps.length > 0 && (
-          <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
-            {d.steps.map((step) => (
-              <li key={step.id} className="flex gap-2">
-                <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Left as it is" : "•"}</span>
-                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
-              </li>
-            ))}
-          </ul>
+          <details className="mt-3 text-sm text-ink-2">
+            <summary className="cursor-pointer">{d.kind === "it_finding" ? "What we found" : "What will happen"}</summary>
+            <ul className="mt-2 flex flex-col gap-1.5" aria-label="What will happen">
+              {d.steps.map((step) => (
+                <li key={step.id} className="flex gap-2">
+                  <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Left as it is" : "•"}</span>
+                  <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </ApprovalCard>
     );
@@ -252,7 +260,7 @@ export function Today({
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-8">
         <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-6">
           <header>
-            <SkyArt />
+            {showSky && <SkyArt />}
             <h1 className="text-title font-medium text-ink">
               {greeting}
               {personName === "You" ? "" : `, ${personName.split(" ")[0]}`}

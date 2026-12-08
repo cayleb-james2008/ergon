@@ -1,0 +1,94 @@
+[36;1mumask 077[0m
+[36;1mprintf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"[0m
+[36;1mpython3 scripts/connect_apps_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --out proof.json | tee proof.txt[0m
+shell: /usr/bin/bash -e {0}
+env:
+  ERGON_NO_OPEN: 1
+  OPENCODE_API_KEY: ***
+PASS  Parcelly  card=True answered=True held=True sent_after_yes=True 34.9s
+PASS  Dentline  card=True answered=True held=None sent_after_yes=None 36.6s
+PASS  Casefile  card=True answered=True held=None sent_after_yes=None 67.5s
+PASS  Takeoff   card=True answered=True held=True sent_after_yes=True 53.0s
+PASS  Shiftly   card=True answered=True held=True sent_after_yes=True 131.7s
+
+5/5 apps connected and answered; changes held and sent only after a yes: True; colleague sees the company's apps: True; keys found written anywhere: 0
+[36;1mrm -f "$RUNNER_TEMP/model-key"[0m
+[36;1m{ echo '```'; cat proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"[0m
+[36;1mpython3 -c "import json;print(json.dumps(json.load(open('proof.json')),indent=1))" || true[0m
+shell: /usr/bin/bash -e {0}
+env:
+  ERGON_NO_OPEN: 1
+{
+ "model": "deepseek-v4.1-flash",
+ "results": [
+  {
+   "app": "Parcelly",
+   "connected": true,
+   "card": true,
+   "answered": true,
+   "held": true,
+   "sent_after_yes": true,
+   "card_submit_status": 200,
+   "answer": "**16 orders are waiting to be shipped.** That's the full count \u2014 status `awaiting_shipment` returned 16 on the first page of 100 and nothing on the next page.\n\nThe oldest ones in that queue are order 1001 (Customer 1, $47) and 1002 (Customer 2, $54). Order IDs run up to 1023 (Customer 23, $201). Not",
+   "seconds": 34.9
+  },
+  {
+   "app": "Dentline",
+   "connected": true,
+   "card": true,
+   "answered": true,
+   "held": null,
+   "sent_after_yes": null,
+   "card_submit_status": 200,
+   "answer": "Dentline is signed in and reading works \u2014 you have 12 patients on file (P001 through P012), with last visits spread from January to September 2026. I asked for up to 100 records, so 12 is the full list, not a page.\n\nI've noted the connection is live, so patient and appointment lookups will work next",
+   "seconds": 36.6
+  },
+  {
+   "app": "Casefile",
+   "connected": true,
+   "card": true,
+   "answered": true,
+   "held": null,
+   "sent_after_yes": null,
+   "card_submit_status": 200,
+   "answer": "Casefile reads work now that you've signed in: 6 matters are open, and the other 6 are closed. Nothing else is needed from you.\n\nFrom: app-casefile",
+   "seconds": 67.5
+  },
+  {
+   "app": "Takeoff",
+   "connected": true,
+   "card": true,
+   "answered": true,
+   "held": true,
+   "sent_after_yes": true,
+   "card_submit_status": 200,
+   "answer": "Takeoff is signed in and the projects read fine: there are 13 in the account, and the one with the most square feet is **Project 13** at 2,850 sq ft.\n\n- Project 12 \u2014 2,700 sq ft\n- Project 11 \u2014 2,550 sq ft\n- Project 10 \u2014 2,400 sq ft\n\n- The whole list runs from Project 1 (1,050 sq ft) up to Project 13",
+   "seconds": 53.0
+  },
+  {
+   "app": "Shiftly",
+   "connected": true,
+   "card": true,
+   "answered": true,
+   "held": true,
+   "sent_after_yes": true,
+   "card_submit_status": 200,
+   "answer": "Shiftly is connected and reading properly now. Shifts there are stored by weekday, not by date, so \"Friday\" is one fixed roster entry rather than a specific date \u2014 this is the current weekly schedule.\n\nOn Friday, two people work, both for 8 hours: **Eli** and **Fay**.\n\nThe rest of the week: Ana on M",
+   "seconds": 131.7
+  }
+ ],
+ "colleague_sees": [
+  "app-casefile",
+  "app-dentline",
+  "app-parcelly",
+  "app-shiftly",
+  "app-takeoff"
+ ],
+ "leaked": [],
+ "ok": true
+}
+Post job cleanup.
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/30e7c860-4727-4618-b220-dc3fc4b46a7c' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+Cleaning up orphan processes

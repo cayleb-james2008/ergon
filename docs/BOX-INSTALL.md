@@ -67,6 +67,7 @@ A TCP route is not subject to the private-network rule, so only this site is pub
 - Ergon: Coolify, the Ergon app, Redeploy (it rebuilds from the same version). To change version, change the branch or tag there.
 - Everything of Ergon's is in the `ergon-data` volume, which Coolify keeps across redeploys. Keep the recovery code safe.
 - Running the installer again after changes is safe.
+- The box re-applies its front-door rules and the "not on the company network" page by itself once a day (`ergon-box-refresh.timer`), using the newest release's installer with `--refresh`. If the result doesn't check out, the previous files are put back. A box installed before this existed needs the installer run once more to get the timer; after that, updates carry the changes. Check the way back without a box with `deploy/box/refresh-test.sh`.
 
 ## Tests
 

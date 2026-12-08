@@ -2,6 +2,7 @@
 """Ergon load + endurance test: a scripted mock model, a fresh data dir, N employees.
 
   python3 scripts/loadtest.py BINARY [--users 25] [--minutes 5]            # normal working day
+  python3 scripts/loadtest.py BINARY --users 500 --workers 6               # same, the people spread over 6 generator processes
   python3 scripts/loadtest.py BINARY --month [--runs-per-person 880] [--max-minutes 40]
   python3 scripts/loadtest.py BINARY --crash [--kills 5]                   # kill -9 + restart + verify
   python3 scripts/loadtest.py BINARY --disk-full                           # tiny tmpfs data dir (root)
@@ -147,6 +148,24 @@ class Stats:
         with self.lock:
             self.runs.append(time.time())
             RUN_TIMES.append(self.runs[-1])
+
+    def dump(self):  # raw numbers, so several generator processes can be merged exactly
+        with self.lock:
+            return {"lat": self.lat, "err": self.err, "samples": self.samples, "runs": self.runs,
+                    "gap": getattr(self, "max_gap", 0.0), "secs": time.time() - self.t0}
+
+    def load(self, d):
+        for ep, v in d["lat"].items():
+            self.lat.setdefault(ep, []).extend(v)
+        for ep, n in d["err"].items():
+            self.err[ep] = self.err.get(ep, 0) + n
+        for ep, sm in d["samples"].items():
+            mine = self.samples.setdefault(ep, {})
+            for k, n in sm.items():
+                mine[k] = mine.get(k, 0) + n
+        self.runs.extend(d["runs"])
+        self.max_gap = max(getattr(self, "max_gap", 0.0), d["gap"])
+        self.t0 = min(self.t0, time.time() - d["secs"])
 
     def summary(self):
         mins = max((time.time() - self.t0) / 60, 1e-9)
@@ -533,17 +552,19 @@ def setup_company(box, n_users, stats):
     return admin
 
 
-def run_phase(name, employees, admin, box, secs, tick, args):
+def run_phase(name, employees, admin, box, secs, tick, args, raw=False):
     stats = Stats(name)
     for e in employees:
         e.set_stats(stats)
-    admin.stats = stats
+    if admin:
+        admin.stats = stats
     stop = threading.Event()
     def work(e):
         while not stop.is_set():
             tick(e, stop)
     threads = [threading.Thread(target=work, args=(e,), daemon=True) for e in employees]
-    threads.append(threading.Thread(target=admin_loop, args=(admin, stop), daemon=True))
+    if admin:
+        threads.append(threading.Thread(target=admin_loop, args=(admin, stop), daemon=True))
     for t in threads:
         t.start()
     t0 = time.time()
@@ -552,7 +573,7 @@ def run_phase(name, employees, admin, box, secs, tick, args):
     stop.set()
     for t in threads:
         t.join(timeout=620)
-    return stats.summary()
+    return stats if raw else stats.summary()
 
 # ---------------------------------------------------------------- verification (crash / disk-full)
 
@@ -602,6 +623,53 @@ def verify_acked(employees, box):
 # ---------------------------------------------------------------- main
 
 
+def worker_main(args):
+    """One generator process of a --workers run: logs in its slice of the people on the parent's box and
+    works a normal day, then writes its raw numbers to --out for the parent to merge."""
+    random.seed(args.seed)
+    think = tuple(map(float, args.think.split(",")))
+    box = argparse.Namespace(port=args.worker_port, down=False)
+    Employee.seq = args.first * 100000  # markers stay unique across processes
+    setup = Stats("setup")
+    employees = [Employee(box, f"emp{i:02d}", setup, args) for i in range(args.first, args.first + args.count)]
+    for e in employees:
+        if not e.login():
+            raise SystemExit(f"login failed for {e.username}")
+        e.open_ui()
+        threading.Thread(target=e.sse_loop, daemon=True).start()
+    stats = run_phase("normal day", employees, None, box, args.minutes * 60, lambda e, stop: e.day_tick(stop, think), args, raw=True)
+    for e in employees:
+        e.sse_stop.set()
+    with open(args.out, "w") as f:
+        json.dump(stats.dump(), f)
+
+
+def run_workers(args, binary, box, admin, data):
+    """A normal day with the people spread over several generator processes (one Python process tops out well before 500)."""
+    stats = Stats("normal day")
+    admin.stats = stats
+    per = -(-args.users // args.workers)
+    procs = []
+    for w in range(args.workers):
+        first, count = w * per, min(per, args.users - w * per)
+        if count > 0:
+            out = f"{data}.worker{w}.json"
+            cmd = [sys.executable, os.path.abspath(__file__), binary, "--worker-port", str(box.port), "--first", str(first), "--count", str(count),
+                   "--minutes", str(args.minutes), "--think", args.think, "--seed", str(w + 1), "--out", out]
+            procs.append((subprocess.Popen(cmd), out))
+    stop = threading.Event()
+    threading.Thread(target=admin_loop, args=(admin, stop), daemon=True).start()
+    for p, _ in procs:
+        p.wait()
+    stop.set()
+    for p, out in procs:
+        if p.returncode != 0:
+            raise SystemExit(f"a generator process failed (exit {p.returncode})")
+        stats.load(json.load(open(out)))
+        os.remove(out)
+    return stats.summary()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("binary")
@@ -622,7 +690,12 @@ def main():
     ap.add_argument("--kills", type=int, default=5)
     ap.add_argument("--disk-full", action="store_true")
     ap.add_argument("--no-last-event-id", action="store_true", help="reconnect SSE without Last-Event-ID (browsers send it)")
+    ap.add_argument("--workers", type=int, default=0, help="normal day only: spread the people over this many generator processes")
+    for hidden in ("--worker-port", "--first", "--count", "--seed"):  # set by --workers for its child processes
+        ap.add_argument(hidden, type=int, default=0, help=argparse.SUPPRESS)
     args = ap.parse_args()
+    if args.worker_port:
+        return worker_main(args)
     think = tuple(map(float, args.think.split(",")))
     MODEL["latency"] = tuple(map(float, args.model_latency.split(",")))
     MODEL["limit"] = args.model_limit
@@ -644,7 +717,7 @@ def main():
     result["startup_secs"] = round(box.start(), 2)
     setup_stats = Stats("setup")
     admin = setup_company(box, args.users, setup_stats)
-    employees = [Employee(box, f"emp{i:02d}", setup_stats, args) for i in range(args.users)]
+    employees = [Employee(box, f"emp{i:02d}", setup_stats, args) for i in range(0 if args.workers > 1 else args.users)]
     for e in employees:
         if not e.login():
             raise SystemExit(f"login failed for {e.username}")
@@ -740,6 +813,9 @@ def main():
                 print("  LOST", json.dumps(x))
         elif args.disk_full:
             result["disk_full"] = disk_full(box, employees, admin, data, mnt, think, args)
+        elif args.workers > 1:
+            phases.append(run_workers(args, binary, box, admin, data))
+            print_table(phases[-1])
         else:
             phases.append(run_phase("normal day", employees, admin, box, args.minutes * 60, day, args))
             print_table(phases[-1])

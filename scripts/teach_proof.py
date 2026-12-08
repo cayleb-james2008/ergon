@@ -893,8 +893,8 @@ class Ergon:
     def __init__(self, binary, data, key, extra=None, port=None):
         self.port = port or free_port()
         self.cookie = None
-        env = dict(os.environ, ERGON_DATA_DIR=data, ERGON_MODEL_BASE_URL=BASE, ERGON_MODEL_ID=MODEL, ERGON_MODEL_API_KEY=key,
-                   ERGON_NO_AUTO_MODEL="1", ERGON_LOG_STDERR="0", ERGON_DISABLE_SCHEDULER="1", ERGON_SETUP_CODE=SETUP_CODE, **(extra or {}))
+        env = {**dict(os.environ, ERGON_DATA_DIR=data, ERGON_MODEL_BASE_URL=BASE, ERGON_MODEL_ID=MODEL, ERGON_MODEL_API_KEY=key,
+                      ERGON_NO_AUTO_MODEL="1", ERGON_LOG_STDERR="0", ERGON_DISABLE_SCHEDULER="1", ERGON_SETUP_CODE=SETUP_CODE), **(extra or {})}
         self.log = open(os.path.join(data, "..", "server.log"), "ab")
         self.proc = subprocess.Popen([binary, "--no-open", "--host", "127.0.0.1", "--port", str(self.port), "--data", data],
                                      env=env, stdout=self.log, stderr=self.log, start_new_session=True)
