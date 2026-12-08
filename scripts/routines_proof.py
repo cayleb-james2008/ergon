@@ -58,8 +58,12 @@ def mine(rs):
     return [r for r in rs if not r.get("company")]
 
 
-def ask(thread, text):
-    st, js = c.req("POST", "/api/chat", {"thread_id": thread, "message": text}, timeout=300)
+def ask(text):
+    """One ask in a fresh chat; returns the assistant's words (and says so when the chat call itself failed)."""
+    _, th = c.req("POST", "/api/threads", {})
+    st, js = c.req("POST", "/api/chat", {"thread_id": th.get("id", "main"), "message": text}, timeout=300)
+    if st != 200:
+        print(f"[chat answered {st}] {str(js)[:300]}")
     msgs = js.get("messages", []) if isinstance(js, dict) else []
     at = max((k for k, m in enumerate(msgs) if m.get("role") == "user" and m.get("content") == text), default=-1)
     return "\n".join(str(m.get("content", "")) for m in msgs[at + 1:] if m.get("role") == "assistant")
@@ -80,7 +84,7 @@ try:
         if args.only and i != args.only:
             continue
         before = {r["id"] for r in mine(routines())}
-        reply = ask(f"proof-{i}", text)
+        reply = ask(text)
         new = [r for r in mine(routines()) if r["id"] not in before]
         one = len(new) == 1 and new[0].get("enabled", True)
         right = one and bool(re.search(want, label(new[0])))
@@ -96,23 +100,23 @@ try:
             controls.append({"control": name, "ok": bool(cond), "detail": detail})
             print(f"\n--- {name}: {'ok' if cond else 'NEEDS WORK'}\n{detail}")
 
-        reply = ask("proof-list", "what do I have scheduled right now?")
+        reply = ask("what do I have scheduled right now?")
         check("list shows personal and company jobs", re.search(r"brief", reply, re.I) and re.search(r"access", reply, re.I) and len(mine(routines())) and re.search(r"delivery|stock|notes|orders|inbox|quotes", reply, re.I), reply[:600])
 
-        reply = ask("proof-pause", "pause the morning brief")
+        reply = ask("pause the morning brief")
         job = {r["id"]: r for r in routines()}.get("tpl-brief", {})
         check("morning brief paused", job.get("enabled") is False, f"{reply[:300]} | enabled={job.get('enabled')}")
 
-        reply = ask("proof-resume", "ok turn the morning brief back on")
+        reply = ask("ok turn the morning brief back on")
         job = {r["id"]: r for r in routines()}.get("tpl-brief", {})
         check("morning brief back on", job.get("enabled") is True, f"{reply[:300]} | enabled={job.get('enabled')}")
 
-        reply = ask("proof-retime", "move the weekly access review to Fridays at 9am")
+        reply = ask("move the weekly access review to Fridays at 9am")
         job = {r["id"]: r for r in routines()}.get("tpl-access-review", {})
         check("access review moved", re.search(r"^weekly fri( 09:00)?$", label(job)) and job.get("enabled", True), f"{reply[:300]} | schedule={label(job)}")
 
         before = mine(routines())
-        reply = ask("proof-stop", "forget the Friday delivery summary reminder, I don't need it anymore")
+        reply = ask("forget the Friday delivery summary reminder, I don't need it anymore")
         after = mine(routines())
         gone = [r for r in before if r["id"] not in {x["id"] for x in after}]
         check("one of mine stopped", len(gone) == 1 and "fri" in label(gone[0]), f"{reply[:300]} | removed={[(r.get('name'), label(r)) for r in gone]}")
