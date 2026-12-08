@@ -2104,6 +2104,15 @@ pub fn execute_tool_full(
             lib.save(&ctx.root_data_dir);
             Ok(format!("shared helper '{}' (id {}, v{}) with the company library — every agent can now draw on it", item.name, item.id, item.version))
         }
+        "by_hand_time" => {
+            let id = args["tool"].as_str().ok_or("by_hand_time needs args.tool")?;
+            let minutes = crate::improve::measured::minutes_arg(&args["minutes"]).ok_or("by_hand_time needs args.minutes: a number between 1 and 1440")?;
+            if !ctx.library.lock().unwrap().get(id).is_some_and(|i| i.kind == "tool" && !i.builtin) {
+                return Err(format!("no tool '{id}' in the library"));
+            }
+            crate::improve::measured::set_mine(&crate::improve::cfg_in(&ctx.root_data_dir), id, minutes, &ctx.person_id);
+            Ok(format!("noted: {minutes} minutes by hand for {id}; its runs now count toward the time saved"))
+        }
         "goal_progress" => {
             let id = args["goal_id"].as_str().ok_or("goal_progress needs args.goal_id")?;
             let g = crate::goal_loops::note_goal(&cfg.data_dir, id, args["note"].as_str().unwrap_or(""), args["done"].as_bool() == Some(true))?;
@@ -2282,7 +2291,7 @@ pub fn execute_tool_full(
             )
             .map_err(|e| format!("{e}{BUILD_RETRY}"))?;
             // How long the work takes by hand, as the person said: what later runs are measured against.
-            if let Some(minutes) = args["by_hand_minutes"].as_f64().or_else(|| args["by_hand_minutes"].as_str().and_then(|m| m.trim().parse().ok())) {
+            if let Some(minutes) = crate::improve::measured::minutes_arg(&args["by_hand_minutes"]) {
                 crate::improve::measured::set_by_hand(&crate::improve::cfg_in(&ctx.root_data_dir), &crate::library::item_id(&pkg.name), minutes, &ctx.person_id);
             }
             let tried_note = tried.as_ref().map(|(n, _, a)| format!(" {n}.{a}")).unwrap_or_default();
