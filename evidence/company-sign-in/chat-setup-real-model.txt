@@ -1,0 +1,54 @@
+Company sign-in: the real AI sets it up by chat, then people sign in on a real Keycloak
+=======================================================================================
+Run: GitHub Actions "sso-proof", job "Company sign-in on a real Keycloak", 8 Dec 2026 03:02-03:16 UTC,
+branch claude/project-thread-utkrh8 (https://github.com/cayleb-james2008/ergon/actions/runs/47975634430).
+Model: DeepSeek V4.1 Flash only (no backup). Keycloak 26.4 in Docker, Chromium driving Keycloak's own pages.
+Result: Keycloak half 14/14; real-AI chat half 3/3 repetitions passed every step, 0 extra nudges.
+Slow part: the AI replies took 1 to 3 minutes each (the shared key was busy); that is the AI, not sign-in.
+Copied unchanged from the job log (one line per check; text in brackets is the model's reply, cut short):
+
+PASS  Ergon takes the company provider's settings  ({"issuer":"http://127.0.0.1:8081/realms/acme","role_map":{"ergon-admins":"admin","ergon-office":"office"}})
+PASS  The sign-in page shows the company button and keeps the password form behind a link
+PASS  MFA: the provider will not let a wrong one-time code through, and Ergon has no session
+PASS  The right code signs the person in, as an administrator by the provider's group  ({"role":"admin","method":"oidc"})
+PASS  Rita's existing account was matched by her confirmed company email (no second account)  (rita)
+PASS  Her old password no longer works once she signs in through the company  (status 401)
+PASS  A person in the office group signs in with the office role and a new account  ({"role":"office","username":"olivia"})
+PASS  A person in no group signs in as a team member  (member)
+PASS  Added to the office group at the provider, the next sign-in follows  (office)
+PASS  An unconfirmed email is refused with a plain sentence on Ergon's sign-in page
+PASS  And no account was made for it
+PASS  Leo signs in
+PASS  Leo is signed out of Ergon after being turned off at the provider (1.1 s with a 3 s check; 5 minutes by default)  (1.1s)
+PASS  The provider will not sign Leo in again
+
+14/14 checks passed
+PASS  rep 1: the agent gives the setup steps (return address and what to send back)  (Company sign-in is off today (everyone still uses separate passwords), and nothing switches over until you approve a checklist — so here's the Keycloak side, ab)
+PASS  rep 1: one approval card is waiting  (0 extra nudge(s))
+PASS  rep 1: the card holds the right provider, client, roles and account rule  ({"issuer":"http://127.0.0.1:8081/realms/acme","client_id":"ergon","roles":{"ergon-admins":"admin","ergon-office":"office"},"domains":["acme.test"]})
+PASS  rep 1: the secret is not on the card
+PASS  rep 1: nothing is on until the yes
+PASS  rep 1: one yes turns it on  ({"decision":{"hold":false,"id":"d1796699343382-0","kind":"it_change","outcome":"Done.\n✓ Turned on company sign-in with )
+PASS  rep 1: the saved settings are the ones asked for  ({"issuer":"http://127.0.0.1:8081/realms/acme","role_claim":"groups"})
+PASS  rep 1: alice signs in through Keycloak's own pages and is the administrator  ({"role":"admin","username":"rita"})
+PASS  rep 1: olivia signs in and gets the office role  (office)
+PASS  rep 2: the agent gives the setup steps (return address and what to send back)  (Company sign-in is off right now, so nobody's access changes until you finish the Keycloak setup and approve the switch. The whole thing takes about five minute)
+PASS  rep 2: one approval card is waiting  (0 extra nudge(s))
+PASS  rep 2: the card holds the right provider, client, roles and account rule  ({"issuer":"http://127.0.0.1:8081/realms/acme","client_id":"ergon","roles":{"ergon-admins":"admin","ergon-office":"office"},"domains":["acme.test"]})
+PASS  rep 2: the secret is not on the card
+PASS  rep 2: nothing is on until the yes
+PASS  rep 2: one yes turns it on  ({"decision":{"hold":false,"id":"d1796699467816-0","kind":"it_change","outcome":"Done.\n✓ Turned on company sign-in with )
+PASS  rep 2: the saved settings are the ones asked for  ({"issuer":"http://127.0.0.1:8081/realms/acme","role_claim":"groups"})
+PASS  rep 2: alice signs in through Keycloak's own pages and is the administrator  ({"role":"admin","username":"rita"})
+PASS  rep 2: olivia signs in and gets the office role  (office)
+PASS  rep 3: the agent gives the setup steps (return address and what to send back)  (Here's the Keycloak setup, start to finish. You do about five minutes in the Keycloak admin console; then I wire Ergon to it and you approve a plain checklist b)
+PASS  rep 3: one approval card is waiting  (0 extra nudge(s))
+PASS  rep 3: the card holds the right provider, client, roles and account rule  ({"issuer":"http://127.0.0.1:8081/realms/acme","client_id":"ergon","roles":{"ergon-admins":"admin","ergon-office":"office"},"domains":["acme.test"]})
+PASS  rep 3: the secret is not on the card
+PASS  rep 3: nothing is on until the yes
+PASS  rep 3: one yes turns it on  ({"decision":{"hold":false,"id":"d1796699716590-0","kind":"it_change","outcome":"Done.\n✓ Turned on company sign-in with )
+PASS  rep 3: the saved settings are the ones asked for  ({"issuer":"http://127.0.0.1:8081/realms/acme","role_claim":"groups"})
+PASS  rep 3: alice signs in through Keycloak's own pages and is the administrator  ({"role":"admin","username":"rita"})
+PASS  rep 3: olivia signs in and gets the office role  (office)
+
+3/3 repetitions passed every step (deepseek-v4.1-flash)
