@@ -41,6 +41,11 @@ pub fn may_open_with(arg: &str) -> bool {
         && !super::is_sensitive_fs_path(std::path::Path::new(arg))
 }
 
+/// One web address and nothing else: not a search, not two lines.
+pub fn is_web_address(text: &str) -> bool {
+    (text.starts_with("http://") || text.starts_with("https://")) && !text.contains(char::is_whitespace)
+}
+
 /// Why a window or program is closed to the agent, if it is.
 pub fn closed(title: &str, app: &str) -> Option<&'static str> {
     let stem = app.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
@@ -127,6 +132,8 @@ mod tests {
             assert!(!may_open_with(bad), "{bad}");
         }
         assert!(closed("", "python.exe").is_some());
+        assert!(is_web_address("https://example.com/a?b=1"));
+        assert!(!is_web_address("how to pay https://x") && !is_web_address("https://x\n"));
     }
 
     #[test]
