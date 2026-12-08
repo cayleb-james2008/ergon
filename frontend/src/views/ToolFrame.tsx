@@ -7,7 +7,7 @@ const DeskView = lazy(() => import("@/views/DeskView").then((m) => ({ default: m
 /** The office desk is a company app that ships in a company's preset, not part of every Ergon: its address is "/ergon/office-desk". */
 function OfficeDesk() {
   const [admin, setAdmin] = useState(false);
-  useEffect(() => void call<{ user?: { role?: string } }>("/api/auth/me").then((r) => setAdmin(r.ok && r.data.user?.role === "admin")), []);
+  useEffect(() => void call<{ local_admin?: boolean; user?: { role?: string } | null }>("/api/auth/me").then((r) => setAdmin(r.ok && (r.data.user?.role === "admin" || r.data.local_admin === true))), []);
   return (
     <div className="h-full min-h-0 overflow-y-auto p-3">
       <Suspense fallback={null}><DeskView isAdmin={admin} /></Suspense>
@@ -59,7 +59,7 @@ function AppFrame({ name, url, slug, className }: { name: string; url: string; s
 /** A company app shown inside Ergon, with Ergon's look added when the page can be read. */
 export function ToolFrame({ name, url, className }: { name: string; url: string; className?: string }) {
   const tool = useStyledTool(url);
-  if (url === "/ergon/office-desk") return /preview$/.test(name) ? null : <div className={className}><OfficeDesk /></div>;
+  if (url === "/ergon/office-desk") return <div className={className}><OfficeDesk /></div>;
   const app = APP_PAGE.exec(url);
   if (app) return <AppFrame name={name} url={url} slug={app[1]} className={className} />;
   if (!tool.ready) return null;

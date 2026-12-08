@@ -412,6 +412,18 @@ pub fn setup_wizard_card_for_plugin(
     }
 
     let spec = spec?;
+    if let Some(fields) = crate::app_connect::wizard_fields(&person_cfg.data_dir, pid) {
+        return Some(UiCard::SetupWizardCard {
+            id: next_card_id("setup"),
+            plugin_id: pid.to_string(),
+            app_name: scrub_user_text(&app_name),
+            auth_kind: "api_key".to_string(),
+            oauth_start_url: None,
+            fields,
+            status: "pending".to_string(),
+            connected_label: None,
+        });
+    }
     let auth_kind = if spec.local_ready {
         "local_cli".to_string()
     } else {

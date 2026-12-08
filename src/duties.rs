@@ -17,6 +17,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
+pub mod promises;
+
 const DAY_MS: u64 = 86_400_000;
 const CHECK_EVERY: u64 = 60 * 60_000;
 /// A morning brief never pings anyone before this hour, on the server's clock.
@@ -373,6 +375,11 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
         if made > 0 {
             ran.push("followups");
         }
+    }
+
+    // Promises people made to customers in their sent mail: nudged the day before they are due, a manager told when one is missed.
+    if promises::run(ctx, now, &mut notify) > 0 {
+        ran.push("promises");
     }
 
     // The brief: once a day per person, only when there is something to say.

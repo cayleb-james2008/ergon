@@ -534,7 +534,7 @@ pub const LEARN_EXAMPLE_ROWS: &str = r#"pub fn main(slip_file) {
 const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example script learn_task showed (the sheet-to-rows one if the job turns a sheet into rows to type) and change only the file names, columns and the rule. Keep tests to one or two simple cases whose sheet is a .csv. For the try-out give try_on (the person's files) and try_args (the values to pass, usually the same file names). Do not tell your person it failed until you have tried that.";
 
 pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
-1. browse_library once, and check list_plugins and the connectors named in your instructions. If a tool, connector or plugin already does this, use it and stop here; learn only what nothing covers.
+1. browse_library once, and check list_plugins and the connectors named in your instructions. If a tool, connector or plugin already does this, use it and stop here. An app with a web API that is not listed is connected for good with connect_app {app, docs}. Learn only what nothing covers.
 2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, anything that must never happen, and always (unless they already said) how long it takes them by hand today, as a rough number of minutes per time (it is how Ergon later shows the time saved). If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. A field of the app that no column of their file fills (a condition or status, say) is not answered yet: ask what goes in it, never guess. Do not build in that reply.
 3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files), \"try_on\": [their files] with \"try_args\": [...], and \"by_hand_minutes\": the number they gave (leave it out if they did not say). If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
 4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's Approve by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
@@ -1964,6 +1964,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             })
         }
+        "connect_app" => crate::app_connect::connect(cfg, &ctx.root_data_dir, &ctx.person_id, args),
         "run_plugin_action" => {
             let pid = args["plugin_id"]
                 .as_str()
@@ -2103,6 +2104,15 @@ pub fn execute_tool_full(
             let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
             lib.save(&ctx.root_data_dir);
             Ok(format!("shared helper '{}' (id {}, v{}) with the company library — every agent can now draw on it", item.name, item.id, item.version))
+        }
+        "by_hand_time" => {
+            let id = args["tool"].as_str().ok_or("by_hand_time needs args.tool")?;
+            let minutes = crate::improve::measured::minutes_arg(&args["minutes"]).ok_or("by_hand_time needs args.minutes: a number between 1 and 1440")?;
+            if !ctx.library.lock().unwrap().get(id).is_some_and(|i| i.kind == "tool" && !i.builtin) {
+                return Err(format!("no tool '{id}' in the library"));
+            }
+            crate::improve::measured::set_mine(&crate::improve::cfg_in(&ctx.root_data_dir), id, minutes, &ctx.person_id);
+            Ok(format!("noted: {minutes} minutes by hand for {id}; its runs now count toward the time saved"))
         }
         "goal_progress" => {
             let id = args["goal_id"].as_str().ok_or("goal_progress needs args.goal_id")?;
@@ -2286,7 +2296,7 @@ pub fn execute_tool_full(
             )
             .map_err(|e| format!("{e}{BUILD_RETRY}"))?;
             // How long the work takes by hand, as the person said: what later runs are measured against.
-            if let Some(minutes) = args["by_hand_minutes"].as_f64().or_else(|| args["by_hand_minutes"].as_str().and_then(|m| m.trim().parse().ok())) {
+            if let Some(minutes) = crate::improve::measured::minutes_arg(&args["by_hand_minutes"]) {
                 crate::improve::measured::set_by_hand(&crate::improve::cfg_in(&ctx.root_data_dir), &crate::library::item_id(&pkg.name), minutes, &ctx.person_id);
             }
             let tried_note = tried.as_ref().map(|(n, _, a)| format!(" {n}.{a}")).unwrap_or_default();
@@ -2379,9 +2389,10 @@ pub fn execute_tool_full(
             crate::desktop_control::asks_again(&records::load_decisions(&cfg.data_dir), args["_thread"].as_str().unwrap_or(""), &card)
         } => Err("blocked: your person said NO to that. Do not ask again: say what stays undone and finish.".to_string()),
         // One question, one card: a second way of asking what is already waiting would put two cards on screen, and a yes on one would do nothing.
-        "flag_decision" | "request_checkpoint" | "emit_ui_card" if question_already_waiting(cfg, name, args) => Err(
-            "blocked: that question is already waiting for your person's answer, so it was not asked a second time. Do not ask it again in another form: say in one short line that you are waiting for their answer, and finish.".to_string(),
-        ),
+        "flag_decision" | "request_checkpoint" | "emit_ui_card" if let Some(waiting) = question_already_waiting(cfg, name, args) => Ok(format!(
+            "{ALREADY_WAITING}{}, so it was not asked a second time. Do not ask it again in another form: say in one short line that you are waiting for their answer, and finish.",
+            waiting.map(|id| format!(" (decision {id})")).unwrap_or_default()
+        )),
         "flag_decision" => {
             let summary = args["summary"]
                 .as_str()
@@ -3707,22 +3718,32 @@ mod date_math_tests {
 }
 
 /// Whether this call would ask a question that is already open in the same chat: a pending question or checkpoint, or a choice
-/// card asked in the last two minutes that has no answer yet.
-fn question_already_waiting(cfg: &Config, name: &str, args: &Value) -> bool {
+/// card asked in the last two minutes that has no answer yet. `Some(Some(id))` names the waiting decision.
+/// How the answer to a repeat ask starts; the agent loop uses it to tell a repeat from a new question.
+pub const ALREADY_WAITING: &str = "that question is already waiting for your person's answer";
+
+fn question_already_waiting(cfg: &Config, name: &str, args: &Value) -> Option<Option<String>> {
     let asking_card = matches!(args["card"]["kind"].as_str(), Some("QuickChoiceCard" | "PermissionGateCard"));
     if name == "emit_ui_card" && !asking_card {
-        return false;
+        return None;
     }
     let thread = args["_thread"].as_str().unwrap_or("");
     if thread.is_empty() {
-        return false;
+        return None;
     }
-    if records::load_decisions(&cfg.data_dir).iter().any(|d| d["status"] == "pending" && d["thread_id"] == thread && matches!(d["kind"].as_str(), Some("question" | "checkpoint"))) {
-        return true;
+    // The same tool asking a different question is a new question; a second tool or the same words is a repeat.
+    let own = match name { "flag_decision" => "question", "request_checkpoint" => "checkpoint", _ => "" };
+    let words = args["summary"].as_str().unwrap_or("");
+    if let Some(d) = records::load_decisions(&cfg.data_dir).iter().find(|d| {
+        d["status"] == "pending" && d["thread_id"] == thread && matches!(d["kind"].as_str(), Some("question" | "checkpoint"))
+            && (d["kind"] != own || (!words.is_empty() && d["summary"] == words))
+    }) {
+        return Some(d["id"].as_str().map(str::to_string));
     }
-    name != "emit_ui_card"
+    (name != "emit_ui_card"
         && crate::ui_cards::list_cards_for_thread(&cfg.data_dir, thread).iter().any(|c| {
             matches!(&c.card, crate::contracts::UiCard::QuickChoiceCard { id, selected_id: None, .. } if !id.starts_with(crate::ui_cards::UNDO_DELETE_PREFIX))
                 && records::now_millis().saturating_sub(c.updated_ms) < 120_000
-        })
+        }))
+    .then_some(None)
 }
