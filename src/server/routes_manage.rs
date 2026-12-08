@@ -676,7 +676,7 @@ pub fn try_route_manage(
                 return Some(respond_err(stream, 403, "forbidden: admin role required"));
             }
             let library = state.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library };
+            let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library, updater: Some(state.updater.clone()), tell: None };
             respond_json(stream, 200, &it_desk::status(&ctx))
         }
         // The People page asks for a joiner, leaver or restore: the same frozen checklist and single
@@ -687,7 +687,7 @@ pub fn try_route_manage(
             }
             let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             let library = state.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library };
+            let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library, updater: Some(state.updater.clone()), tell: None };
             match it_desk::request(&ctx, &person.id, &root_cfg.person_config(person).data_dir, &body, "") {
                 Ok(v) => respond_json(stream, 200, &v),
                 Err(e) => respond_err(stream, 400, &e),

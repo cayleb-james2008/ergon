@@ -201,6 +201,12 @@ fn update_check(u: &Value) -> Value {
     if let Some(v) = u["staged"].as_str() {
         return check("update", "Updates", "warn", "Restart needed", format!("Version {v} is installed and starts on the next restart. Running {cur}."));
     }
+    if let Some(line) = u["held"]["line"].as_str() {
+        return check("update", "Updates", "warn", "Held back", format!("{line} Running {cur}."));
+    }
+    if let Some(c) = u["checking"].as_object() {
+        return check("update", "Updates", "ok", "Trying a new version", format!("Trying version {} on {} of your recent tasks. Running {cur}.", u["latest"].as_str().unwrap_or("?"), c["of"]));
+    }
     if u["ai_check"]["passed"] == false {
         let on = u["ai_check"]["at"].as_str().and_then(|a| a.get(..10)).unwrap_or("?");
         let wait = if u["available"] == true { " Hold off on updating until a newer version passes." } else { "" };
@@ -511,6 +517,10 @@ mod tests {
     fn updates_report_rollback_and_availability() {
         assert_eq!(update_check(&json!({"current": "1", "undone": "2"}))["status"], "warn");
         assert_eq!(update_check(&json!({"current": "1", "available": true, "latest": "2"}))["big"], "Available");
+        let held = update_check(&json!({"current": "1", "available": true, "latest": "2", "held": {"version": "2", "line": "2 of 20 recent tasks got worse: quotes. Version 2 was not installed."}}));
+        assert_eq!((held["big"].as_str(), held["status"].as_str()), (Some("Held back"), Some("warn")));
+        assert!(held["detail"].as_str().unwrap_or("").starts_with("2 of 20 recent tasks got worse"), "{held}");
+        assert_eq!(update_check(&json!({"current": "1", "available": true, "latest": "2", "checking": {"done": 3, "of": 20}}))["big"], "Trying a new version");
         assert_eq!(update_check(&json!({"current": "1"}))["status"], "ok");
     }
 

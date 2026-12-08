@@ -4150,8 +4150,19 @@ fn stop_ends_a_run_that_is_waiting_on_a_busy_model() {
         use std::io::{Read, Write};
         for conn in listener.incoming().flatten() {
             let mut conn = conn;
+            // Read the whole request first: closing with part of it unread resets the connection on a loaded runner.
+            let mut got = Vec::new();
             let mut buf = [0u8; 8192];
-            let _ = conn.read(&mut buf);
+            let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            loop {
+                let Ok(n) = conn.read(&mut buf) else { break };
+                if n == 0 { break; }
+                got.extend_from_slice(&buf[..n]);
+                let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                let len = head.lines().find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                if got.len() >= end + 4 + len { break; }
+            }
             seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _ = conn.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy");
         }
