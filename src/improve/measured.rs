@@ -26,7 +26,7 @@ pub fn set_by_hand(root: &Config, tool: &str, minutes: f64, person: &str) {
     if !(1.0..=1440.0).contains(&minutes) {
         return;
     }
-    locked(|| {
+    locked(root, || {
         let mut m = load(root);
         m["by_hand"][tool] = json!({"minutes": minutes, "by": person, "ts": now_millis()});
         write(root, "measured.json", &m);
@@ -35,7 +35,7 @@ pub fn set_by_hand(root: &Config, tool: &str, minutes: f64, person: &str) {
 
 /// A finished run of a tool whose by-hand time is known (nothing is kept for any other tool). `secs` is how long it took, not counting a wait for a yes.
 pub fn ran(root: &Config, tool: &str, person: &str, thread: &str, secs: f64) {
-    locked(|| {
+    locked(root, || {
         let mut m = load(root);
         let Some(by_hand) = m["by_hand"][tool]["minutes"].as_f64() else { return };
         let now = now_millis();
@@ -54,7 +54,7 @@ pub fn card_settled(root: &Config, card: &Value, approved: bool) {
     if thread.is_empty() || raised == 0 {
         return;
     }
-    locked(|| {
+    locked(root, || {
         let mut m = load(root);
         if m["by_hand"].as_object().is_none_or(|o| o.is_empty()) {
             return;
