@@ -123,7 +123,7 @@ SCENARIOS = [
               "register-{d}.csv is today's export. Same thing as yesterday: sales per category, saved as sales-by-category-{d}.csv (category,total).",
               "Can you do the category totals for register-{d}.csv again? Save it as sales-by-category-{d}.csv, columns category,total."],
      "fresh_ask": "Category totals for register-{d}.csv please, the usual. Save it as sales-by-category-{d}.csv.",
-     "count_re": r"(\d+)\s+(?:register\s+)?(?:lines|rows|entries|sales)"},
+     "count_re": r"(\d+)\s+(?:register\s+)?(?:line items?|lines?|rows?|entries|sales|transactions)"},
     {"name": "reorder list", "who": "sam", "role": "office", "make": stock, "ok": stock_ok,
      "days": ["2026-11-10", "2026-11-17", "2026-11-24"], "fresh": "2026-12-01",
      "file": "stock-{d}.csv", "out": "reorder-{d}.csv",
