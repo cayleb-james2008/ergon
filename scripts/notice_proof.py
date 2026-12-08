@@ -269,6 +269,11 @@ def read(path):
 
 # --- The run ----------------------------------------------------------------
 
+def ran_tool(ids, steps):
+    """A step that is the tool itself answering, not the tool being installed, looked up or refused."""
+    return any(x.startswith(f"Tool: {i}\n") and not x.split("\n", 1)[1].startswith("error") for i in ids for x in steps)
+
+
 def run(box, only):
     rng = random.Random(7)
     checks, notes, files = {}, [], {}
@@ -343,7 +348,7 @@ def run(box, only):
         ws = box.workspace(s["who"])
         st, said, steps = box.chat(s["who"], s["fresh_ask"].format(d=d))
         out = read(os.path.join(ws, s["out"].format(d=d)))
-        used = any(i in x for i in new_ids for x in steps)
+        used = ran_tool(new_ids, steps)
         checks[f"{s['name']}: next time it ran the tool, and the numbers match"] = st == 200 and used and s["ok"](out, files[(s["name"], d)])
         if s.get("count_re"):  # a number the reply states about the file must be the file's
             m = re.search(s["count_re"], said)
@@ -355,7 +360,7 @@ def run(box, only):
         write_csv(os.path.join(ws, s["file"].format(d=d)), files[(s["name"], d)])
         st, said, steps = box.chat("dana", s["fresh_ask"].format(d=d))
         out = read(os.path.join(ws, s["out"].format(d=d)))
-        checks["a coworker's agent used the shared tool and got the right numbers"] = st == 200 and any(i in x for i in new_ids for x in steps) and s["ok"](out, files[(s["name"], d)])
+        checks["a coworker's agent used the shared tool and got the right numbers"] = st == 200 and ran_tool(new_ids, steps) and s["ok"](out, files[(s["name"], d)])
         notes.append(f"### coworker\n\nSteps: {steps}")
     return checks, notes
 

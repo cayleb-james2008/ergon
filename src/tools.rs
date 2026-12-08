@@ -1870,6 +1870,15 @@ pub fn execute_tool_full(
     args: &Value,
 ) -> Result<String, String> {
     match name {
+        // A coworker's tool is called by its own name; an agent that tries it as a connector is told so, not left to give up on it.
+        "invoke_connector"
+            if args["connector_id"].as_str().map(str::trim).is_some_and(|id| {
+                crate::connectors::load_connector_kind(&cfg.data_dir, id).is_none() && ctx.library.lock().unwrap().get(id).is_some_and(|i| matches!(i.kind.as_str(), "tool" | "skill"))
+            }) =>
+        {
+            let id = args["connector_id"].as_str().unwrap_or("").trim();
+            Err(format!("'{id}' is a tool in your suite, not an outbound connector: call it by its own name, {id}, with its own arguments."))
+        }
         "list_plugins" => {
             let suite_filter = args["suite"].as_str().map(str::trim).unwrap_or("");
             let query = args["query"].as_str().map(str::trim).unwrap_or("").to_ascii_lowercase();
