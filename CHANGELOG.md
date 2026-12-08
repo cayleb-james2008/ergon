@@ -30,6 +30,7 @@ itself from the newest release (see README, "Versions and updates").
 - **Stop sticks to what you stopped**: its note no longer lands under your next message, so your agent drops the right request.
 - **Library cards** no longer show a half-cut line under an app's description.
 - **A job that ends in an error says why.** Your question stays in the chat with the reason in plain words, instead of being taken off the screen with "I couldn't reach my AI" and advice to send it all again.
+- **A job that runs out of steps names the files it saved**, so you can open them or ask to carry on.
 - **New chat is ready to type in**: the cursor lands in the message box, so typing no longer presses the button and piles up empty chats.
 - **Stop ends the run at once.** A run waiting out a busy or unreachable AI service (retries, pauses, the queue) now stops the moment you press Stop, and ends as stopped instead of "could not reach the AI".
 - **File names in answers** no longer show stray backtick marks.

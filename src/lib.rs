@@ -4840,16 +4840,34 @@ fn run_loop(
         }
     }
     improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[last_tool.as_str()]);
-    Err(format!(
-        "I worked on this for {} steps without finishing. What I have so far is saved. Ask me to carry on, or give me one part of it at a time.",
-        if *budget >= total_budget_cap { total_budget_cap } else { step_cap }
-    ))
+    Err(out_of_steps(if *budget >= total_budget_cap { total_budget_cap } else { step_cap }, &ledger.written))
+}
+
+/// " Saved so far: a.md, b.csv." so a run that ends early says where its work is, or nothing.
+fn saved_so_far(written: &[String]) -> String {
+    if written.is_empty() { String::new() } else { format!(" Saved so far: {}.", written.join(", ")) }
+}
+
+fn out_of_steps(steps: usize, written: &[String]) -> String {
+    let saved = saved_so_far(written);
+    let saved = if saved.is_empty() { " What I have so far is saved." } else { &saved };
+    format!("I worked on this for {steps} steps without finishing.{saved} Ask me to carry on, or give me one part of it at a time.")
+}
+
+#[cfg(test)]
+mod out_of_steps_tests {
+    #[test]
+    fn the_step_limit_message_names_what_was_saved() {
+        let said = super::out_of_steps(48, &["drafts.md".into(), "list.csv".into()]);
+        assert!(said.contains("48 steps without finishing. Saved so far: drafts.md, list.csv."), "{said}");
+        assert!(super::out_of_steps(8, &[]).contains("without finishing. What I have so far is saved."));
+    }
 }
 
 /// What the person reads when a run is ended for repeating itself: what was tried, what came back, and a question.
 fn stuck_reply(tool: &str, args: &Value, ok: bool, result_text: &str, times: usize, written: &[String]) -> String {
     let step = build_friendly_thought_text(tool, args, None);
-    let saved = if written.is_empty() { String::new() } else { format!(" Saved so far: {}.", written.join(", ")) };
+    let saved = saved_so_far(written);
     if ok {
         return format!("{STUCK_PREFIX} {step} gave the same answer {times} times.{saved} Can you tell me where else to look, or should I check again later?");
     }
