@@ -24,6 +24,7 @@ itself from the newest release (see README, "Versions and updates").
 - **"No training" is something an administrator confirms.** Box Health shows "AI provider privacy" amber until an administrator presses "Data training is off" or asks the agent, which makes one yes card (it asks again after a year or when the service changes). "Zero Data Retention" in the routing policy only counts once that is confirmed.
 
 ### Fixed
+- **A card the agent made without every field no longer drops the whole request.** When the agent drew an approval, setup, file, table, progress or help card and left out a choice field (risk level, status, kind, format), the server crashed that request and the chat got no answer at all; the card now takes its usual value. Found by the real-model data-rules run.
 - **IT-desk requests read clean in chat.** The approval for a people change or update shows its own question and checklist, as it does on Today, instead of the tool's internal note.
 - **An answer written before any lookup is shown once checked.** A first reply with nothing behind it appears when the server's check passes, not as it is being written, so an invented table can never flash on screen.
 - **A made-up draft reply never stays on screen.** When Ergon turns down a reply it had started to show (nothing behind it, or a file that doesn't exist), the draft is taken off the screen at once instead of sitting there as if it were the answer while the AI is busy.
