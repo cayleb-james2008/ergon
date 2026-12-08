@@ -6,9 +6,6 @@ on:
     paths: ['src/**', 'scripts/growth_ideas_proof.py', '.proof/**', '.github/workflows/proof-trial.yml']
 permissions:
   contents: read
-concurrency:
-  group: proof-trial
-  cancel-in-progress: false
 jobs:
   proof:
     if: github.repository == 'cayleb-james2008/ergon'
