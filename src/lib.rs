@@ -2375,6 +2375,8 @@ fn system_prompt_for_session(
         None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
         None => "",
     };
+    // The turn after the agent asked how long a job takes by hand: only chat text carries over, so the answer is pointed out here.
+    let learn_first = format!("{learn_first}{}", thread_id.map(|t| improve::measured::answer_note(&improve::cfg_in(&root_dir), &person_id, t)).unwrap_or_default());
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
@@ -4026,7 +4028,7 @@ fn run_loop(
                 }));
                 continue;
             }
-            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
+            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience_for(cfg, &e) => {
                 // The next step takes this line's place.
                 discard_draft(live, thread_id);
                 publish_thought_delta(
@@ -4851,6 +4853,13 @@ fn run_loop(
         if let Some(nudge) = loop_nudge {
             spotlighted.push_str("\n\n");
             spotlighted.push_str(&nudge);
+        }
+        // A task taught before its by-hand time was asked for: the agent asks this person once, on their next run of it.
+        if ok && live.is_some() && session_tag.is_empty() && ctx.library.lock().unwrap().get(&tool).is_some_and(|i| i.kind == "tool" && !i.builtin) {
+            if let Some(ask) = improve::measured::ask_once(&improve::cfg_in(&ctx.root_data_dir), &tool, &ctx.person_id, thread_id) {
+                spotlighted.push_str("\n\n");
+                spotlighted.push_str(&ask);
+            }
         }
         if let Some(token_economy::Stuck::Warn(times)) = stuck {
             spotlighted.push_str(&format!("\n\nStop repeating this: it has given the same answer {times} times and will not change. Reply done now: say what you tried and what came back, and ask your person one short question or offer the next thing you can do."));
@@ -6216,6 +6225,7 @@ fn run_agent_inner(
         ));
     }
     let mut rollback_events: Vec<Value> = Vec::new();
+    improve::measured::close_asks(&improve::cfg_in(&ctx.root_data_dir), &ctx.person_id, thread_id, records::now_millis().saturating_sub(run_t0.elapsed().as_millis() as u64));
     {
         let mut lib = ctx.library.lock().unwrap();
         if finished_work && !ledger.used_artifacts.is_empty() {
