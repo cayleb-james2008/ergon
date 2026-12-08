@@ -95,12 +95,11 @@ for (let rep = 1; rep <= REPS; rep++) {
     const cfg = (await api("GET", "/api/auth/oidc/config", null, admin)).body;
     step("the saved settings are the ones asked for", cfg.configured === true && cfg.has_client_secret === true && cfg.role_map?.["ergon-admins"] === "admin" && cfg.auto_provision === true, JSON.stringify({ issuer: cfg.issuer, role_claim: cfg.role_claim }));
 
-    // Rep numbers pick different one-time-code time steps so the provider's replay guard does not refuse a repeat.
-    const alice = await signIn(browser, ergon.base, "alice", "alice-pass", { otpSteps: rep % 2 });
+    const alice = await signIn(browser, ergon.base, "alice", "alice-pass");
     const wa = await me(alice.page);
     step("alice signs in through Keycloak's own pages and is the administrator", wa.authenticated === true && wa.user.role === "admin" && wa.user.username === "rita", JSON.stringify({ role: wa.user?.role, username: wa.user?.username }));
     await alice.ctx.close();
-    const olivia = await signIn(browser, ergon.base, "olivia", "olivia-pass", { otpSteps: rep % 2 });
+    const olivia = await signIn(browser, ergon.base, "olivia", "olivia-pass");
     const wo = await me(olivia.page);
     step("olivia signs in and gets the office role", wo.authenticated === true && wo.user.role === "office", wo.user?.role);
     await olivia.ctx.close();

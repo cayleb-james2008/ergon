@@ -63,6 +63,9 @@ fn a_web_apps_route_gets_the_row_only_after_approve() {
     let out = tools::execute_tool(&cfg, "invoke_connector", &args).unwrap();
     assert!(out.contains("parked for your person's approval"), "{out}");
     let id = out.split("decision ").nth(1).unwrap().split(')').next().unwrap().to_string();
+    let card = ergon_rs::records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"] == id.as_str()).unwrap();
+    let said = card["summary"].as_str().unwrap();
+    assert!(said.contains("po PO-7") && said.contains("qty 3"), "the card names the row: {said}");
     // the same row queued again, even with the number written as text, is the same card and the same connector
     let again = json!({"url": format!("http://{app}/api/receive"), "payload": {"po": "PO-7", "qty": "3"}, "_thread": "t1"});
     let again = tools::execute_tool(&cfg, "invoke_connector", &again).unwrap();
