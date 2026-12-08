@@ -6,6 +6,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- **Connect any app from its docs.** Say "connect our ShipStation": the agent reads the app's API docs (an OpenAPI file when there is one, the docs page itself when not), saves the connection, shows one sign-in button for the key (it says where the key is sent), and answers from the app. Reads work at once; anything that changes data appears after one read has worked and always waits for a yes. An administrator's connection is the company's, with everyone signing in with their own key. The key never reaches the chat, logs or the saved connection. One tool, `connect_app`, on top of the existing connectors, so nothing new to learn. Proof: `tests/app_connect.rs`, and the real model on five stand-in apps (bearer key, header key, OAuth client secret, username and password, key in the address; four paging styles): 15 of 15 connected and answered in three runs after a wording fix, every change held until a yes, no key found anywhere (`evidence/connect-apps/`). Not yet: real products, browser pop-up sign-in. See `docs/APP-CONNECT.md`.
 - Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
 
 ## 0.51.6 - 2026-12-07

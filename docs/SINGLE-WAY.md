@@ -30,6 +30,7 @@ Agent tool prompt: 9 fewer lines and about 1,900 fewer bytes than main without t
 | Parallel agents | `delegate`, `spawn_sub_session` family (5 tools), `swarm` family (4 tools) | `delegate` for one job, `swarm` for many; retire sub-sessions (UI routes and prompt block depend on them) |
 | Send email | `invoke_connector work-email-send`, `run_plugin_action` google-gmail/outlook, `desktop_action` | plugin action for the person's own mailbox, connector only for system mail |
 | Act in an app | `run_plugin_action`, `desktop_action`, `run_cli_adapter`, MCP tools | plugin first, then desktop, then CLI |
+| Connect an app with a web API that is not listed | `connect_app {app, docs}`, then `run_plugin_action` `app-<name>` | one door; `build_tool` and `learn_task` are not used for web-API apps. See `docs/APP-CONNECT.md` |
 | Import | `import_records` (already one door; sources are csv, mail, web, db behind it) | no change |
 | Built-in workflows | eight vertical tools (`draft_brief`, `triage_inbox`, ...) overlap `learn_task` output | keep until `learn_task` tools replace them in the library |
 | Settings screens | Simple/More tools mode, work-preference notes vs pinned context vs memory, delegation audit sliders | frontend is owned by other work; merge preferences and pinned notes into one list |

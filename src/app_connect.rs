@@ -282,7 +282,6 @@ fn op_params(doc: &Value, path_item: &Value, op: &Value) -> Vec<Value> {
         }
     }
     body_params(doc, &op["requestBody"]["content"]["application/json"]["schema"], &mut add);
-    drop(add);
     out
 }
 
@@ -509,7 +508,7 @@ fn build(spec: &Value, op: &Value, args: &Value) -> Result<(String, Option<Value
         }
     }
     let url = format!("{}{path}{}", spec["base_url"].as_str().unwrap_or(""), if query.is_empty() { String::new() } else { format!("?{}", query.join("&")) });
-    Ok((url, (!is_read(op) && !body.is_empty()).then(|| Value::Object(body))))
+    Ok((url, (!is_read(op) && !body.is_empty()).then_some(Value::Object(body))))
 }
 
 fn now_ms() -> u64 {
