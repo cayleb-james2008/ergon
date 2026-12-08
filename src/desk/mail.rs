@@ -30,7 +30,7 @@ pub fn set_directory(root: &Config, employees: &Value) -> Result<(), String> {
 
 /// Set what one person handles: their area and the words that mark mail as theirs.
 pub fn set_handles(root: &Config, id: &str, area: &str, duties: &str) -> Result<Value, String> {
-    with_lock(|| {
+    with_lock(root, || {
         let mut dir = directory(root);
         let e = dir.iter_mut().find(|e| s(e, "id") == id).ok_or("that person is not in the company mail directory yet")?;
         e["area"] = json!(area.trim());
@@ -115,7 +115,7 @@ pub fn route(root: &Config, mail: &Mail, hops: i64) -> Result<Value, String> {
         .take(2)
         .map(|(e, _, _)| s(e, "id").to_string())
         .collect();
-    with_lock(|| {
+    with_lock(root, || {
         let mut log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
         let e = json!({
             "id": format!("M-{:04}", log.len() + 1), "ts": records::now_millis(),
@@ -131,7 +131,7 @@ pub fn route(root: &Config, mail: &Mail, hops: i64) -> Result<Value, String> {
 
 /// Hand every message `from` owns to `to`, remembering where it came from. Returns the ids moved.
 pub fn reassign_owner(root: &Config, from: &str, to: &str) -> Result<Vec<String>, String> {
-    with_lock(|| {
+    with_lock(root, || {
         let mut log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
         let mut moved = Vec::new();
         for e in log.iter_mut().filter(|e| s(e, "owner") == from) {
@@ -148,7 +148,7 @@ pub fn reassign_owner(root: &Config, from: &str, to: &str) -> Result<Vec<String>
 
 /// Undo `reassign_owner` for the messages that are still where it put them.
 pub fn restore_owner(root: &Config, ids: &[String], from: &str, to: &str) -> Result<usize, String> {
-    with_lock(|| {
+    with_lock(root, || {
         let mut log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
         let mut back = 0;
         for e in log.iter_mut().filter(|e| ids.iter().any(|i| i == s(e, "id")) && s(e, "owner") == to && s(e, "previous_owner") == from) {

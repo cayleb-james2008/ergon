@@ -14,12 +14,9 @@ pub mod orders;
 use crate::Config;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static DESK_LOCK: Mutex<()> = Mutex::new(());
-
-pub(crate) fn with_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = DESK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+pub(crate) fn with_lock<T>(root: &Config, f: impl FnOnce() -> T) -> T {
+    lock_file!(desk_dir(root));
     f()
 }
 

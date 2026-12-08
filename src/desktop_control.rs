@@ -22,7 +22,6 @@ const DEFAULT_TOKEN_TTL_SECS: u64 = 3600;
 /// Valid 4x4 slate-blue PNG for deterministic simulated screenshots.
 const SIM_PNG_BYTES: &[u8] = desktop_driver::SIM_PNG_BYTES;
 
-static DESKTOP_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn encode_base64(input: &[u8]) -> String {
@@ -625,7 +624,7 @@ impl SessionsStore {
 }
 
 pub fn verify_audit_chain(root_data_dir: &Path) -> (bool, usize) {
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let store = SessionsStore::load(root_data_dir);
     for (i, entry) in store.audit.iter().enumerate() {
         if entry.hash != entry.compute_hash() {
@@ -656,7 +655,7 @@ pub fn record_audit_entry(
     after_snapshot_ref: Option<String>,
     ticket_id: Option<String>,
 ) -> Result<u64, String> {
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let mut store = SessionsStore::load(root_data_dir);
     let seq = store.append_audit(
         actor_person_id,
@@ -727,7 +726,7 @@ pub fn mint_pair_token(
         node_id: None,
     };
 
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let mut store = NodesStore::load(root_data_dir);
     // Prune stale used/expired tokens older than 30 days
     store
@@ -753,7 +752,7 @@ pub fn is_active_pair_token(root_data_dir: &Path, raw_token: &str) -> bool {
     }
     let presented_hash = sha256_hex(raw.as_bytes());
     let now = now_millis();
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let store = NodesStore::load(root_data_dir);
     store.pairing_tokens.iter().any(|t| {
         t.used_ms.is_none()
@@ -793,7 +792,7 @@ pub fn pair_node_with_keys(
     let presented_hash = sha256_hex(raw.as_bytes());
     let now = now_millis();
 
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let mut store = NodesStore::load(root_data_dir);
     let tok_idx = store
         .pairing_tokens
@@ -875,7 +874,7 @@ pub fn pair_node_with_keys(
 }
 
 pub fn register_node_direct(root_data_dir: &Path, node: DesktopNode) -> Result<DesktopNode, String> {
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let mut store = NodesStore::load(root_data_dir);
     if let Some(existing) = store.nodes.iter_mut().find(|n| n.id == node.id) {
         *existing = node.clone();
@@ -894,7 +893,7 @@ pub fn set_node_remote_status(
     lease_holder: Option<String>,
     latency_ms: Option<u64>,
 ) {
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let mut store = NodesStore::load(root_data_dir);
     if let Some(node) = store.nodes.iter_mut().find(|n| n.id == node_id) {
         node.status = status.to_string();
@@ -907,7 +906,7 @@ pub fn set_node_remote_status(
 }
 
 pub fn end_node_sessions(root_data_dir: &Path, node_id: &str) {
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let mut sstore = SessionsStore::load(root_data_dir);
     for s in &mut sstore.sessions {
         if s.node_id == node_id && s.active {
@@ -919,7 +918,7 @@ pub fn end_node_sessions(root_data_dir: &Path, node_id: &str) {
 }
 
 pub fn list_nodes_for(root_data_dir: &Path, person_id: &str, is_admin: bool) -> Vec<DesktopNode> {
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let store = NodesStore::load(root_data_dir);
     store
         .nodes
@@ -929,13 +928,13 @@ pub fn list_nodes_for(root_data_dir: &Path, person_id: &str, is_admin: bool) -> 
 }
 
 pub fn get_node(root_data_dir: &Path, node_id: &str) -> Option<DesktopNode> {
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let store = NodesStore::load(root_data_dir);
     store.nodes.into_iter().find(|n| n.id == node_id)
 }
 
 pub fn get_sessions_and_audit(root_data_dir: &Path) -> Value {
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let store = SessionsStore::load(root_data_dir);
     let mut chain_ok = true;
     for (i, entry) in store.audit.iter().enumerate() {
@@ -1484,7 +1483,7 @@ pub fn execute_desktop_action(
     let args = pc_params.as_ref().unwrap_or(args);
 
     let (idx, node_id, owner, driver, is_admin_remote, use_remote_tunnel) = {
-        let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(nodes_path(root_data_dir));
         let nodes_store = NodesStore::load(root_data_dir);
         let mut sessions_store = SessionsStore::load(root_data_dir);
 
@@ -1578,7 +1577,7 @@ pub fn execute_desktop_action(
             if pc_work || background { PC_WORK_TIMEOUT_MS + 5_000 } else { 10_000 },
         );
         drop(running);
-        let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(nodes_path(root_data_dir));
         let mut nodes_store = NodesStore::load(root_data_dir);
         let mut sessions_store = SessionsStore::load(root_data_dir);
         return match rpc_res {
@@ -1632,7 +1631,7 @@ pub fn execute_desktop_action(
         };
     }
 
-    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(nodes_path(root_data_dir));
     let mut nodes_store = NodesStore::load(root_data_dir);
     let mut sessions_store = SessionsStore::load(root_data_dir);
     let _ = driver;

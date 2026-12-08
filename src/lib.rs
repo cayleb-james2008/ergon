@@ -4828,7 +4828,7 @@ fn run_loop(
             } else {
                 None
             };
-            let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
+            let _ = live_runs::record_step(root, lctx.person_id, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
         if let Some(token_economy::Stuck::Stop(times)) = stuck {
             improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[tool.as_str()]);
@@ -5000,6 +5000,7 @@ pub(crate) static RUNS_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::at
 struct RunGuard {
     live: Option<(LiveRuns, String)>,
     persist_root: Option<PathBuf>,
+    person_id: String,
     run_id: String,
     finished: bool,
 }
@@ -5099,6 +5100,7 @@ impl RunGuard {
         RunGuard {
             live: stored,
             persist_root: persist_root.map(Path::to_path_buf),
+            person_id: live.map(|(_, _, pid)| pid.to_string()).unwrap_or_default(),
             run_id: run_id.to_string(),
             finished: false,
         }
@@ -5118,6 +5120,7 @@ impl RunGuard {
         if let Some(ref root) = self.persist_root {
             let _ = live_runs::record_terminal(
                 root,
+                &self.person_id,
                 &self.run_id,
                 status,
                 written_files,

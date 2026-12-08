@@ -17,13 +17,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static BN_SEQ: AtomicU64 = AtomicU64::new(1);
 static EXP_SEQ: AtomicU64 = AtomicU64::new(1);
-/// Experiments report from parallel runs: one writer at a time, or a report is lost.
-static EXP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn exp_lock() -> std::sync::MutexGuard<'static, ()> {
-    EXP_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 #[derive(Clone, Debug)]
 pub struct GrowthBottleneck {
     pub id: String,
@@ -505,7 +498,7 @@ pub fn create_experiment(
         created_ms: now,
         updated_ms: now,
     };
-    let _g = exp_lock();
+    lock_file!(experiments_path(root_data_dir));
     let mut list = load_experiments(root_data_dir);
     list.push(exp.clone());
     save_experiments(root_data_dir, &list)?;
@@ -518,7 +511,7 @@ pub fn attach_experiment_swarm(
     experiment_id: &str,
     swarm_id: &str,
 ) -> Result<GrowthExperiment, String> {
-    let _g = exp_lock();
+    lock_file!(experiments_path(root_data_dir));
     let mut list = load_experiments(root_data_dir);
     let exp = list
         .iter_mut()
@@ -558,7 +551,7 @@ pub fn record_experiment_outcome(
         }
     }
 
-    let _g = exp_lock();
+    lock_file!(experiments_path(root_data_dir));
     let mut list = load_experiments(root_data_dir);
     // The goal is in a winner's summary so a colleague asking in those words finds it.
     let short = list.iter().find(|e| e.id == experiment_id.trim()).map(|e| shareable_goal(e, &list)).unwrap_or_default();
@@ -1019,7 +1012,7 @@ pub fn run_batch(
         ids.push(exp.id);
     }
     {
-        let _g = exp_lock();
+        lock_file!(experiments_path(root));
         let mut all = load_experiments(root);
         for e in all.iter_mut().filter(|e| ids.contains(&e.id)) {
             e.batch_id = Some(batch_id.clone());
@@ -1074,31 +1067,32 @@ pub fn run_batch(
 
     // Close out: cost from the usage ledger, a verdict for each, one card for the person.
     let ledger = crate::records::load_usage_ledger(&cfg.data_dir);
-    let _g = exp_lock();
-    let mut all = load_experiments(root);
     let mut winner: Option<String> = None;
-    let mut best = 0.0_f64;
     let mut spent = 0.0_f64;
-    for (i, id) in ids.iter().enumerate() {
-        let Some(e) = all.iter_mut().find(|e| &e.id == id) else { continue };
-        e.cost_usd = ledger.iter().filter(|l| l.thread_id == threads[i]).map(|l| l.usage.cost_usd).sum();
-        spent += e.cost_usd;
-        e.verdict = match e.lift_pct {
-            None => "stopped",
-            Some(_) => "reverted",
+    {
+        lock_file!(experiments_path(root));
+        let mut all = load_experiments(root);
+        let mut best = 0.0_f64;
+        for (i, id) in ids.iter().enumerate() {
+            let Some(e) = all.iter_mut().find(|e| &e.id == id) else { continue };
+            e.cost_usd = ledger.iter().filter(|l| l.thread_id == threads[i]).map(|l| l.usage.cost_usd).sum();
+            spent += e.cost_usd;
+            e.verdict = match e.lift_pct {
+                None => "stopped",
+                Some(_) => "reverted",
+            }
+            .to_string();
+            if e.lift_pct.is_some_and(|l| l > best) {
+                best = e.lift_pct.unwrap_or(0.0);
+                winner = Some(id.clone());
+            }
+            e.updated_ms = now_millis();
         }
-        .to_string();
-        if e.lift_pct.is_some_and(|l| l > best) {
-            best = e.lift_pct.unwrap_or(0.0);
-            winner = Some(id.clone());
+        if let Some(w) = all.iter_mut().find(|e| Some(&e.id) == winner.as_ref()) {
+            w.verdict = "proposed".to_string();
         }
-        e.updated_ms = now_millis();
+        save_experiments(root, &all)?;
     }
-    if let Some(w) = all.iter_mut().find(|e| Some(&e.id) == winner.as_ref()) {
-        w.verdict = "proposed".to_string();
-    }
-    save_experiments(root, &all)?;
-    drop(_g);
     let done = experiment_snapshot(root, &ids);
 
     let mut lines = vec![format!(

@@ -11,9 +11,7 @@ use crate::tripwire::now_ms;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static LOCK: Mutex<()> = Mutex::new(());
 pub const MAX_BYTES: usize = 25 * 1024 * 1024;
 
 fn base(root: &Path) -> PathBuf {
@@ -95,7 +93,7 @@ fn row(path: &str, e: &Value) -> Value {
 /// Files this person may see, newest first; `q` filters on the path.
 pub fn list(root: &Path, role: Role, person: &str, q: &str) -> Vec<Value> {
     let q = q.trim().to_lowercase();
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut rows: Vec<Value> = load(root).iter().filter(|(p, e)| can_see(e, role, person) && p.to_lowercase().contains(&q)).map(|(p, e)| row(p, e)).collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r["mtime_ms"].as_u64().unwrap_or(0)));
     rows
@@ -104,7 +102,7 @@ pub fn list(root: &Path, role: Role, person: &str, q: &str) -> Vec<Value> {
 /// The file's bytes and its row, if this person may see it.
 pub fn read(root: &Path, role: Role, person: &str, path: &str) -> Result<(Value, Vec<u8>), String> {
     let path = clean_path(path)?;
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let e = load(root).get(&path).cloned().filter(|e| can_see(e, role, person)).ok_or("no such file in the company files")?;
     let bytes = std::fs::read(base(root).join("files").join(&path)).map_err(|_| "no such file in the company files".to_string())?;
     Ok((row(&path, &e), bytes))
@@ -117,7 +115,7 @@ pub fn write(root: &Path, role: Role, person: &str, path: &str, bytes: &[u8], ro
     if bytes.len() > MAX_BYTES {
         return Err("files over 25 MB cannot be saved to the company files".into());
     }
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut idx = load(root);
     let old = idx.get(&path).cloned();
     if let Some(o) = &old {
@@ -153,7 +151,7 @@ pub fn write(root: &Path, role: Role, person: &str, path: &str, bytes: &[u8], ro
 /// Take a file off the shelf (its last copy stays in the versions folder). Author or admin only.
 pub fn delete(root: &Path, role: Role, person: &str, path: &str) -> Result<(), String> {
     let path = clean_path(path)?;
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut idx = load(root);
     let e = idx.get(&path).filter(|e| can_see(e, role, person)).ok_or("no such file in the company files")?;
     if !can_own(e, role, person) {

@@ -6,6 +6,9 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Changed
+- **No one waits on anyone else's save.** The last 36 process-wide locks (connectors, secret vault, file history, security log, desk, API keys, records, improve and others) are now one lock per file, and the list of running chats is one file per person instead of one shared file rewritten at every step. The first start after the update splits the old file by itself and nothing is lost. At 500 people at once on a 4-core test machine, at a hard pace the box finished 1,956 chats a minute instead of 735 (the same load, no errors, and the box now runs out of processor before it runs out of room), and at a normal pace the slowest 1 in 20 chats took 2.9 s instead of 4.2 s. From 125 to 500 people the numbers grow in step with no jump (`evidence/locks/README.md`). The next wall is the company's one mail file, noted there.
+
 ### Added
 - **Let people sign in with company accounts.** The admin asks the agent ("let people sign in with our Microsoft accounts"). It lists exactly what to click in Entra, Google, Okta or Keycloak and which two values to paste, checks the provider, then shows ONE approval card; the secret never sits on the card and is kept in the encrypted vault, not in the config file. The sign-in screen shows one button, "Sign in with your company account", with the password form behind "Use a username and password instead". Roles follow the provider's groups at every sign-in (the last admin is never demoted). An unconfirmed email is refused with a plain sentence. A leaver is signed out within 5 minutes; an outage at the provider signs nobody out. Passwords stop working for linked accounts while it is on. The desktop app does the whole sign-in inside its window. Proven on a real Keycloak in Docker with a real browser, including its one-time code.
 

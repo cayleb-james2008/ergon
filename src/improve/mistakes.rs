@@ -181,7 +181,7 @@ pub fn learn(root: &Config, text: &str) {
     if fresh.is_empty() {
         return;
     }
-    locked(|| {
+    locked(root, || {
         let mut all: Vec<Value> = read(root, "names.json", json!([])).as_array().cloned().unwrap_or_default();
         let before = all.len();
         for f in fresh {
@@ -235,7 +235,7 @@ pub fn note(root: &Config, kind: &str, target: &str, request: &str, tools: &[&st
     let tools: Vec<&str> = tools.iter().copied().filter(|t| !t.is_empty() && t.len() <= 40 && t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))).collect();
     let id = format!("m{}", &sha256_hex(format!("{kind}|{target}|{request}|{checks:?}").as_bytes())[..12]);
     let now = now_millis();
-    locked(|| {
+    locked(root, || {
         let mut all = read(root, "mistakes.json", json!({}));
         let Some(map) = all.as_object_mut() else { return };
         match map.get_mut(&id) {

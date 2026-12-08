@@ -421,7 +421,7 @@ pub(super) fn execute_resumed_run(
     let runtime = runtime_for(state, person);
     let cfg = effective_cfg(state, &runtime);
     if !cfg.model_configured() {
-        live_runs::revert_resume_claim(&state.cfg.data_dir, &claimed.run_id, NO_KEY_ERROR);
+        live_runs::revert_resume_claim(&state.cfg.data_dir, &claimed.person_id, &claimed.run_id, NO_KEY_ERROR);
         return ResumedRunResult::Failed {
             status: 503,
             thread_id: claimed.thread_id.clone(),
@@ -1206,7 +1206,7 @@ pub(super) fn try_route_runs_and_chat(
             // shortcut: a resend that lands after that run has finished still runs again; give each send an id if that is seen.
             let asked_in = parsed["thread_id"].as_str().unwrap_or("");
             let resuming = |r: &live_runs::PersistedLiveRun| r.status == "resuming" && r.person_id == person.id && r.task == message && (asked_in.is_empty() || r.thread_id == asked_in);
-            if let Some(run) = live_runs::load_all(&state.cfg.data_dir).into_iter().find(resuming) {
+            if let Some(run) = live_runs::list_for_person(&state.cfg.data_dir, &person.id).into_iter().find(resuming) {
                 return Some(respond_json(stream, 202, &json!({"ok": true, "run_id": run.run_id, "thread_id": run.thread_id, "queued": true})));
             }
             // The user's words are recorded FIRST, before any failure
