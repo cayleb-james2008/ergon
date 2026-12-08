@@ -369,6 +369,22 @@ pub fn fix_failing(cfg: &crate::Config, shared: &std::sync::Mutex<Library>) {
     }
 }
 
+/// The fixer's own instructions are improved like any other wording: when what it wrote keeps being turned down, it is asked
+/// for better instructions, which are judged on practice cases (earlier failures) it was not shown, and only a clear gain
+/// replaces them. At most once every three days, and only with enough practice cases.
+pub fn improve_the_fixer(cfg: &crate::Config, shared: &std::sync::Mutex<Library>) {
+    let (made, kept, _) = self_improve::fixer_record(&cfg.data_dir);
+    let mut st = state(&cfg.data_dir);
+    let now = crate::records::now_millis();
+    if made < 2 || (made - kept) * 3 < made || now.saturating_sub(st["fixer_looked"].as_u64().unwrap_or(0)) < 3 * DAY_MS {
+        return;
+    }
+    st["fixer_looked"] = json!(now);
+    save_state(&cfg.data_dir, &st);
+    let mut copy = shared.lock().unwrap().clone();
+    let _ = self_improve::propose_improvement_with_model(cfg, &cfg.data_dir, Some(&mut copy), self_improve::DEFAULT_IMPROVER_ID);
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

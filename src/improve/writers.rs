@@ -22,11 +22,11 @@ pub const BUILT_IN: &str = "You improve written instructions for an office assis
 /// What the writer is told when it is asked to write better instructions for the writer.
 const META: &str = "You improve the instructions an assistant follows when it rewrites other written instructions (a prompt, a tool's description or a helper's instructions) because people keep turning the old text down. You see the current instructions and what happened on practice cases: the text to improve, what the assistant wrote, and whether the new text passed its checks. Write better instructions for that assistant. Plain and general: they must work for any text, so name no company, person, number or case. Keep every rule in the current instructions that still helps. If earlier attempts are listed as not helping, do not repeat them: change what they missed. Under 900 characters. Reply with the new instructions only.";
 /// Each practice case is written for this many times by each writer, in two halves with fresh answers that must agree.
-const RUNS: usize = 4;
+pub(crate) const RUNS: usize = 4;
 /// How many times the noise a gain must beat. The noise is how much the gain differs from one practice case to the next.
 const Z: f64 = 2.0;
 /// Practice cases needed before a difference between two writers can be told from chance.
-const MIN_HELD: usize = 3;
+pub(crate) const MIN_HELD: usize = 3;
 const PARALLEL: usize = 6;
 /// The writer's own proposals needed before its record says anything, and the share that must have failed for it to be looked at.
 const MIN_PROPOSALS: usize = 2;
@@ -164,7 +164,7 @@ fn judged_on(root: &Config, target: &str) -> Vec<Value> {
 }
 
 /// `f` over every item, a few at a time, in order.
-fn par_map<T: Sync, R: Send>(items: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R> {
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
     std::thread::scope(|sc| {
@@ -183,7 +183,7 @@ fn par_map<T: Sync, R: Send>(items: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R
 /// Whether one lift per practice case (how much more the new writer's rewrites gain) shows a gain beyond chance: the average
 /// lift is at least `MIN_GAIN` and twice the noise (the spread of the lifts from one practice case to the next, as it bears on
 /// their average), and both halves of the answers lean the same way. Returns (average lift, noise, clear).
-fn clear_gain(lifts: &[f64], halves: [f64; 2]) -> (f64, f64, bool) {
+pub(crate) fn clear_gain(lifts: &[f64], halves: [f64; 2]) -> (f64, f64, bool) {
     let n = lifts.len() as f64;
     let lift = lifts.iter().sum::<f64>() / n.max(1.0);
     let noise = if lifts.len() > 1 { (lifts.iter().map(|d| (d - lift).powi(2)).sum::<f64>() / (n - 1.0)).sqrt() / n.sqrt() } else { 1.0 };

@@ -1,6 +1,6 @@
 name: writers-proof
 
-# Real-model runs of the improvement-writer proof (tests/improve_writers_real.rs), started only by a change to .proof/plan.json
+# Real-model runs of the improvement-writer proof (tests/improve_writers_real.rs and tests/improve_fixer_real.rs), started only by a change to .proof/plan.json
 # on a working branch (the plan says which parts run). It is removed before the branch merges.
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        part: [loop, compare]
+        part: [loop, compare, fixer]
     env:
       ERGON_NO_OPEN: "1"
       ERGON_PROOF_PART: ${{ matrix.part }}
@@ -42,12 +42,13 @@ jobs:
             ${{ runner.os }}-cargo-assets-
             ${{ runner.os }}-cargo-linux-
       - name: Build the test
-        run: cargo test --locked --test improve_writers_real --no-run
+        run: cargo test --locked --test improve_writers_real --test improve_fixer_real --no-run
       - name: Run the proof on the real AI
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          ERGON_REAL_MODEL_KEY_FILE="$RUNNER_TEMP/model-key" cargo test --locked --test improve_writers_real -- --ignored --nocapture 2>&1 | tee proof.txt
+          test=improve_writers_real; [ "$ERGON_PROOF_PART" = fixer ] && test=improve_fixer_real
+          ERGON_REAL_MODEL_KEY_FILE="$RUNNER_TEMP/model-key" cargo test --locked --test "$test" -- --ignored --nocapture 2>&1 | tee proof.txt
           rm -f "$RUNNER_TEMP/model-key"
