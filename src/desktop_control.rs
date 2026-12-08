@@ -866,7 +866,11 @@ pub fn pair_node_with_keys(
     };
     store.pairing_tokens[tok_idx].used_ms = Some(now);
     store.pairing_tokens[tok_idx].node_id = Some(node_id);
-    store.nodes.push(node.clone());
+    // Setting Ergon up again on a computer takes its old entry's place (in place: positions stay put).
+    match store.nodes.iter().position(|n| n.owner_person_id == node.owner_person_id && n.name == node.name && !crate::remote_tunnel::is_node_connected(&n.id)) {
+        Some(i) => store.nodes[i] = node.clone(),
+        None => store.nodes.push(node.clone()),
+    }
     store
         .save(root_data_dir)
         .map_err(DesktopActionErr::Internal)?;
@@ -1543,10 +1547,12 @@ pub fn execute_desktop_action(
                     DesktopActionErr::NotFound(format!("desktop node '{nid}' not found"))
                 })?
         } else {
-            nodes_store
-                .nodes
-                .iter()
-                .position(|n| n.owner_person_id == caller_person_id)
+            // Of several, the one answering now; failing that, the latest set up.
+            let mine = || nodes_store.nodes.iter().enumerate().filter(|(_, n)| n.owner_person_id == caller_person_id);
+            mine()
+                .find(|(_, n)| crate::remote_tunnel::is_node_connected(&n.id))
+                .or_else(|| mine().max_by_key(|(_, n)| n.paired_ms))
+                .map(|(i, _)| i)
                 .ok_or_else(|| {
                     DesktopActionErr::NotFound(
                         "no paired desktop workstation found for this employee".to_string(),

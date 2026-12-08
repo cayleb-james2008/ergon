@@ -323,6 +323,28 @@ fn on_a_shared_server_an_offline_computer_is_offline_not_the_server() {
 }
 
 #[test]
+fn setting_up_a_computer_again_leaves_one_and_the_assistant_uses_the_latest() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    std::env::set_var("ERGON_DESKTOP_DRIVER", "sim");
+    let env = TestEnv::new("paired-again");
+    let root = env.cfg.data_dir.clone();
+    let pair = |name: &str| {
+        let token = desktop_control::mint_pair_token(&root, "alice", "alice", "pc", None).unwrap();
+        desktop_control::pair_node_with_token(&root, token["token"].as_str().unwrap(), name, "windows", "x86_64", Some("sim"))
+            .unwrap_or_else(|_| panic!("pairing failed"))
+    };
+    pair("OLD-PC");
+    pair("OFFICE-PC");
+    let again = pair("OFFICE-PC"); // Ergon set up a second time on the same computer
+    let names: Vec<String> = desktop_control::list_nodes_for(&root, "alice", false).into_iter().map(|n| n.name).collect();
+    assert_eq!(names, ["OLD-PC", "OFFICE-PC"]);
+    let out = desktop_control::execute_desktop_action(&root, "alice", false, None, "status", &json!({}))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(out.node_id, again.id);
+    std::env::remove_var("ERGON_DESKTOP_DRIVER");
+}
+
+#[test]
 fn a_server_several_people_sign_in_to_gives_the_assistant_no_programs() {
     let env = TestEnv::new("shared-no-programs");
     let p_cfg = env.cfg.person_config(&Person {
