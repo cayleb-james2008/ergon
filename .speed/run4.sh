@@ -16,3 +16,4 @@ for label, rs in json.load(open("eval.json")).items():
     for r in rs:
         print("RESULT", label, r["task"], "rep", r["rep"], "ok" if r["ok"] else "FAIL", r["secs"], "s | reply:", r["reply"][:200].replace("\n", " "))
 PY
+# (rerun after the build fix)

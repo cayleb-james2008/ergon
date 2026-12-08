@@ -878,7 +878,7 @@ pub fn call_model_with_usage_streaming(
                     think_next_step(false);
                 }
                 answer = ask();
-                think_next_step(thought);
+                THINK.with(|t| t.set(thought));
             }
             _ => break,
         }
