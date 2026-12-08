@@ -118,6 +118,13 @@ def model_requests(data, since):
     return len(rows), sum(int(r[1]) for r in rows), sum(int(r[2]) for r in rows), sum(int(r[3]) for r in rows), sum(int(r[0]) for r in rows) / 1000
 
 
+def model_log(data, since, last=12):
+    """The last few lines the box logged about the model after byte `since` of its log (calls, retries, failures)."""
+    path = os.path.join(data, "logs", "ergon.log")
+    text = open(path, "rb").read()[since:].decode(errors="replace") if os.path.exists(path) else ""
+    return [l[:260] for l in text.splitlines() if "ergon::model" in l][-last:]
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -201,6 +208,7 @@ def run_one(box, label, rep, name, task, check):
     secs = time.time() - t0
     msgs = js.get("messages", []) if isinstance(js, dict) else []
     reply = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")
+    error = js.get("error", "") if isinstance(js, dict) else str(js)[:300]
     lines = open(ledger).read().splitlines()[before:] if os.path.exists(ledger) else []
     usage = [json.loads(l)["usage"] for l in lines if l.strip()]
     ok = st == 200 and check(work, reply)
@@ -213,6 +221,10 @@ def run_one(box, label, rep, name, task, check):
            "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps}
     print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
           f"{res['prompt_tokens']:>7} prompt tokens, {res['calls']} calls, {res['requests']} model requests, {res['model_secs']} s of model time", flush=True)
+    if st != 200 or not reply:  # a run that ended in an error has no reply: say what the box said and what it logged
+        print(f"       no answer: HTTP {st}, error {str(error)[:400]!r}", flush=True)
+        for line in model_log(box.data, logged):
+            print(f"       log: {line}", flush=True)
     if not ok and name.startswith("case "):
         print(f"       reply ({len(reply.split())} words): {reply[:700]!r}", flush=True)
         for step in steps[-8:]:
