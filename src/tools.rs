@@ -1898,6 +1898,23 @@ pub struct ToolCtx {
     pub person_id: String,
 }
 
+/// The id of a library tool or skill that was called as a connector or an app, when no real one has that id.
+fn library_tool_tried_as_app(cfg: &Config, ctx: &ToolCtx, name: &str, args: &Value) -> Option<String> {
+    let (id, real) = match name {
+        "invoke_connector" => {
+            let id = args["connector_id"].as_str()?.trim();
+            (id, crate::connectors::load_connector_kind(&cfg.data_dir, id).is_some())
+        }
+        "run_plugin_action" => {
+            let id = args["plugin_id"].as_str()?.trim();
+            (id, crate::plugins::find_plugin_for_person(&cfg.data_dir, id).is_some())
+        }
+        _ => return None,
+    };
+    let is_tool = ctx.library.lock().unwrap().get(id).is_some_and(|i| matches!(i.kind.as_str(), "tool" | "skill"));
+    (!real && is_tool).then(|| id.to_string())
+}
+
 /// The full tool dispatcher the agent loop uses: the library/suite/
 /// decision tools first, then the base tools (`execute_tool`, whose
 /// signature the test suite pins), then the person's installed
@@ -1920,16 +1937,11 @@ pub fn execute_tool_full(
     args: &Value,
 ) -> Result<String, String> {
     crate::space_files::note_doing(name, args);
+    // A coworker's tool is called by its own name; an agent that tries it as a connector or an app is told so, not left to give up on it.
+    if let Some(id) = library_tool_tried_as_app(cfg, ctx, name, args) {
+        return Err(format!("'{id}' is a tool in your suite, not an outbound connector or app: call it by its own name, {id}, with its own arguments."));
+    }
     match name {
-        // A coworker's tool is called by its own name; an agent that tries it as a connector is told so, not left to give up on it.
-        "invoke_connector"
-            if args["connector_id"].as_str().map(str::trim).is_some_and(|id| {
-                crate::connectors::load_connector_kind(&cfg.data_dir, id).is_none() && ctx.library.lock().unwrap().get(id).is_some_and(|i| matches!(i.kind.as_str(), "tool" | "skill"))
-            }) =>
-        {
-            let id = args["connector_id"].as_str().unwrap_or("").trim();
-            Err(format!("'{id}' is a tool in your suite, not an outbound connector: call it by its own name, {id}, with its own arguments."))
-        }
         "list_plugins" => {
             let suite_filter = args["suite"].as_str().map(str::trim).unwrap_or("");
             let query = args["query"].as_str().map(str::trim).unwrap_or("").to_ascii_lowercase();
@@ -2269,6 +2281,11 @@ pub fn execute_tool_full(
                 None
             } else {
                 let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+                // On Ergon's own, the try-out is checked against the person's own earlier result before any card.
+                if unasked {
+                    let made_text: String = made.iter().filter_map(|m| std::fs::read_to_string(cfg.workspace_dir.join(m)).ok()).fold(out.clone(), |a, t| a + "\n" + &t);
+                    tool_builder::reproduces_own_result(cfg, &made_text)?;
+                }
                 let out = truncate(out.trim(), 300);
                 // The card names what the try-out made and opens it; the agent also sees the tool's answer.
                 let (card, agent) = match made.first() {
@@ -2315,8 +2332,14 @@ pub fn execute_tool_full(
             }
             let tried_ref = tried.as_ref().map(|(n, f, _)| (n.as_str(), f.as_deref()));
             let pkg = tool_builder::park_tool_offer(&ctx.root_data_dir, cfg, thread_id, pkg, tried_ref)?;
+            // A tool made on Ergon's own has no job to carry on and nothing to remember for the person: it just finishes.
+            let next = if unasked {
+                "Finish with done."
+            } else {
+                "If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes."
+            };
             Ok(format!(
-                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes.{tried_note}",
+                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. {next}{tried_note}",
                 pkg.name, pkg.decision_id, pkg.id, pkg.test_report.passed, pkg.test_report.total
             ))
         }
