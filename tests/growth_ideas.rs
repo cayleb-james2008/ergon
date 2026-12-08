@@ -7,6 +7,7 @@ use ergon_rs::Config;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -108,10 +109,11 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
     let workers = Arc::new(Mutex::new(Vec::<(Instant, String)>::new()));
     let looks = Arc::new(Mutex::new(0usize));
-    let (s2, w2, l2) = (seen.clone(), workers.clone(), looks.clone());
+    let retry = Arc::new(AtomicBool::new(false));
+    let (s2, w2, l2, r2) = (seen.clone(), workers.clone(), looks.clone(), retry.clone());
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let (seen, workers, looks) = (s2.clone(), w2.clone(), l2.clone());
+            let (seen, workers, looks, retry) = (s2.clone(), w2.clone(), l2.clone(), r2.clone());
             std::thread::spawn(move || {
                 let mut stream = stream;
                 let body = read_request(&stream);
@@ -119,7 +121,13 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
                 let reply = if body.contains("growth ideas worth testing") {
                     let mut n = looks.lock().unwrap();
                     *n += 1;
-                    scout_ideas(*n > 1)
+                    if !retry.load(Ordering::SeqCst) {
+                        scout_ideas(*n > 1)
+                    } else if body.contains(r#"left_out_last_time\":["#) {
+                        json!({"ideas": [scout_ideas(false)["ideas"][0].clone()]})
+                    } else {
+                        json!({"ideas": [scout_ideas(false)["ideas"][1].clone()]}) // the one with the invented figure
+                    }
                 } else if let Some(at) = body.rfind("Test this idea: ") {
                     let exp: String = body[body.rfind("Growth experiment exp-").unwrap() + 18..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
                     let first = !workers.lock().unwrap().iter().any(|(_, e)| *e == exp);
@@ -257,5 +265,15 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
     // Two months on, tried ideas may be suggested again; one turned down never is.
     let back = look(&cfg, &data, &owner, later + 70 * 86_400_000, false).unwrap();
     assert!(!back.is_empty() && back.iter().all(|c| c["goal"] != "Raise what each quote is worth"), "{back:#?}");
+    // When no idea holds up the model is told why and tries once more (here: on a fresh person's Today).
+    retry.store(true, Ordering::SeqCst);
+    let calls = *looks.lock().unwrap();
+    let fresh = root.join("fresh-owner");
+    std::fs::create_dir_all(&fresh).unwrap();
+    let again = look(&cfg, &data, &Owner { id: &me, dir: &fresh, events: None }, later + 140 * 86_400_000, false).unwrap();
+    assert_eq!(again.iter().map(|c| c["goal"].as_str().unwrap()).collect::<Vec<_>>(), ["Get quotes paid sooner"], "{again:#?}");
+    assert_eq!(*looks.lock().unwrap(), calls + 2, "an answer nothing of which held up, then one try with the reasons");
+    let told = seen.lock().unwrap().iter().rev().find(|r| r.contains(r#"left_out_last_time\":["#)).unwrap().clone();
+    assert!(told.contains("not in the numbers"), "{told}");
     let _ = std::fs::remove_dir_all(&root);
 }

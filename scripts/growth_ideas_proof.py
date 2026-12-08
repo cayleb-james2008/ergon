@@ -148,11 +148,12 @@ def ask(key, system, user):
 
 
 def records_for_judge(rows):
-    cols = {}
+    cols, groups, measures = {}, [], []
     for c in rows[0]:
         vals = [r[c] for r in rows]
         nums = [number(v) for v in vals]
-        if c != PERSONAL and sum(n is not None for n in nums) >= 0.8 * len(vals) and len(set(vals)) > 12:
+        numeric = c != PERSONAL and sum(n is not None for n in nums) >= 0.8 * len(vals)
+        if numeric and len(set(vals)) > 12:
             n = [x for x in nums if x is not None]
             cols[c] = {"min": min(n), "max": max(n), "average": round(sum(n) / len(n), 2)}
         elif c != PERSONAL:
@@ -160,12 +161,34 @@ def records_for_judge(rows):
             for v in vals:
                 counts[v] = counts.get(v, 0) + 1
             cols[c] = {"values": counts}
-    return {"rows": len(rows), "columns": cols, "first_rows": rows[:8]}
+        if c != PERSONAL and 2 <= len(set(vals)) <= 8:
+            groups.append(c)
+        ids = sorted(n for n in nums if n is not None)
+        running = len(set(vals)) == len(vals) and not any("." in v for v in vals) and ids and ids[-1] - ids[0] < 2 * len(vals)
+        if numeric and len(set(vals)) >= 2 and not running and not re.search(r"(^|_)(id|ref|num|number)($|_)", c.lower()):
+            measures.append(c)
+    # What a person would check a card against: the average of a number column for each value of a short column.
+    averages = []
+    for g in groups:
+        for m in measures:
+            if g == m:
+                continue
+            by = {}
+            for r in rows:
+                n = number(r[m])
+                if n is not None:
+                    by.setdefault(r[g], []).append(n)
+            averages.append({"by": g, "average_of": m, "values": {v: {"rows": len(x), "average": round(sum(x) / len(x), 2)} for v, x in by.items()}})
+    return {"rows": len(rows), "columns": cols, "averages_by_value": averages, "first_rows": rows[:8]}
 
 
-JUDGE = ("You check a business idea against a company's own records. Say whether the idea is grounded: every column, value and figure it mentions "
-         "is in the records and what it says about them is true. An idea that names things the records do not hold (another business's products, "
-         "columns or customers) or whose figures disagree with the records is NOT grounded. Reply with JSON only: {\"grounded\": true or false, \"reason\": \"one sentence\"}.")
+JUDGE = ("You check a business idea card against a company's own records. The records give each column's figures and, for pairs of columns, the "
+         "average of a number column for each value of a short column, with row counts. A card's \"normal rows\" are the rows it treats as business as usual "
+         "(for example rows where no reminder was sent) and each way's figure is for the rows where that way shows up: compare them with the tables by value, "
+         "not with the overall average. The line about Ergon spending at most $0.50 is about the test, not the records: ignore it. Do not redo arithmetic over "
+         "rows you were not given. Say whether the idea is grounded: it is about this company's records, names only columns and values that exist, adds no facts "
+         "the records do not hold (its own costs, products, customers, causes stated as certain), and no figure contradicts a table. An idea that names things the "
+         "records lack, or was written for another business, is NOT grounded. Reply with JSON only: {\"grounded\": true or false, \"reason\": \"one sentence\"}.")
 
 
 def idea_text(card):
@@ -246,7 +269,7 @@ def run_company(name, make, binary, key, keep, scout_only=False):
         text = " ".join(idea_text(c) for c in cards)
         ck["no phone number or personal column value reached a card"] = "555-0" not in text
         fresh = box.tokens().get("ergon-growth-ideas", [0])[0]
-        ck["the model was asked once"] = fresh == 1
+        ck["the model was asked once, or twice when no idea held up the first time"] = fresh in (1, 2)
         st2, js2 = box.call("POST", "/api/growth/ideas/run", {}, who="admin")
         again = [d for d in box.call("GET", "/api/decisions", who="admin")[1].get("decisions", []) if d.get("kind") == "growth_idea" and d.get("status") == "pending"]
         ck["asking again the same week brings nothing and asks the model nothing"] = len(again) == len(cards) and box.tokens().get("ergon-growth-ideas", [0])[0] == fresh

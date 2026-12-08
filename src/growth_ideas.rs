@@ -96,11 +96,23 @@ fn plain(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
+/// A column that numbers the rows (order_id, a running number) is not a figure to average.
+fn is_id(column: &str, texts: &[&str], nums: &[Option<f64>]) -> bool {
+    if column.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "id" | "ref" | "num" | "number")) {
+        return true;
+    }
+    let filled: Vec<f64> = texts.iter().zip(nums).filter(|(t, _)| !t.is_empty()).filter_map(|(_, n)| *n).collect();
+    let (lo, hi) = filled.iter().fold((f64::MAX, f64::MIN), |(l, h), n| (l.min(*n), h.max(*n)));
+    let all_different = texts.iter().filter(|t| !t.is_empty()).map(|t| plain(t)).collect::<HashSet<_>>().len() == filled.len();
+    // One integer after another with hardly a gap: a running number.
+    all_different && !texts.iter().any(|t| t.contains('.')) && hi - lo < 2.0 * filled.len() as f64
+}
+
 /// Where the gaps are: the average of a number column for each value of a short column, for the pairs whose
 /// averages differ most. This is what lets the model point at a real difference instead of guessing at one.
 fn crosses(columns: &[String], rows: &[Vec<String>]) -> Vec<Value> {
     let (mut groups, mut measures) = (Vec::new(), Vec::new());
-    for (i, name) in columns.iter().enumerate().take(MAX_COLUMNS).filter(|(_, n)| !is_personal(n)) {
+    for i in (0..columns.len()).take(MAX_COLUMNS).filter(|&i| !is_personal(&columns[i])) {
         let texts: Vec<&str> = rows.iter().map(|r| r.get(i).map(|c| c.trim()).unwrap_or("")).collect();
         let filled = texts.iter().filter(|t| !t.is_empty()).count();
         let nums: Vec<Option<f64>> = texts.iter().map(|t| crate::import::number(t)).collect();
@@ -108,8 +120,7 @@ fn crosses(columns: &[String], rows: &[Vec<String>]) -> Vec<Value> {
         if (2..=MAX_CROSS_VALUES).contains(&distinct) {
             groups.push((i, texts.iter().map(|t| t.to_string()).collect::<Vec<_>>()));
         }
-        // A column whose values are nearly all different is an id, not a figure to average.
-        if filled >= MIN_ROWS && nums.iter().flatten().count() * 5 >= filled * 4 && distinct >= 2 && distinct * 10 < filled * 9 {
+        if filled >= MIN_ROWS && nums.iter().flatten().count() * 5 >= filled * 4 && distinct >= 2 && !is_id(&columns[i], &texts, &nums) {
             measures.push((i, nums));
         }
     }
@@ -200,6 +211,7 @@ fn system_prompt(slots: usize) -> String {
          Rules:\n\
          - Use only the tables and columns you are given. Ergon works every figure out itself from the rows. Write no figure of your own: any number in your words must appear in \"tables\".\n\
          - \"cross\" shows where the gaps are: for a pair of columns, the average of a number column for each value of a short column. Build ideas on the widest gaps there: normal is one value (or the rows none of the ways touch) and the ways are the values that do better.\n\
+         - \"left_out_last_time\", when present, says why your earlier ideas were left out: fix those faults, or reply {{\"ideas\": []}}.\n\
          - Look for money left on the table: quotes that are slow or lost, customers who go quiet, thin margins, work that takes long, no-shows. Never repeat anything in \"already_tried\".\n\
          - Each way is something the company could do differently (call before the visit, send a text first), not only a name for a group of rows. \"why\" gives the reason in one sentence and does not repeat the starting figure.\n\
          - An idea says what to improve and 2 or 3 ways to try, each a way of working that rows in one table already single out. Shape: \
@@ -333,39 +345,55 @@ pub fn look(cfg: &Config, root: &Path, owner: &Owner, now: u64, asked: bool) -> 
     }
     let tried: Vec<Value> = ideas.iter().filter(|i| i["status"] == "denied" || i["offered_ms"].as_u64().unwrap_or(0) + 90 * 86_400_000 > now).map(|i| json!({"goal": i["goal"], "status": i["status"]})).collect();
     let digest = json!({"tables": tables, "already_tried": tried});
-    let messages = vec![json!({"role": "system", "content": system_prompt(slots)}), json!({"role": "user", "content": digest.to_string()})];
-    let (reply, _) = crate::call_model_with_usage(cfg, "ergon-growth-ideas", &messages).map_err(|e| format!("the AI did not answer: {e}"))?;
-    update(root, |s| {
-        s["last_look_ms"] = json!(now);
-        s["last_sig"] = json!(sig);
-    });
-
     let (seen, names) = (numbers_in(&digest.to_string()), tables.iter().filter_map(|t| t["table"].as_str()).collect::<Vec<_>>());
     let mut cards: Vec<(Value, Value)> = Vec::new();
-    for raw in reply["ideas"].as_array().into_iter().flatten() {
-        if cards.len() == slots {
-            break;
+    let (mut left_out, mut valid) = (Vec::<String>::new(), 0);
+    // A second try only when no idea held up: the model is told why its ideas were left out.
+    for attempt in 0..2 {
+        let mut ask = digest.clone();
+        if !left_out.is_empty() {
+            ask["left_out_last_time"] = json!(left_out);
         }
-        let mut idea = match check(cfg, root, raw, &seen, &names) {
-            Ok(i) => i,
-            Err(e) => {
-                crate::logging::info("ergon::growth_ideas", &format!("left out an idea: {e}"));
+        let messages = vec![json!({"role": "system", "content": system_prompt(slots)}), json!({"role": "user", "content": ask.to_string()})];
+        let (reply, _) = crate::call_model_with_usage(cfg, "ergon-growth-ideas", &messages).map_err(|e| format!("the AI did not answer: {e}"))?;
+        update(root, |s| {
+            s["last_look_ms"] = json!(now);
+            s["last_sig"] = json!(sig);
+        });
+        let proposed = reply["ideas"].as_array();
+        if proposed.is_none() {
+            left_out = vec!["the answer was not JSON with an \"ideas\" list".into()];
+        }
+        for raw in proposed.into_iter().flatten() {
+            if cards.len() == slots {
+                break;
+            }
+            let mut idea = match check(cfg, root, raw, &seen, &names) {
+                Ok(i) => i,
+                Err(e) => {
+                    crate::logging::info("ergon::growth_ideas", &format!("left out an idea: {e}"));
+                    left_out.push(e);
+                    continue;
+                }
+            };
+            valid += 1;
+            let key = idea["key"].as_str().unwrap_or("").to_string();
+            if ideas.iter().chain(cards.iter().map(|c| &c.0)).any(|i| i["key"] == key.as_str() && (i["status"] == "denied" || i["offered_ms"].as_u64().unwrap_or(0) + REPEAT_MS > now)) {
                 continue;
             }
-        };
-        let key = idea["key"].as_str().unwrap_or("").to_string();
-        if ideas.iter().chain(cards.iter().map(|c| &c.0)).any(|i| i["key"] == key.as_str() && (i["status"] == "denied" || i["offered_ms"].as_u64().unwrap_or(0) + REPEAT_MS > now)) {
-            continue;
+            let id = format!("gi{now}-{}", cards.len());
+            idea["id"] = json!(id);
+            idea["status"] = json!("offered");
+            idea["offered_ms"] = json!(now);
+            let (summary, steps) = card(&idea);
+            let title = format!("Try this? {}", idea["goal"].as_str().unwrap_or(""));
+            let decision = crate::records::add_decision_with(owner.dir, KIND, &summary, None, "", json!({"title": title, "yes": "Yes, test it", "no": "Not now", "steps": steps, "idea_id": id}));
+            crate::proactive_offers::emit_notification(owner.dir, owner.events, owner.id, KIND, &title, &summary, "decision", &decision);
+            cards.push((idea, json!({"decision_id": decision, "summary": summary})));
         }
-        let id = format!("gi{now}-{}", cards.len());
-        idea["id"] = json!(id);
-        idea["status"] = json!("offered");
-        idea["offered_ms"] = json!(now);
-        let (summary, steps) = card(&idea);
-        let title = format!("Try this? {}", idea["goal"].as_str().unwrap_or(""));
-        let decision = crate::records::add_decision_with(owner.dir, KIND, &summary, None, "", json!({"title": title, "yes": "Yes, test it", "no": "Not now", "steps": steps, "idea_id": id}));
-        crate::proactive_offers::emit_notification(owner.dir, owner.events, owner.id, KIND, &title, &summary, "decision", &decision);
-        cards.push((idea, json!({"decision_id": decision, "summary": summary})));
+        if attempt == 1 || valid > 0 || left_out.is_empty() {
+            break;
+        }
     }
     update(root, |s| {
         if let Some(all) = s["ideas"].as_array_mut() {
@@ -457,6 +485,10 @@ mod tests {
         assert_eq!((found[0]["by"].as_str(), found[0]["average_of"].as_str()), (Some("channel"), Some("days_to_pay")));
         let values: Vec<(String, f64)> = found[0]["values"].as_array().unwrap().iter().map(|v| (v["value"].as_str().unwrap().to_string(), v["average"].as_f64().unwrap())).collect();
         assert_eq!(values, [("Phone".to_string(), 40.0), ("web".to_string(), 20.0)]);
+        // Prices with cents, each one different, are still figures to average.
+        let priced: Vec<Vec<String>> = (0..40).map(|n| vec![if n % 2 == 0 { "web" } else { "phone" }.into(), format!("{}.{:02}", 50 + n * 3 % 17, n * 7 % 100)]).collect();
+        let found = crosses(&["channel".to_string(), "total".to_string()], &priced);
+        assert_eq!(found.len(), 1, "{found:?}");
     }
 
     #[test]
