@@ -325,7 +325,7 @@ fn provider_marker(data_dir: &Path) -> PathBuf {
 }
 
 /// Who receives the work: "inference.example.com" from "https://inference.example.com:443/v1".
-fn provider_host(url: &str) -> String {
+pub(crate) fn provider_host(url: &str) -> String {
     let url = url.trim().to_ascii_lowercase();
     let rest = url.split_once("://").map_or(url.as_str(), |x| x.1);
     rest.split(['/', '?', '#']).next().and_then(|a| a.rsplit('@').next()).and_then(|a| a.split(':').next()).unwrap_or("").to_string()

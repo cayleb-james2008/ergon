@@ -646,13 +646,13 @@ fn erasing_a_person_clears_shared_records_exports_and_older_backups_and_a_restor
     assert!(w.answer(&id, true).starts_with("Done."));
 
     let card = w.ask(&w.admin, json!({"kind": "erase", "user": "lee@demo.example"})).unwrap();
-    for needle in ["Replace Lee Leaver's name, email address and ID in the shared company records", "Delete the 1 export of Lee Leaver's data", "Take a fresh backup, then delete the 2 earlier backups that still hold Lee Leaver's data"] {
+    for needle in ["Replace Lee Leaver's name, email address and ID in the shared company records", "Delete the 1 export of Lee Leaver's data", "Take Lee Leaver's files, name and email address out of the 2 earlier backups that hold them. The backups stay, so every restore point is kept"] {
         assert!(card.contains(needle), "missing '{needle}' in\n{card}");
     }
     assert!(first.path.exists() && second.path.exists() && exports.read_dir().unwrap().count() == 1, "asking changes nothing");
     let id = w.pending()[0]["id"].as_str().unwrap().to_string();
     let outcome = w.answer(&id, true);
-    assert!(outcome.starts_with("Done.") && outcome.contains("deleted 2 earlier backups") && outcome.contains("Deleted 1 export"), "{outcome}");
+    assert!(outcome.starts_with("Done.") && outcome.contains("out of 2 earlier backups; they stay as restore points") && outcome.contains("Deleted 1 export"), "{outcome}");
 
     // Every record that named Lee now reads "a former team member" or a made-up ID; Sam's own are untouched.
     let shared = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap();
@@ -672,20 +672,32 @@ fn erasing_a_person_clears_shared_records_exports_and_older_backups_and_a_restor
     assert!(!log.iter().find(|c| c["kind"] == "leaver").unwrap().to_string().contains("Lee Leaver"));
     assert!(!exports.read_dir().unwrap().any(|_| true), "the export is gone");
 
-    // The old backups are gone, one fresh backup is there, it verifies, and it holds nothing of Lee's.
+    // Both earlier backups are still there as restore points, they verify, and neither holds anything of Lee's.
     let dir = root.join("backups");
     let left = ergon_rs::backup::list_backups(&dir);
-    assert_eq!(left.len(), 1, "{left:?}");
-    assert!(!first.path.exists() && !second.path.exists() && left[0].path.exists());
-    assert!(ergon_rs::backup::verify_backup_archive_path(&left[0].path).valid, "the fresh backup verifies");
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(first.path.exists() && second.path.exists());
     assert!(ergon_rs::backup::backups_holding(&dir, &format!("people/{}/", lee.id)).is_empty());
-    // Backups are stored uncompressed, so a search of the bytes finds anything that is in it: none of Lee's files or address.
-    let bytes = std::fs::read(&left[0].path).unwrap();
-    let holds = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
-    for needle in ["lee@demo.example", "lee-leaver", "From Lee Leaver"] {
-        assert_eq!(holds(needle.as_bytes()), needle == "From Lee Leaver", "{needle}: only the handover copy Sam was given may still carry Lee's name");
+    for b in [&first.path, &second.path] {
+        let check = ergon_rs::backup::verify_backup_archive_path(b);
+        assert!(check.valid, "a rewritten backup verifies: {:?}", check.errors);
+        assert_eq!(ergon_rs::backup::backup_sha256(b).unwrap(), check.archive_sha256, "and its checksum file matches");
+        // Backups are stored uncompressed, so a search of the bytes finds anything that is in it.
+        let bytes = std::fs::read(b).unwrap();
+        let holds = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+        for needle in ["lee@demo.example", "lee-leaver", "Lee Leaver", "Harbor bid"] {
+            assert!(!holds(needle.as_bytes()), "{needle} is still in {}", b.display());
+        }
+        assert!(holds(b"Sam Successor"), "and still holds everyone else");
     }
-    assert!(holds(b"Sam Successor"), "and still holds everyone else");
+    // A rewritten backup is a real restore point: it brings Sam back and not Lee, with no clean-up needed afterwards.
+    assert_ne!(ergon_rs::backup::backup_sha256(&keep.join("old.zip")).unwrap(), ergon_rs::backup::backup_sha256(&first.path).unwrap(), "the copy kept from before the erase is the untouched one");
+    assert!(ergon_rs::backup::restore_backup(&second.path, &root, true).unwrap().verified_on_disk);
+    assert!(!lcfg.data_dir.exists(), "Lee's folder is not in it");
+    let auth = ergon_rs::auth::AuthStore::load(&root);
+    assert!(auth.find_by_username("lee").is_none() && auth.find_by_username("sam").is_some(), "Sam's account is, Lee's is not");
+    assert!(!std::fs::read_to_string(root.join("people.json")).unwrap().contains("lee-leaver"));
+    assert!(mail::directory(&w.cfg).iter().all(|e| e["id"] != lee.id.as_str()) && mail::directory(&w.cfg).iter().any(|e| e["id"] == sam.id.as_str()));
 
     // Restoring a backup from before the erase brings Lee back, until the restore is cleaned again.
     let restored = ergon_rs::backup::restore_backup(&keep.join("old.zip"), &root, true).unwrap();
@@ -724,4 +736,30 @@ fn the_ai_providers_no_training_setting_is_an_admin_confirmation_that_keeps_box_
     let (_, econ, _) = http(w.port, "GET", "/api/management/economics", None, &[("Cookie", &w.admin_cookie)]);
     assert_eq!(econ["provider_confirmed"], true);
     assert!(std::fs::read_to_string(w.cfg.data_dir.join("provider_no_training.json")).unwrap().contains("api.provider.invalid"));
+}
+
+#[test]
+fn the_provider_confirmation_can_be_asked_for_in_chat_and_waits_for_one_yes_from_an_admin() {
+    let w = World::with_model("provider-chat", "https://api.provider.invalid/v1");
+    let (sam, _) = w.add_user("sam", "member", "Sam Member");
+    let amber = || {
+        let (_, v, _) = http(w.port, "GET", "/api/management/watch", None, &[("Cookie", &w.admin_cookie)]);
+        v["checks"].as_array().unwrap().iter().find(|c| c["id"] == "provider").unwrap()["status"].as_str().unwrap().to_string()
+    };
+    assert!(w.ask(&sam, json!({"kind": "provider"})).unwrap_err().contains("only an administrator"));
+    let card = w.ask(&w.admin, json!({"kind": "provider"})).unwrap();
+    assert!(card.contains("waiting for your approval") && card.contains("api.provider.invalid") && card.contains("this is your word"), "{card}");
+    assert_eq!(amber(), "warn", "asking changes nothing");
+    let id = w.pending()[0]["id"].as_str().unwrap().to_string();
+    assert!(w.answer(&id, false).contains("Nothing was changed"));
+    assert_eq!(amber(), "warn", "a no changes nothing");
+    w.ask(&w.admin, json!({"kind": "provider"})).unwrap();
+    let id = w.pending()[0]["id"].as_str().unwrap().to_string();
+    let outcome = w.answer(&id, true);
+    assert!(outcome.starts_with("Done.") && outcome.contains("api.provider.invalid"), "{outcome}");
+    assert_eq!(amber(), "ok");
+    assert!(w.ask(&w.admin, json!({"kind": "provider"})).unwrap_err().contains("already confirmed"), "nothing to ask twice");
+    // An AI that runs on this computer has no outside provider to confirm.
+    let local = World::with_model("provider-local", "http://127.0.0.1:11434/v1");
+    assert!(local.ask(&local.admin, json!({"kind": "provider"})).unwrap_err().contains("nothing to confirm"));
 }

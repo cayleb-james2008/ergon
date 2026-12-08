@@ -300,7 +300,14 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             }
             Ok(json!({"kind": "retention", "of": of.word(), "days": days.min(MAX_RETENTION_DAYS), "requested_by": requester}))
         }
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase or retention, not '{other}'")),
+        "provider" => {
+            let url = ctx.root.model_base_url.trim().to_string();
+            if url.is_empty() || crate::is_loopback_url(&url) {
+                return Err("Ergon is not sending work to an outside AI service, so there is nothing to confirm".to_string());
+            }
+            Ok(json!({"kind": "provider", "url": url, "requested_by": requester}))
+        }
+        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention or provider, not '{other}'")),
     }
 }
 
@@ -315,6 +322,7 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         "export" => plan_export(ctx, p),
         "erase" => plan_erase(ctx, p),
         "retention" => plan_retention(ctx, p),
+        "provider" => plan_provider(ctx, p),
         _ => Err("unknown change".to_string()),
     }
 }
@@ -533,13 +541,28 @@ fn plan_erase(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     steps.push(Step { id: "account", text: format!("Delete {name}'s account, so the email address can be used again"), later: false });
     let held = backups_holding(ctx.root, &person.id);
     if held > 0 {
-        steps.push(Step { id: "backups", text: format!("Take a fresh backup, then delete the {held} earlier backup{} that still hold {name}'s data", plural(held)), later: false });
+        steps.push(Step { id: "backups", text: format!("Take {name}'s files, name and email address out of the {held} earlier backup{} that hold them. The backups stay, so every restore point is kept", plural(held)), later: false });
     }
     if backup::load_backup_config(&ctx.root.data_dir).offsite.kind == "s3" {
         steps.push(Step { id: "offsite", text: format!("Backups in your S3 bucket are out of Ergon's reach: delete the ones that hold {name}'s data there, or set the bucket to expire old backups"), later: true });
     }
     steps.push(Step { id: "stays", text: format!("Files already copied to a colleague (the handover copy too) and mail already handed on stay. Anything held in Microsoft, Google or other apps is not touched, and imported company data tables are not changed. {name}'s first name alone is not searched for in notes"), later: true });
     Ok(Plan { title: "Erase a person's data for good?".to_string(), summary: format!("Erase {name}'s data and account"), yes: "Erase for good".to_string(), hold: true, steps })
+}
+
+/// The administrator's word that the AI provider's no-training setting is on: Box Health stays amber until then.
+fn plan_provider(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
+    let (url, host) = (text(p, "url"), crate::watch::provider_host(&text(p, "url")));
+    if crate::watch::provider_confirmed(&ctx.root.data_dir, &url, now_millis()) {
+        return Err(format!("data training at {host} is already confirmed off"));
+    }
+    Ok(Plan {
+        title: format!("Is data training off at {host}?"),
+        summary: format!("Record that data training is off at {host}"),
+        yes: "Yes, it is off".to_string(),
+        hold: false,
+        steps: vec![Step { id: "confirm", text: format!("Record that you turned off data training (and request logging, where {host} has it) in your {host} account. Ergon cannot see {host}'s settings, so this is your word. Box Health stays amber until then, and asks again in a year or if the AI service changes"), later: false }],
+    })
 }
 
 fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
@@ -631,6 +654,7 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "export" => apply_export(ctx, approver_person_id, payload, &plan, base),
         "erase" => apply_erase(ctx, payload, &plan, base),
         "retention" => apply_retention(ctx, payload, &plan, base),
+        "provider" => apply_provider(ctx, approver_person_id, payload, &plan, base),
         _ => Err("unknown change".to_string()),
     };
     outcome.unwrap_or_else(|e| format!("Nothing was changed: {e}."))
@@ -864,13 +888,24 @@ fn leave_directory(root: &Config, gone: impl Fn(&Value) -> bool) -> Result<(), S
     mail::set_directory(root, &Value::Array(dir))
 }
 
-/// A fresh backup first, so one good copy exists, then every older backup that holds the person goes.
-fn clean_backups(ctx: &Ctx, person_id: &str, name: &str) -> Result<String, String> {
-    let cfg = backup::load_backup_config(&ctx.root.data_dir);
-    let fresh = backup::run_backup_with_config(&ctx.root.data_dir, &cfg, None).map_err(|e| format!("could not take a fresh backup, so the older ones were kept: {e}"))?;
-    let prefix = format!("people/{person_id}/");
-    let gone: usize = backup_dirs(ctx.root).iter().map(|d| backup::delete_backups_holding(d, &prefix).len()).sum();
-    Ok(format!("Took a fresh backup ({}) and deleted {gone} earlier backup{} that held {name}'s data", fresh.filename, plural(gone)))
+/// Every earlier backup that holds the person is rewritten without them, so the restore points stay. Any that cannot
+/// be rewritten are named: they still hold the person.
+fn clean_backups(ctx: &Ctx, who: &Who, alias: &str, name: &str) -> Result<String, String> {
+    let prefix = format!("people/{}/", who.person_id);
+    let (mut cleaned, mut failed) = (0, Vec::new());
+    for dir in backup_dirs(ctx.root) {
+        for b in backup::backups_holding(&dir, &prefix) {
+            match backup::rewrite_backup(&b.path, &|rel, bytes| erasure::clean_member(rel, bytes, who, alias)) {
+                Ok(()) => cleaned += 1,
+                Err(e) => failed.push(format!("{} ({e})", b.name)),
+            }
+        }
+    }
+    if failed.is_empty() {
+        Ok(format!("Took {name} out of {cleaned} earlier backup{}; they stay as restore points", plural(cleaned)))
+    } else {
+        Err(format!("took {name} out of {cleaned} earlier backup{} but not out of {}; those still hold them", plural(cleaned), failed.join("; ")))
+    }
 }
 
 fn apply_erase(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
@@ -900,7 +935,8 @@ fn apply_erase(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String
             done.push(("directory", leave_directory(ctx.root, |e| is_entry_of(e, &user)).map(|_| format!("Took {name} out of the mail directory"))));
         }
         scrub_snapshots(ctx.root, &user.id);
-        let changed = erasure::scrub_shared(&ctx.root.data_dir, &who, &erasure::alias());
+        let alias = erasure::alias();
+        let changed = erasure::scrub_shared(&ctx.root.data_dir, &who, &alias);
         done.push(("shared", Ok(format!("Replaced {name} in {changed} shared record file{}", plural(changed)))));
         if has("exports") {
             let exports = exports_of(ctx, &name);
@@ -915,7 +951,7 @@ fn apply_erase(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String
             }),
         ));
         if has("backups") {
-            done.push(("backups", clean_backups(ctx, &person.id, &name)));
+            done.push(("backups", clean_backups(ctx, &who, &alias, &name)));
         }
     }
     finish(ctx, entry, plan, done, json!({"user_id": user.id, "name": name}))
@@ -942,6 +978,13 @@ pub fn replay_erasures(data_dir: &Path) -> usize {
         drop_person(&root, &people, &w.person_id);
     }
     tombs.len()
+}
+
+fn apply_provider(ctx: &Ctx, approver: &str, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    let (url, by) = (text(p, "url"), person_by_id(ctx, approver).map(|x| x.name).unwrap_or_else(|| "an administrator".to_string()));
+    let host = crate::watch::provider_host(&url);
+    let done = crate::watch::confirm_provider_no_training(&ctx.root.data_dir, &url, &by, now_millis()).map(|_| format!("Recorded that {host} is set not to train on or keep what Ergon sends it"));
+    finish(ctx, entry, plan, vec![("confirm", done)], json!({"url": url}))
 }
 
 fn apply_retention(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {

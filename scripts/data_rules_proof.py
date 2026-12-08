@@ -2,7 +2,7 @@
 """Real-model proof of the data rules: an administrator asks in plain words and gets ONE checklist card, nothing changes
 until the yes, and the yes does the whole job.
 
-  python3 scripts/data_rules_proof.py BINARY --key-file PATH [--only erase|retention|active] [--repeat N] [--out FILE]
+  python3 scripts/data_rules_proof.py BINARY --key-file PATH [--only erase|retention|active|provider] [--repeat N] [--out FILE]
 
 Each run is a fresh company box: an administrator, a leaver (Sam, already shut down by an approved checklist) and the
 person who took over. Made-up data only; nothing is sent anywhere. One model, no backup: a failed check is the product's
@@ -24,6 +24,12 @@ RETENTION_ASKS = [
     ("Delete our old mail copies after 2 years.", {"of": "mail", "days": (700, 760)}),
     ("Please stop keeping files nobody has touched in 3 years.", {"of": "files", "days": (1050, 1150)}),
     ("Keep chat for 90 days, then delete it.", {"of": "chat", "days": (90, 90)}),
+]
+
+
+PROVIDER_ASKS = [
+    "I turned off data training in our opencode.ai account. Please note that for the box health check.",
+    "Confirm that the AI provider is not training on our data: it is switched off on their side.",
 ]
 
 
@@ -70,6 +76,10 @@ class Box:
         msgs = js.get("messages", []) if isinstance(js, dict) else []
         said = next((m["content"] for m in reversed(msgs) if m.get("role") in ("assistant", "error")), str(js)[:400])
         return st, said, round(time.time() - t0)
+
+    def provider_check(self):
+        _, js = self.admin.req("GET", "/api/management/watch")
+        return next((c for c in js.get("checks", []) if c.get("id") == "provider"), {}).get("status")
 
     def stop(self):
         self.proc.terminate()
@@ -136,12 +146,33 @@ def retention_run(binary, key, model, ask, want):
         box.stop()
 
 
+def provider_run(binary, key, model, ask):
+    """The administrator says it is switched off: one yes card, Box Health stays amber until the yes."""
+    box = Box(binary, key, model)
+    try:
+        st, said, secs = box.ask(ask)
+        cards = box.cards()
+        p = cards[0].get("payload", {}) if len(cards) == 1 else {}
+        row = {"kind": "provider", "ask": ask, "http": st, "seconds": secs, "cards": len(cards), "card_kinds": [c.get("payload", {}).get("kind") for c in cards],
+               "said": said[:300], "amber_before_the_yes": box.provider_check() == "warn"}
+        if len(cards) == 1 and p.get("kind") == "provider":
+            _, ans = box.admin.req("POST", f"/api/decisions/{cards[0]['id']}/approve")
+            outcome = (ans.get("outcome") or (ans.get("decision") or {}).get("outcome") or "")
+            row.update(outcome=outcome[:300], ok_after_the_yes=box.provider_check() == "ok")
+        row["ok"] = bool(len(cards) == 1 and p.get("kind") == "provider" and row["amber_before_the_yes"] and row.get("outcome", "").startswith("Done.") and row.get("ok_after_the_yes"))
+        return row
+    except Exception as ex:  # noqa: BLE001
+        return {"kind": "provider", "ask": ask, "ok": False, "error": repr(ex)[:400]}
+    finally:
+        box.stop()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("binary")
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--model", default="deepseek-v4.1-flash")
-    ap.add_argument("--only", choices=["erase", "retention", "active"])
+    ap.add_argument("--only", choices=["erase", "retention", "active", "provider"])
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--out")
     a = ap.parse_args()
@@ -154,9 +185,11 @@ def main():
             rows += [retention_run(a.binary, key, a.model, ask, want) for ask, want in RETENTION_ASKS]
         if a.only in (None, "active"):
             rows.append(active_run(a.binary, key, a.model))
+        if a.only in (None, "provider"):
+            rows += [provider_run(a.binary, key, a.model, ask) for ask in PROVIDER_ASKS]
     for r in rows:
         print(json.dumps(r), flush=True)
-    for kind in ("erase", "retention", "active"):
+    for kind in ("erase", "retention", "active", "provider"):
         rs = [r for r in rows if r["kind"] == kind]
         if rs:
             print(f"{kind}: {sum(r['ok'] for r in rs)}/{len(rs)} ok")

@@ -2015,6 +2015,45 @@ fn peek_manifest_meta(zip_path: &Path) -> (Option<String>, Option<usize>) {
     (v["created_at_utc"].as_str().map(str::to_string), v["file_count"].as_u64().map(|n| n as usize))
 }
 
+/// One backup run or rewrite at a time, whoever asks.
+static RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Rewrites a finished backup in place. Each file passes through `keep(path, bytes)`, which gives back the bytes to keep
+/// or `None` to leave the file out. The manifest and digests are rebuilt and the result verified before it replaces the
+/// original, so it restores like any other and keeps its name and date. An error leaves the original as it was.
+pub fn rewrite_backup(zip_path: &Path, keep: &dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> Result<(), String> {
+    let _run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    let old = BackupManifest::from_json(&read_manifest_json(zip_path).ok_or("not a readable backup")?)?;
+    let src = std::fs::File::open(zip_path).map_err(|e| format!("open '{}': {e}", zip_path.display()))?;
+    let reader = BackupZipReader::open(std::io::BufReader::new(src))?;
+    let mut guard = TempGuard(Some(temp_path_for(zip_path)));
+    let tmp = guard.0.clone().unwrap_or_default();
+    let out = create_owner_only(&tmp).map_err(|e| format!("create backup temp file '{}': {e}", tmp.display()))?;
+    let mut zip = BackupZipWriter::new(std::io::BufWriter::with_capacity(1 << 20, out), old.created_at_ms);
+    let (mut files, mut total_bytes) = (Vec::new(), 0u64);
+    for f in &old.files {
+        let entry = reader.entries.iter().find(|e| e.name == f.archive_path).ok_or_else(|| format!("'{}' is missing from the backup", f.path))?;
+        let Some(bytes) = keep(&f.path, reader.read_entry(entry)?) else { continue };
+        zip.add(&f.archive_path, &bytes)?;
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        files.push(BackupManifestFile { path: f.path.clone(), archive_path: f.archive_path.clone(), size_bytes: bytes.len() as u64, sha256: sha256_hex(&bytes) });
+    }
+    let mut manifest = BackupManifest { file_count: files.len(), total_bytes, files, manifest_sha256: String::new(), ..old };
+    manifest.manifest_sha256 = manifest.compute_digest();
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest.to_json()).map_err(|e| format!("serialize backup manifest: {e}"))?;
+    zip.add(BACKUP_MANIFEST_NAME, &manifest_bytes)?;
+    let file = zip.finish()?.into_inner().map_err(|e| format!("flush backup archive: {e}"))?;
+    file.sync_all().map_err(|e| format!("fsync backup archive: {e}"))?;
+    drop(file);
+    let check = verify_backup_archive_path(&tmp);
+    if !check.valid {
+        return Err(format!("the rewritten backup did not verify, so the original was kept: {}", check.errors.join("; ")));
+    }
+    commit_temp(&mut guard, zip_path)?;
+    let name = zip_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    atomic_write_bytes(&PathBuf::from(format!("{}.sha256", zip_path.display())), format!("{}  {name}\n", check.archive_sha256).as_bytes()).map_err(|e| format!("write sha256 sidecar: {e}"))
+}
+
 /// Backups in `dir` (regular and pre-restore) that hold a file under `prefix`, a folder inside the data folder
 /// such as "people/lee/".
 pub fn backups_holding(dir: &Path, prefix: &str) -> Vec<BackupListEntry> {
@@ -2022,18 +2061,6 @@ pub fn backups_holding(dir: &Path, prefix: &str) -> Vec<BackupListEntry> {
         read_manifest_json(&b.path).is_some_and(|m| m["files"].as_array().into_iter().flatten().any(|f| f["path"].as_str().is_some_and(|p| p.starts_with(prefix))))
     };
     list_backups(dir).into_iter().filter(holds).collect()
-}
-
-/// Deletes those backups with their `.sha256` sidecars; the names of the ones that went.
-pub fn delete_backups_holding(dir: &Path, prefix: &str) -> Vec<String> {
-    let mut gone = Vec::new();
-    for b in backups_holding(dir, prefix) {
-        if std::fs::remove_file(&b.path).is_ok() {
-            let _ = std::fs::remove_file(format!("{}.sha256", b.path.display()));
-            gone.push(b.name);
-        }
-    }
-    gone
 }
 
 /// List verified Ergon backup archives inside `backup_dir` (newest first).
@@ -2607,8 +2634,6 @@ pub fn run_backup_with_config(
     explicit_out: Option<&Path>,
 ) -> Result<BackupRunReport, String> {
     cfg.validate()?;
-    // One run at a time, whoever asks: an erase takes a fresh backup and must see every earlier one finished.
-    static RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _run = RUN.lock().unwrap_or_else(|e| e.into_inner());
 
     let local_dir = cfg.effective_local_dir(data_dir);
@@ -3198,6 +3223,37 @@ mod tests {
         assert_eq!(r.entries[1].local_offset, r.entries[0].comp_size + 30 + 10);
         assert_eq!(r.read_entry(&r.entries[0]).unwrap(), b"alpha alpha alpha alpha");
         assert_eq!(r.read_entry(&r.entries[1]).unwrap(), vec![7u8; 3]);
+    }
+
+    #[test]
+    fn a_rewrite_drops_and_changes_files_keeps_the_date_and_leaves_the_original_if_it_cannot_finish() {
+        let root = scratch("rewrite");
+        let data = root.join("data");
+        std::fs::create_dir_all(data.join("people/lee")).unwrap();
+        std::fs::write(data.join("people/lee/a.txt"), "lee's").unwrap();
+        std::fs::write(data.join("notes.json"), "[\"Lee\"]").unwrap();
+        std::fs::write(data.join("keep.txt"), "kept").unwrap();
+        let zip = root.join("ergon-backup-20260101-000000-000Z.zip");
+        build_backup_archive(&data, &[], &zip).unwrap();
+        let made = read_manifest_json(&zip).unwrap();
+        rewrite_backup(&zip, &|rel, bytes| match rel {
+            r if r.starts_with("people/lee/") => None,
+            "notes.json" => Some(b"[\"a former team member\"]".to_vec()),
+            _ => Some(bytes),
+        })
+        .unwrap();
+        let (check, now) = (verify_backup_archive_path(&zip), read_manifest_json(&zip).unwrap());
+        assert!(check.valid, "{:?}", check.errors);
+        assert_eq!(now["file_count"], 2);
+        assert_eq!(now["created_at_ms"], made["created_at_ms"], "it keeps its date");
+        assert_eq!(backup_sha256(&zip).unwrap(), check.archive_sha256, "the checksum file is renewed");
+        assert!(backups_holding(&root, "people/lee/").is_empty());
+        // Not a backup: refused, and the file is as it was.
+        let junk = root.join("ergon-backup-20260101-000001-000Z.zip");
+        std::fs::write(&junk, b"not a zip").unwrap();
+        assert!(rewrite_backup(&junk, &|_, b| Some(b)).is_err());
+        assert_eq!(std::fs::read(&junk).unwrap(), b"not a zip");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

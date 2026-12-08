@@ -110,11 +110,9 @@ fn scrub(v: &mut Value, who: &Who, alias: &str) -> bool {
     }
 }
 
-/// Rewrites one `.json` or `.jsonl` file when it names the person. A line that is not JSON stays as it is.
-fn scrub_file(path: &Path, who: &Who, alias: &str) -> bool {
-    lock_file!(path);
-    let Ok(text) = std::fs::read_to_string(path) else { return false };
-    let jsonl = path.extension().is_some_and(|e| e == "jsonl");
+/// The text of a `.json` or `.jsonl` file with the person scrubbed out, or None when it does not name them.
+/// A line that is not JSON stays as it is.
+fn scrub_text(text: &str, jsonl: bool, who: &Who, alias: &str) -> Option<String> {
     let mut changed = false;
     let out = if jsonl {
         let lines: Vec<String> = text.lines().map(|l| match serde_json::from_str::<Value>(l) {
@@ -127,15 +125,22 @@ fn scrub_file(path: &Path, who: &Who, alias: &str) -> bool {
         }).collect();
         lines.join("\n") + "\n"
     } else {
-        let Ok(mut v) = serde_json::from_str::<Value>(&text) else { return false };
+        let mut v = serde_json::from_str::<Value>(text).ok()?;
         changed = scrub(&mut v, who, alias);
         serde_json::to_string_pretty(&v).unwrap_or_default()
     };
+    changed.then_some(out)
+}
+
+fn scrub_file(path: &Path, who: &Who, alias: &str) -> bool {
+    lock_file!(path);
+    let Ok(text) = std::fs::read_to_string(path) else { return false };
+    let Some(out) = scrub_text(&text, path.extension().is_some_and(|e| e == "jsonl"), who, alias) else { return false };
     #[cfg(unix)]
     let mode = { use std::os::unix::fs::PermissionsExt; std::fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o777) };
     #[cfg(not(unix))]
     let mode = None;
-    changed && atomic_write_bytes_with_mode(path, out.as_bytes(), mode).is_ok()
+    atomic_write_bytes_with_mode(path, out.as_bytes(), mode).is_ok()
 }
 
 fn json_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
@@ -158,6 +163,49 @@ pub fn scrub_shared(data_dir: &Path, who: &Who, alias: &str) -> usize {
     json_files(&data_dir.join("spaces"), 2, &mut files);
     // The desk and the company files list each keep their own lock for a load-change-save.
     crate::shared_files::locked(|| crate::desk::with_lock(|| files.iter().filter(|f| scrub_file(f, who, alias)).count()))
+}
+
+/// One file of an older backup (`rel` is its path in the data folder) as it would read after an erase: the person's own
+/// folder is left out (None), their account, keys, people-list and directory entries are removed, and the shared records
+/// are scrubbed as `scrub_shared` does. Anything else comes back as it was.
+pub fn clean_member(rel: &str, bytes: Vec<u8>, who: &Who, alias: &str) -> Option<Vec<u8>> {
+    if rel.starts_with(&format!("people/{}/", who.person_id)) {
+        return None;
+    }
+    let parts: Vec<&str> = rel.split('/').collect();
+    let (dirs, file) = (&parts[..parts.len() - 1], parts[parts.len() - 1]);
+    let email = Some(who.email.as_str()).filter(|m| !m.is_empty());
+    let is_them = |e: &Value| ["id", "person_id", "user_id"].iter().any(|k| e[*k].as_str().is_some_and(|x| who.is_id(x))) || email.is_some_and(|m| e["email"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(m)));
+    // (list inside the file, or None for a bare list)
+    let list = match rel {
+        "auth_users.json" => Some(Some("users")),
+        "auth_sessions.json" => Some(Some("sessions")),
+        "api_keys.json" => Some(Some("keys")),
+        "people.json" => Some(Some("people")),
+        "company/desk/directory.json" => Some(None),
+        _ => None,
+    };
+    if let Some(key) = list {
+        let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else { return Some(bytes) };
+        let items = match key { Some(k) => v[k].as_array_mut(), None => v.as_array_mut() };
+        let Some(items) = items else { return Some(bytes) };
+        let before = items.len();
+        items.retain(|e| !is_them(e));
+        if items.len() == before {
+            return Some(bytes);
+        }
+        if rel == "people.json" && v["active"] == who.person_id.as_str() {
+            v["active"] = v["people"][0]["id"].clone();
+        }
+        return Some(serde_json::to_vec_pretty(&v).unwrap_or(bytes));
+    }
+    let shared = matches!(dirs.first(), Some(&"company") | Some(&"spaces")) && !dirs.iter().any(|d| LEAVE_ALONE.contains(d));
+    let jsonl = file.ends_with(".jsonl");
+    if !shared || !(jsonl || file.ends_with(".json")) || bytes.len() as u64 > MAX_FILE_BYTES {
+        return Some(bytes);
+    }
+    let Some(out) = std::str::from_utf8(&bytes).ok().and_then(|t| scrub_text(t, jsonl, who, alias)) else { return Some(bytes) };
+    Some(out.into_bytes())
 }
 
 #[cfg(test)]
@@ -216,6 +264,31 @@ mod tests {
             assert_eq!(std::fs::metadata(d.join("company/desk/mail.json")).unwrap().permissions().mode() & 0o777, 0o600, "a private file stays private");
         }
         assert_eq!(scrub_shared(&d, &lee(), "former-ab12cd"), 0, "nothing left to change");
+    }
+
+    #[test]
+    fn an_older_backups_files_read_as_they_would_after_an_erase() {
+        let clean = |rel: &str, body: &str| clean_member(rel, body.as_bytes().to_vec(), &lee(), "former-ab12cd").map(|b| String::from_utf8(b).unwrap());
+        assert_eq!(clean("people/lee-leaver/workspace/bid.txt", "Harbor"), None, "their own folder is left out");
+        assert_eq!(clean("people/sam-successor/workspace/bid.txt", "Harbor").as_deref(), Some("Harbor"));
+        let users = clean("auth_users.json", r#"{"version":1,"users":[{"id":"u-1","person_id":"lee-leaver","email":"lee@demo.example"},{"id":"u-2","person_id":"sam-successor","email":"sam@demo.example"}]}"#).unwrap();
+        assert!(!users.contains("u-1") && users.contains("u-2"), "{users}");
+        let people = clean("people.json", r#"{"people":[{"id":"lee-leaver"},{"id":"sam-successor"}],"active":"lee-leaver"}"#).unwrap();
+        assert!(people.contains("sam-successor") && !people.contains("lee-leaver"), "{people}");
+        assert!(people.contains(r#""active": "sam-successor""#), "the active person moves on: {people}");
+        let keys = clean("api_keys.json", r#"{"keys":[{"person_id":"lee-leaver"},{"person_id":"sam-successor"}]}"#).unwrap();
+        assert!(!keys.contains("lee-leaver") && keys.contains("sam-successor"));
+        let sessions = clean("auth_sessions.json", r#"{"sessions":[{"user_id":"u-1"},{"user_id":"u-2"}]}"#).unwrap();
+        assert!(!sessions.contains("u-1") && sessions.contains("u-2"));
+        let dir = clean("company/desk/directory.json", r#"[{"id":"lee-leaver","email":"lee@demo.example"},{"id":"sam-successor","email":"sam@demo.example"}]"#).unwrap();
+        assert!(!dir.contains("lee") && dir.contains("sam-successor"), "{dir}");
+        let mail = clean("company/desk/mail.json", r#"[{"owner":"lee-leaver","subject":"Bid from Lee Leaver"}]"#).unwrap();
+        assert!(mail.contains("former-ab12cd") && mail.contains("a former team member") && !mail.contains("Lee"), "{mail}");
+        let same = r#"{"customer":"Lee Leaver"}"#;
+        assert_eq!(clean("company/imports/crm.json", same).as_deref(), Some(same), "imports are not read");
+        assert_eq!(clean("company/files/notes.json", same).as_deref(), Some(same), "file contents are not read");
+        assert_eq!(clean("workspace/readme.txt", "Lee Leaver").as_deref(), Some("Lee Leaver"));
+        assert_eq!(clean("company/desk/mail.json", "[]").as_deref(), Some("[]"), "an untouched file keeps its exact bytes");
     }
 
     #[test]
