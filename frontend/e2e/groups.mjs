@@ -9,7 +9,7 @@ const app = http.createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d));
   req.on("end", () => {
-    posts.push(body);
+    if (req.method === "POST") posts.push(body); // a page read by the agent is not a send
     res.writeHead(200, { "content-type": "application/json" });
     res.end('{"ok":true}');
   });
@@ -34,7 +34,8 @@ try {
   await p.locator("#composer-input").press("Enter");
 
   await step("five rows wait as one card in the chat, and nothing has gone to the app", async () => {
-    await p.getByTestId("approval-group").waitFor({ timeout: LONG });
+    // The real AI queues the rows one by one: look once the card names all five.
+    await p.getByTestId("approval-group").locator("h3").filter({ hasText: "Send 5 rows" }).waitFor({ timeout: LONG });
     await shot(p, "chat-group");
     const alone = await p.locator('section[aria-label^="Approval request"]').count();
     const title = await p.getByTestId("approval-group").locator("h3").innerText();
