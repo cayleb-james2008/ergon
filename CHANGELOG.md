@@ -10,6 +10,7 @@ itself from the newest release (see README, "Versions and updates").
 - **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, and turns down a figure that does not match the data. Idea tests can also be started over the web.
 
 ### Fixed
+- **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
 - **Big spreadsheets no longer stop partway**: cleaning and reconciling now get through tens of thousands of rows, a filter on numbers no longer counts "n/a" as one, and a second wait for a busy AI shows on screen.
 
 ## 0.51.9 - 2026-12-07

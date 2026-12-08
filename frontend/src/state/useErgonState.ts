@@ -674,6 +674,13 @@ export function useErgonState() {
         announce(`Task could not finish: ${text}`);
       }
       void loadBootstrap();
+      // The bootstrap carries the main chat only: a side chat reads its own saved answer, or it never shows.
+      const id = threadIdRef.current;
+      if (id !== "main") {
+        void call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`).then((t) => {
+          if (t.ok && threadIdRef.current === id) setMessages((prev) => savedChatMessages(t.data.messages ?? []).map((m, i) => (prev[i]?.role === m.role ? { ...m, id: prev[i]!.id } : m)));
+        });
+      }
     };
 
     const connect = async () => {
