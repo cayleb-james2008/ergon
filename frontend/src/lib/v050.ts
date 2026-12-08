@@ -76,6 +76,7 @@ export type PermissionGateCardData = {
   risk_tier: "low" | "medium" | "high";
   diff_preview?: string | null;
   status: "pending" | "approved" | "denied" | "revised" | "failed";
+  yes?: string;
 };
 
 export type SetupWizardCardData = {
