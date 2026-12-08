@@ -1217,10 +1217,12 @@ pub(super) fn start_retention_thread(state: &Arc<AppState>) {
 /// Once an hour, website changes whose days are up are judged: a clearly worse one is put back, a clearly better one
 /// is offered for the company playbook.
 pub(super) fn start_site_tests_thread(state: &Arc<AppState>) {
-    let weak = Arc::downgrade(state);
+    let (weak, mut first) = (Arc::downgrade(state), true);
     let tick_ms = std::env::var("ERGON_SITE_TESTS_TICK_MS").ok().and_then(|s| s.trim().parse::<u64>().ok()).map_or(3_600_000, |ms| ms.clamp(250, 3_600_000));
     std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(tick_ms));
+        // The first look comes a minute after start, so a box that was off when a test fell due catches up at once.
+        std::thread::sleep(std::time::Duration::from_millis(if first { tick_ms.min(60_000) } else { tick_ms }));
+        first = false;
         let Some(st) = weak.upgrade() else { break };
         if shutdown_requested() {
             break;

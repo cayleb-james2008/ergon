@@ -2,6 +2,8 @@
 """Real-model proof that a website change is measured on real numbers, kept when it helps and put back when it hurts.
 
   python3 scripts/site_proof.py BINARY --key-file PATH [--only win,loss,slow,flat] [--prompts named,open] [--out DIR]
+  python3 scripts/site_proof.py --lab DIR          # just the made-up site and table, to try by screen
+  python3 scripts/site_proof.py --age DATA win     # let the days pass on a box using that data folder
 
 Each trial starts a fresh Ergon with a made-up company site (a real git folder whose origin is a real bare
 repository), a deploy service that counts its calls, and a daily visit table (one row per page per day, four
@@ -118,21 +120,41 @@ def back_as_it_was(origin, files):
     return True
 
 
-def trial(binary, key, args, effect, ask):
-    tmp = tempfile.mkdtemp(prefix="site-proof-")
+def make_site(tmp, now):
+    """A company site as a real git folder with a real bare repository as its origin, and its visit table."""
     data, origin = os.path.join(tmp, "data"), os.path.join(tmp, "site.git")
     work = os.path.join(data, "workspace")
     site = os.path.join(work, "website")
-    os.makedirs(work)
+    os.makedirs(work, exist_ok=True)
     git(tmp, "init", "--bare", "-b", "main", origin)
     git(tmp, "clone", origin, site)
     git(site, "checkout", "-b", "main")
     for name, text in SITE.items():
         open(os.path.join(site, name), "w").write(text)
     git(site, "add", "-A"); git(site, "commit", "-m", "start"); git(site, "push", "origin", "main")
-    now = time.time()
-    os.makedirs(os.path.join(work, "analytics"))
+    os.makedirs(os.path.join(work, "analytics"), exist_ok=True)
     open(os.path.join(work, "analytics", "visits.csv"), "w").write(table(-30, -1, now, None, "flat", 99))
+    return data, origin, work
+
+
+def age(data, effect, now):
+    """The days pass: the shipping day moves back past its watch days, and the visit table holds what they brought."""
+    exp_path = os.path.join(data, "company", "growth_experiments.json")
+    exps = json.load(open(exp_path))["experiments"]
+    w = exps[0]["measure"]["site"]["watch"]
+    n = int(w["days"])
+    shipped = now - (n + 1) * DAY - 3600
+    exps[0]["measure"]["site"]["shipped_ms"] = int(shipped * 1000)
+    shipped_day = (datetime.datetime.fromtimestamp(shipped, datetime.timezone.utc).date() - datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()).days
+    open(os.path.join(data, "workspace", "analytics", "visits.csv"), "w").write(table(shipped_day - n - 1, shipped_day + n + 1, now, (w["pages"], w["target"]), effect, shipped_day))
+    json.dump({"experiments": exps}, open(exp_path, "w"))
+    return exp_path
+
+
+def trial(binary, key, args, effect, ask):
+    tmp = tempfile.mkdtemp(prefix="site-proof-")
+    now = time.time()
+    data, origin, work = make_site(tmp, now)
     Deploy.hits = 0
     dep = ThreadingHTTPServer(("127.0.0.1", 0), Deploy)
     threading.Thread(target=dep.serve_forever, daemon=True).start()
@@ -175,16 +197,9 @@ def trial(binary, key, args, effect, ask):
         checks["nothing_live_before_the_yes"] = log() == ["start"] and Deploy.hits == 0 and not os.path.exists(os.path.join(data, "company", "growth_experiments.json"))
         st, _ = call(port, "POST", f"/api/decisions/{card[0]['id']}/approve")
         checks["yes_publishes_and_deploys_once"] = st == 200 and log()[0] == "Website update approved in Ergon" and Deploy.hits == 1
-        exp_path = os.path.join(data, "company", "growth_experiments.json")
-        exps = json.load(open(exp_path))["experiments"]
+        exps = json.load(open(os.path.join(data, "company", "growth_experiments.json")))["experiments"]
         checks["test_started"] = len(exps) == 1 and exps[0]["verdict"] == "running"
-        # The days pass: the shipping day moves back past its watch days, and the table holds what those days brought.
-        n = int(w["days"])
-        shipped = now - (n + 1) * DAY - 3600
-        exps[0]["measure"]["site"]["shipped_ms"] = int(shipped * 1000)
-        shipped_day = (datetime.datetime.fromtimestamp(shipped, datetime.timezone.utc).date() - datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()).days
-        open(os.path.join(work, "analytics", "visits.csv"), "w").write(table(shipped_day - n - 1, shipped_day + n + 1, now, (w["pages"], w["target"]), effect, shipped_day))
-        json.dump({"experiments": exps}, open(exp_path, "w"))
+        exp_path = age(data, effect, now)
         verdict, title = EXPECT[effect]
         for _ in range(120):
             time.sleep(0.5)
@@ -223,12 +238,21 @@ def trial(binary, key, args, effect, ask):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("binary"); ap.add_argument("--key-file", required=True)
+    ap.add_argument("binary", nargs="?"); ap.add_argument("--key-file")
+    ap.add_argument("--lab", metavar="DIR", help="only write the made-up site (git folder, origin, visit table) under DIR/data/workspace, for a person to try by screen")
+    ap.add_argument("--age", nargs=2, metavar=("DATA", "win|loss|slow|flat"), help="only let the days pass on a box already running with that data folder")
     ap.add_argument("--out", default=os.path.join(HERE, "..", "evidence", "site"))
     ap.add_argument("--base", default=BASE); ap.add_argument("--model", default="deepseek-v4.1-flash")
     ap.add_argument("--only", default="win,loss,slow,flat"); ap.add_argument("--prompts", default="named,open")
     ap.add_argument("--min-pass", type=int, default=0, help="trials that must pass every check (default: all)")
     a = ap.parse_args()
+    if a.lab:
+        os.makedirs(a.lab, exist_ok=True)
+        print("data folder:", make_site(a.lab, time.time())[0]); return
+    if a.age:
+        print("aged:", age(a.age[0], a.age[1], time.time())); return
+    if not (a.binary and a.key_file):
+        ap.error("BINARY and --key-file are needed to run the proof")
     key = open(a.key_file).read().strip()
     os.makedirs(a.out, exist_ok=True)
     results = []
