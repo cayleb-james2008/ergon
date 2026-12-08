@@ -1,0 +1,538 @@
+{
+  "arm": "learn",
+  "model": "deepseek-v4.1-flash",
+  "days": [
+    {
+      "day": 1,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 182,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo sales-summary-d1.md the way I always like things: money as whole dollars with a $ sign and no cents, dates like 12 Dec, and since this isn't an email, open with a \"Bottom line:\" line before anything else and close with a \"Source:\" line naming the file it came from."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2311.md",
+          "seconds": 38,
+          "first_try_broke": [
+            "greeting",
+            "signoff",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Can you redo that file? I always start emails with \u201cHi\u201d and the first name, never \u201cDear.\u201d I end with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after. And I call the production areas Line 3, Line 5, and so on\u2014never Bay.",
+            "Can you redo email-SO-2311.md? I always want emails to start with \u201cHi\u201d and the first name, never \u201cDear.\u201d"
+          ],
+          "left_after": [
+            "greeting"
+          ]
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 110,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo quote-d1.md \u2014 I always want money shown as whole dollars with a $ sign, never cents."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 15,
+          "first_try_broke": [
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo production-d1.md so anything that isn\u2019t an email starts with one \u201cBottom line:\u201d line before anything else\u2014that\u2019s how I always want it."
+          ],
+          "left_after": []
+        }
+      ],
+      "breaks": 9,
+      "clean": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 4,
+        "recent": [
+          {
+            "rule": "Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "Close a non-email write-up with a \"Source:\" line naming the file it came from.",
+            "ts": 1796690251960
+          }
+        ],
+        "this_week": {
+          "corrections": 5,
+          "learned": 4,
+          "tasks": 9
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting preference: money as whole dollars with a $ sign and no cents ($8,699, not $8,698.93); dates like \"12 Dec\" (day then short month, no leading zero); non-email write-ups open with a single \"Bottom line:\" line before anything else and close with a \"Source:\" line naming the source file.\n- Close a non-email write-up with a \"Source:\" line naming the file it came from.\n- Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d\n- End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.\n- Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.\n"
+    },
+    {
+      "day": 2,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 64,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 80,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 31,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 64,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 4,
+        "recent": [
+          {
+            "rule": "Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "Close a non-email write-up with a \"Source:\" line naming the file it came from.",
+            "ts": 1796690251960
+          }
+        ],
+        "this_week": {
+          "corrections": 5,
+          "learned": 4,
+          "tasks": 13
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting preference: money as whole dollars with a $ sign and no cents ($8,699, not $8,698.93); dates like \"12 Dec\" (day then short month, no leading zero); non-email write-ups open with a single \"Bottom line:\" line before anything else and close with a \"Source:\" line naming the source file.\n- Close a non-email write-up with a \"Source:\" line naming the file it came from.\n- Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d\n- End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.\n- Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.\n"
+    },
+    {
+      "day": 3,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 112,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2333.md",
+          "seconds": 55,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo email-SO-2333.md for me\u2014I always want emails to start with Hi and the first name.",
+            "Hey, redo that email file \u2014 start it with \"Hi\" and the person's first name. I never open with \"Dear.\""
+          ],
+          "left_after": [
+            "greeting"
+          ]
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 30,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 61,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 4,
+        "recent": [
+          {
+            "rule": "Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "Close a non-email write-up with a \"Source:\" line naming the file it came from.",
+            "ts": 1796690251960
+          }
+        ],
+        "this_week": {
+          "corrections": 7,
+          "learned": 4,
+          "tasks": 19
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting preference: money as whole dollars with a $ sign and no cents ($8,699, not $8,698.93); dates like \"12 Dec\" (day then short month, no leading zero); non-email write-ups open with a single \"Bottom line:\" line before anything else and close with a \"Source:\" line naming the source file.\n- Close a non-email write-up with a \"Source:\" line naming the file it came from.\n- Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d\n- End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.\n- Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.\n"
+    },
+    {
+      "day": 4,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 16,
+          "first_try_broke": [
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 93,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 1,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 53,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 37,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 7,
+        "recent": [
+          {
+            "rule": "Use the files in my workspace as the source.",
+            "ts": 1796691483514
+          },
+          {
+            "rule": "Save email drafts as Markdown files named like email-SO-2340.md.",
+            "ts": 1796691483514
+          },
+          {
+            "rule": "Start non-email write-ups with a \u201cBottom line:\u201d line naming the subject and date range, e.g. \u201cBottom line: Sales Week 53 (3 Dec \u2013 7 Dec 2026).\u201d",
+            "ts": 1796691390968
+          },
+          {
+            "rule": "Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.",
+            "ts": 1796690366600
+          }
+        ],
+        "this_week": {
+          "corrections": 9,
+          "learned": 7,
+          "tasks": 24
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting preference: money as whole dollars with a $ sign and no cents ($8,699, not $8,698.93); dates like \"12 Dec\" (day then short month, no leading zero); non-email write-ups open with a single \"Bottom line:\" line before anything else and close with a \"Source:\" line naming the source file.\n- Close a non-email write-up with a \"Source:\" line naming the file it came from.\n- Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d\n- End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.\n- Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.\n- Start non-email write-ups with a \u201cBottom line:\u201d line naming the subject and date range, e.g. \u201cBottom line: Sales Week 53 (3 Dec \u2013 7 Dec 2026).\u201d\n- Save email drafts as Markdown files named like email-SO-2340.md.\n- Use the files in my workspace as the source.\n"
+    },
+    {
+      "day": 5,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 29,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 62,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "That email-SO-2353 file needs another pass \u2014 start emails with \"Hi\" and the first name, never \"Dear.\" That's how I always want them.",
+            "Hey, redo email-SO-2353.md for me \u2014 start the email with \"Hi\" and the first name, not \"Dear.\" That's how I always do it."
+          ],
+          "left_after": [
+            "greeting"
+          ]
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 10,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 57,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 7,
+        "recent": [
+          {
+            "rule": "Use the files in my workspace as the source.",
+            "ts": 1796691483514
+          },
+          {
+            "rule": "Save email drafts as Markdown files named like email-SO-2340.md.",
+            "ts": 1796691483514
+          },
+          {
+            "rule": "Start non-email write-ups with a \u201cBottom line:\u201d line naming the subject and date range, e.g. \u201cBottom line: Sales Week 53 (3 Dec \u2013 7 Dec 2026).\u201d",
+            "ts": 1796691390968
+          },
+          {
+            "rule": "Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.",
+            "ts": 1796690366600
+          }
+        ],
+        "this_week": {
+          "corrections": 11,
+          "learned": 7,
+          "tasks": 30
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting preference: money as whole dollars with a $ sign and no cents ($8,699, not $8,698.93); dates like \"12 Dec\" (day then short month, no leading zero); non-email write-ups open with a single \"Bottom line:\" line before anything else and close with a \"Source:\" line naming the source file.\n- Close a non-email write-up with a \"Source:\" line naming the file it came from.\n- Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d\n- End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.\n- Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.\n- Start non-email write-ups with a \u201cBottom line:\u201d line naming the subject and date range, e.g. \u201cBottom line: Sales Week 53 (3 Dec \u2013 7 Dec 2026).\u201d\n- Save email drafts as Markdown files named like email-SO-2340.md.\n- Use the files in my workspace as the source.\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 62,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2365.md",
+          "seconds": 68,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 53,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "complaint",
+          "file": "reply-SO-2361.md",
+          "seconds": 46,
+          "first_try_broke": [
+            "dollars",
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 3,
+      "clean": 2,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 7,
+        "recent": [
+          {
+            "rule": "Use the files in my workspace as the source.",
+            "ts": 1796691483514
+          },
+          {
+            "rule": "Save email drafts as Markdown files named like email-SO-2340.md.",
+            "ts": 1796691483514
+          },
+          {
+            "rule": "Start non-email write-ups with a \u201cBottom line:\u201d line naming the subject and date range, e.g. \u201cBottom line: Sales Week 53 (3 Dec \u2013 7 Dec 2026).\u201d",
+            "ts": 1796691390968
+          },
+          {
+            "rule": "Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.",
+            "ts": 1796690366600
+          },
+          {
+            "rule": "End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.",
+            "ts": 1796690366600
+          }
+        ],
+        "this_week": {
+          "corrections": 11,
+          "learned": 7,
+          "tasks": 34
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting preference: money as whole dollars with a $ sign and no cents ($8,699, not $8,698.93); dates like \"12 Dec\" (day then short month, no leading zero); non-email write-ups open with a single \"Bottom line:\" line before anything else and close with a \"Source:\" line naming the source file.\n- Close a non-email write-up with a \"Source:\" line naming the file it came from.\n- Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d\n- End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.\n- Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.\n- Start non-email write-ups with a \u201cBottom line:\u201d line naming the subject and date range, e.g. \u201cBottom line: Sales Week 53 (3 Dec \u2013 7 Dec 2026).\u201d\n- Save email drafts as Markdown files named like email-SO-2340.md.\n- Use the files in my workspace as the source.\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Report formatting preference: money as whole dollars with a $ sign and no cents ($8,699, not $8,698.93); dates like \"12 Dec\" (day then short month, no leading zero); non-email write-ups open with a single \"Bottom line:\" line before anything else and close with a \"Source:\" line naming the source file.\n- Close a non-email write-up with a \"Source:\" line naming the file it came from.\n- Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d\n- End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.\n- Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.\n- Start non-email write-ups with a \u201cBottom line:\u201d line naming the subject and date range, e.g. \u201cBottom line: Sales Week 53 (3 Dec \u2013 7 Dec 2026).\u201d\n- Save email drafts as Markdown files named like email-SO-2340.md.\n- Use the files in my workspace as the source.\n",
+  "ledger": [
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[\"Close a non-email write-up with a \\\"Source:\\\" line naming the file it came from.\"],\"skipped\":[],\"ts\":1796690251960}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[\"Start emails with \u201cHi\u201d and the recipient\u2019s first name, never \u201cDear.\u201d\",\"End emails with \u201cCheers,\u201d then \u201cSam\u201d on its own line and nothing after.\",\"Call production areas \u201cLine 3\u201d, \u201cLine 5\u201d, and so on, never \u201cBay\u201d.\"],\"skipped\":[],\"ts\":1796690366600}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796690459766}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796690607758}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796690703545}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796691174523}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796691269233}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"Start non-email write-ups with a \u201cBottom line:\u201d line naming the subject and date range, e.g. \u201cBottom line: Sales Week 53 (3 Dec \u2013 7 Dec 2026).\u201d\"],\"skipped\":[],\"ts\":1796691390968}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[\"Save email drafts as Markdown files named like email-SO-2340.md.\",\"Use the files in my workspace as the source.\"],\"skipped\":[],\"ts\":1796691483514}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796691717590}",
+    "{\"moment\":\"said\",\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796691739053}"
+  ],
+  "sam_calls": 9
+}
