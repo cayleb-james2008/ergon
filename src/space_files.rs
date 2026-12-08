@@ -450,7 +450,7 @@ pub fn note_helper(rel: &str) -> bool {
         // A file the person asked for by name or in its own format (Markdown, text, CSV, a copy to keep) is theirs to keep: when
         // in doubt nothing is removed.
         let ask = run.task.lock().unwrap_or_else(|p| p.into_inner()).to_lowercase();
-        if [rel.to_lowercase().as_str(), ".md", "markdown", "text", "txt", "csv", "plain", "keep", "both", "twice", "copy", "edit"].iter().any(|w| ask.contains(w)) {
+        if [rel.to_lowercase().as_str(), ".md", "markdown", "text", "txt", "csv", "plain", "keep", "both", "twice", "copy"].iter().any(|w| ask.contains(w)) || ask.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with("edit")) {
             return false;
         }
         run.helpers.lock().unwrap_or_else(|p| p.into_inner()).insert(rel.to_string());
