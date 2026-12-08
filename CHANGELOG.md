@@ -6,6 +6,8 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+## 0.51.10 - 2026-12-08
+
 ### Added
 - **Ergon can fix its own small bugs.** When a person or an agent reports a small problem in Ergon and an administrator says yes, the report leaves the box as a short note with no company text. In the project's checks, a maintainer agent reads the note, writes the smallest fix and a test for it, runs every check, merges it, runs the real-AI check on the merged code, and only then publishes a release that every box's updater offers. If the real-AI check goes red twice, the change is taken back and nothing is released. It refuses anything that touches approvals, sign-in, backups, updates, the audit trail or other safety rules, anything that asks to loosen one, and anything over six files or 150 lines; it ships at most ten fixes a day, and setting the project variable `ERGON_MAINTAINER` to `off` stops it at once. Rust fixes only for now (it cannot rebuild the screens). Proof and limits: `evidence/maintainer/README.md`, `docs/SELF-IMPROVEMENT.md`.
 - **Every mistake becomes a permanent test.** A no, a changed draft, a repeated ask, a Stop, a run that ends without an answer or an unreadable AI reply now leaves one scrubbed case on the box (kind of request, tools, what went wrong, a check where the kind says what "fixed" is). Names, amounts, addresses, links and file names are taken out before anything is kept. The nightly real-model check runs the saved cases (`evals/regressions.json`) and turns red when a steady one fails twice, what edits taught joins the replay of changes to the same wording, and the weekly page says how many were kept. No new screen.
