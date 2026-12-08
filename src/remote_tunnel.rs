@@ -1475,7 +1475,7 @@ fn read_ws_frame_nonblocking_idle<R: Read>(reader: &mut R) -> Result<Option<WsFr
         Err(e)
             if matches!(
                 e.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
             ) =>
         {
             return Ok(None);
@@ -2481,6 +2481,17 @@ pub fn reset_nonce_cache_for_tests() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interrupted_idle_read_does_not_drop_the_tunnel() {
+        struct Interrupted;
+        impl Read for Interrupted {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::Interrupted.into())
+            }
+        }
+        assert!(matches!(read_ws_frame_nonblocking_idle(&mut Interrupted), Ok(None)));
+    }
 
     #[test]
     fn exec_run_is_mutating_even_when_the_caller_says_read_only() {
