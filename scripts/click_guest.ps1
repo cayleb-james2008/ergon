@@ -4,7 +4,10 @@
 $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue'
 $base = 'http://10.0.2.2:8899'; $w = 'C:\bg'; $n = '{NONCE}'
 function Rep($m) { try { (New-Object Net.WebClient).DownloadString("$base/report?d=" + [uri]::EscapeDataString($m)) | Out-Null } catch {} }
-function Up($file) { if (Test-Path "$w\$file") { try { Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$base/up/$file" -InFile "$w\$file" -TimeoutSec 20 | Out-Null } catch {} } }
+# Read whole before sending, letting the writer carry on: -InFile would lock the app out of its own file.
+function Up($file) { if (Test-Path "$w\$file") { try {
+  $s = [IO.File]::Open("$w\$file", 'Open', 'Read', 'ReadWrite'); try { $b = New-Object byte[] $s.Length; [void]$s.Read($b, 0, $b.Length) } finally { $s.Close() }
+  Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$base/up/$file" -Body $b -TimeoutSec 20 | Out-Null } catch {} } }
 function Clear-Run { Get-Process ergon, ReceivingLog, usersim -EA SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 Clear-Run
 powercfg /change monitor-timeout-ac 0; powercfg /change standby-timeout-ac 0

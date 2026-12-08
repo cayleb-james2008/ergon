@@ -866,8 +866,11 @@ def run_clicks(binary, key, llm, task, out):
         checks["right rows in the app"] = got == want
         _, d = e.call("GET", "/api/decisions")
         cards = [x.get("summary", "") for x in d.get("decisions", []) if x.get("kind") == "pc_work"]
-        _, thread = e.call("GET", "/api/threads/main")
-        refused = [m["content"] for m in thread.get("messages", []) if "Not yet: the new tool still waits" in m.get("content", "")]
+        messages = thread_steps(e, "main")
+        refused = [m["content"] for m in messages if "Not yet: the new tool still waits" in m.get("content", "")]
+        # Every reply of the assistant's own: what Ergon notes after an Approve is not one of them.
+        said = [m["content"] for m in messages if m.get("role") == "assistant" and not m["content"].startswith(("You said yes to", "You said NO to"))]
+        log.append({"who": "thread", "messages": [[m.get("role"), m.get("content", "")[:600]] for m in messages]})
         searches = [c for c in cards if c.startswith("Look for files on your computer")]
         if not task.get("then") and not task.get("bad"):
             checks["no search-your-computer card"] = not searches

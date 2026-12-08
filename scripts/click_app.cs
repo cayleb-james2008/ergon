@@ -5,7 +5,13 @@ using System; using System.Drawing; using System.IO; using System.Windows.Forms;
 class ReceivingLog : Form {
   readonly TextBox[] boxes = new TextBox[4];
   readonly FlowLayoutPanel rows = new FlowLayoutPanel { Location = new Point(20, 230), Size = new Size(430, 260), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-  static void Note(string what) { File.AppendAllText(@"C:\bg\events.txt", what + "\r\n"); }
+  // Something else may be reading the file: wait for it rather than crash the program.
+  static void Add(string file, string line) {
+    for (int i = 0; ; i++)
+      try { File.AppendAllText(@"C:\bg\" + file, line + "\r\n"); return; }
+      catch (IOException) { if (i == 100) throw; System.Threading.Thread.Sleep(20); }
+  }
+  static void Note(string what) { Add("events.txt", what); }
   void Row(string text) {
     var line = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
     var delete = new Button { Text = "Delete" };
@@ -28,7 +34,7 @@ class ReceivingLog : Form {
     save.Click += delegate {
       var cells = Array.ConvertAll(boxes, b => b.Text.Trim());
       Note("save|" + string.Join(" ", cells));
-      File.AppendAllText(@"C:\bg\received.txt", string.Join("|", cells) + "\r\n");
+      Add("received.txt", string.Join("|", cells));
       Row(string.Join(", ", cells));
       saved.Text = "Saved " + boxes[0].Text;
       foreach (var b in boxes) b.Clear();
