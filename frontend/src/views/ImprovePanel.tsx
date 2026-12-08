@@ -61,11 +61,11 @@ function tidy(text: string) {
     adopted && `${adopted} adopted`, declined && `${declined} declined`, undone && `${undone} undone`,
   ].filter(Boolean);
   const rest = text.slice(m[0].length);
-  const head = parts.length ? `Ergon this week: ${parts.join(", ")}.` : CALM;
+  const head = parts.length ? `${parts.join(", ")}.` : CALM;
   return [head, rest].filter(Boolean).join("\n");
 }
 
-/** "Ergon got better this week": the weekly page and the list of suggestions, with a yes, a no and an undo. */
+/** "Ergon this week": the weekly page and the list of suggestions, with a yes, a no and an undo. */
 export function ImprovePanel() {
   const [data, setData] = useState<ImproveOverview | null>(null);
   const [busy, setBusy] = useState("");
@@ -86,9 +86,11 @@ export function ImprovePanel() {
 
   if (!data) return null;
   const shown = data.proposals.filter((p) => !["expired", "denied"].includes(p.status)).slice(0, 8);
+  // "Got better" only when a change was really taken on.
+  const title = data.report.adopted ? "Ergon got better this week" : "Ergon this week";
   return (
-    <section aria-label="Ergon got better this week" className="flex min-w-0 flex-col gap-2" data-testid="improve-panel">
-      <SectionTitle icon={Sparkles} title="Ergon got better this week" />
+    <section aria-label={title} className="flex min-w-0 flex-col gap-2" data-testid="improve-panel">
+      <SectionTitle icon={Sparkles} title={title} />
       <div className="min-w-0 rounded-xl border border-hairline bg-surface p-4">
         <p className="whitespace-pre-line text-[15px] leading-[22px] text-ink">{tidy(data.report.text)}</p>
         {data.report.paused && <p className="mt-2 text-sm text-ink-2">Improvements are paused.</p>}

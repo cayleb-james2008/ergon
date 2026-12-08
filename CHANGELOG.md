@@ -7,6 +7,7 @@ itself from the newest release (see README, "Versions and updates").
 ## Unreleased
 
 ### Fixed
+- **The weekly summary only says "Ergon got better" when a change was taken on.** With nothing adopted the Company page now heads it "Ergon this week".
 - **A question asked twice shows once, and a different question still goes through.** A second ask of what is already waiting now answers with the existing question instead of an error, so no run counts it as a failure.
 - **The Office desk shows "Set up" and "Estimate replies" to the owner of a local install**, and its card in the Library shows the desk instead of a blank box. A numbered list that numbers its own items no longer shows each number twice.
 
