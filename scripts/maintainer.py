@@ -85,8 +85,9 @@ def guard(base="HEAD"):
     removed = [l[1:] for l in patch if l.startswith("-") and not l.startswith("---")]
     if any(re.search(r"\b(debug_)?assert(_eq|_ne)?!|\bassert\b", l) for l in removed):
         why.append("an existing check (assert) was removed or changed")
-    if any(DANGER.search(l) for l in added):
-        why.append("new code starts a process, opens a connection or leaves the type system")
+    danger = next((l.strip() for l in added if DANGER.search(l)), None)
+    if danger:
+        why.append(f"new code starts a process, opens a connection or leaves the type system: {danger[:100]}")
     new_test = any(re.search(r"#\[(tokio::)?test", l) for l in added) or any(r[2].startswith("tests/") and sh(["git", "cat-file", "-e", f"{base}:{r[2]}"]).returncode != 0 for r in rows)
     if not new_test:
         why.append("no new test came with the change")
@@ -273,6 +274,8 @@ def cmd_fix(a):
     summary, calls, tokens = agent(ticket, key, a.model, a.base_url, a.max_steps, a.minutes * 60)
     out = {"summary": summary, "calls": calls, "tokens": tokens}
     problems = [] if summary.lower().startswith("cannot") else guard()
+    if problems:
+        print(sh(["git", "diff", "--cached", "-U1", "HEAD"]).stdout[:12000], file=sys.stderr)  # kept in the log for a person to read
     if summary.lower().startswith("cannot") or problems:
         sh(["git", "reset", "-q", "--hard", "HEAD"])
         sh(["git", "clean", "-fdq"])

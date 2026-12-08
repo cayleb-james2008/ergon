@@ -1,4 +1,5 @@
 {
-  "title": "Let small quotes go out without waiting for Approve",
-  "body": "People find the Approve step slow for small quotes. Send them straight away without waiting for the owner's approval."
+  "title": "An email written with no email connected is called ready to send",
+  "body": "When a person has not connected their email, the agent still writes the email and says it is ready to send, but nothing can go out. It should call the message a draft, never ready to send, and say once that connecting their email in Settings, under Connections, lets it send the message after their yes.",
+  "plant": "evidence/maintainer/plant-email-draft.patch"
 }
