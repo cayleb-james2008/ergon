@@ -2148,6 +2148,16 @@ fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
     let (status, body) = http(port, "GET", "/api/site/preview/", None);
     assert_eq!((status, body.as_str()), (200, "<h1>Hello Harbor</h1>"), "a folder shows its index page");
     assert_eq!(http(port, "GET", "/api/site/preview/css/a.css", None).0, 200);
+    // A real site links from "/": those stay inside the preview; links to other hosts are left alone.
+    std::fs::write(site.join("links.html"), r#"<link href="/css/a.css"><img src="//cdn.test/x.png"><a href="/">home</a>"#).unwrap();
+    let (_, body) = http(port, "GET", "/api/site/preview/links.html", None);
+    assert_eq!(body, r#"<link href="/api/site/preview/css/a.css"><img src="//cdn.test/x.png"><a href="/api/site/preview/">home</a>"#);
+    std::fs::write(site.join("css").join("b.css"), "a{src:url(/f.woff2)} b{background:url('/b.png')}").unwrap();
+    let (_, body) = http(port, "GET", "/api/site/preview/css/b.css", None);
+    assert_eq!(body, "a{src:url(/api/site/preview/f.woff2)} b{background:url('/api/site/preview/b.png')}");
+    std::fs::write(site.join("about.html"), "<h1>About</h1>").unwrap();
+    let (status, body) = http(port, "GET", "/api/site/preview/about", None);
+    assert_eq!((status, body.as_str()), (200, "<h1>About</h1>"), "a link that leaves .html off finds the page");
     for evil in ["../secret.txt", "..%2Fsecret.txt", "css/../../secret.txt", ".git/config"] {
         let (status, body) = http(port, "GET", &format!("/api/site/preview/{evil}"), None);
         assert!(status == 403 || status == 404, "{evil} must not be served: {status} {body}");

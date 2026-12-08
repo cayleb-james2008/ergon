@@ -1,5 +1,25 @@
 use super::*;
 
+/// A site links from "/", which inside Ergon is Ergon itself: keep those links in the preview.
+// shortcut: covers href, src, poster and url(); add srcset when a site needs it.
+fn keep_links_in_preview(mut text: String) -> String {
+    const INSIDE: &str = "api/site/preview/";
+    for open in ["href=\"/", "src=\"/", "poster=\"/", "href='/", "src='/", "url(/", "url(\"/", "url('/"] {
+        let mut parts = text.split(open);
+        let mut out = parts.next().unwrap_or("").to_string();
+        for rest in parts {
+            out.push_str(open);
+            // "//host/…" is another site; an already rewritten link stays as it is.
+            if !rest.starts_with('/') && !rest.starts_with(INSIDE) {
+                out.push_str(INSIDE);
+            }
+            out.push_str(rest);
+        }
+        text = out;
+    }
+    text
+}
+
 /// Routes workspace file listing/content/upload/export, file history/restore, and audit bundles.
 pub(super) fn try_route_files_and_audit(
     stream: &mut ConnStream,
@@ -810,6 +830,10 @@ pub(super) fn try_route_files_and_audit(
             {
                 return Some(respond_err(stream, 403, "path escapes the website"));
             }
+            // A site's own links often leave ".html" off ("/about").
+            let page = format!("{rel}.html");
+            let bare = !rel.rsplit('/').next().unwrap_or("").contains('.');
+            let rel = if bare && runtime.cfg.workspace_dir.join("website").join(&page).is_file() { page } else { rel };
             let full = match sandbox_path_resolving(&runtime.cfg.workspace_dir, &format!("website/{rel}"), true) {
                 Ok(p) => p,
                 Err(e) => return Some(respond_err(stream, 403, &e)),
@@ -833,6 +857,10 @@ pub(super) fn try_route_files_and_audit(
                 "woff2" => "font/woff2",
                 "txt" => "text/plain; charset=utf-8",
                 _ => "application/octet-stream",
+            };
+            let bytes = match std::str::from_utf8(&bytes) {
+                Ok(text) if matches!(ext.as_str(), "html" | "htm" | "css") => keep_links_in_preview(text.to_string()).into_bytes(),
+                _ => bytes,
             };
             respond_bytes(
                 stream,
