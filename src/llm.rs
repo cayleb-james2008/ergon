@@ -1287,6 +1287,11 @@ pub(crate) fn normalize_model_reply(mut v: Value) -> Value {
             }
             obj.insert("args".to_string(), Value::Object(extra));
         }
+        // Seen: a desktop step called as a tool of its own, {"tool":"read_window","args":{...}}.
+        if let Some(step) = obj.get("tool").and_then(Value::as_str).filter(|t| crate::desktop_control::BACKGROUND_ACTIONS.contains(t)).map(str::to_string) {
+            obj.insert("tool".to_string(), "desktop_action".into());
+            obj["args"]["action"] = step.into();
+        }
         if obj.get("done").and_then(|d| d.as_str()) == Some("true") {
             obj.insert("done".to_string(), Value::Bool(true));
         }
@@ -1520,6 +1525,13 @@ mod tests {
         // A tool whose own input has a field called "args" keeps it.
         let kept = super::parse_model_reply(r#"{"tool":"test_tool","args":{"args":{"n":1},"source":"x"}}"#).unwrap();
         assert_eq!(kept["args"]["source"], "x");
+    }
+
+    #[test]
+    fn a_desktop_step_called_as_a_tool_is_a_desktop_action() {
+        let got = super::parse_model_reply(r#"{"tool":"read_window","args":{"window":"7"}}"#).unwrap();
+        assert_eq!((&got["tool"], &got["args"]["action"], &got["args"]["window"]), (&"desktop_action".into(), &"read_window".into(), &"7".into()));
+        assert_eq!(super::parse_model_reply(r#"{"tool":"read_file","args":{"path":"a"}}"#).unwrap()["tool"], "read_file");
     }
 
     #[test]

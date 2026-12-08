@@ -198,6 +198,8 @@ fn learn_rows_example_turns_a_sheet_into_rows_to_type() {
     std::fs::write(cfg.workspace_dir.join("slip.csv"), "PO,Item,Shipped,Notes\nPO-1,Chair FC-20,120,\nPO-2,Table ST-60,24,2 cartons crushed\n").unwrap();
     let out = skills::run_library_skill(&cfg, ergon_rs::tools::LEARN_EXAMPLE_ROWS, &["slip.csv".into()]).unwrap();
     assert!(out.contains("OK,PO-1,Chair FC-20,120") && out.contains("Damaged,PO-2,Table ST-60,24"), "{out}");
+    // A file that cannot be read fails the run; it must not come out as "0 lines".
+    assert!(skills::run_library_skill(&cfg, ergon_rs::tools::LEARN_EXAMPLE_ROWS, &["gone.csv".into()]).is_err());
     let _ = std::fs::remove_dir_all(root);
 }
 

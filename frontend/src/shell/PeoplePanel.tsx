@@ -499,7 +499,7 @@ export function PeoplePanel() {
                   <span className="text-sm font-medium text-ink">{p.summary}</span>
                   <ul className="flex flex-col gap-0.5 text-xs text-ink-2">
                     {p.steps.map((s) => (
-                      <li key={s.id}>{s.later ? "Later: " : "✓ "}{s.text}</li>
+                      <li key={s.id}>{s.later ? "Left as it is: " : "✓ "}{s.text}</li>
                     ))}
                   </ul>
                 </div>

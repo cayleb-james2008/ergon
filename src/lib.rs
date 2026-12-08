@@ -36,6 +36,7 @@ pub mod context_synthesis;
 pub mod contracts;
 pub mod decision_classifier;
 pub mod decision_log;
+pub mod erasure;
 pub mod delegation_audit;
 pub mod desk;
 pub mod desktop_control;
@@ -2353,7 +2354,7 @@ fn system_prompt_for_session(
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), set how many days chat is kept for everyone (retention: days, 0 keeps all), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|provider|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"of\": \"chat|mail|files\", \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user; this is how erasing is done, so file it straight away, the checklist is where your person confirms), set how many days chat, mail copies or files are kept for everyone (retention: of chat|mail|files, days, 0 keeps all), record that data training is off in the AI provider's account, which is how Box Health's privacy check turns green (provider kind, nothing else needed), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
@@ -2472,7 +2473,7 @@ fn is_new_recurring_work(task: &str) -> bool {
         "every week", "every day", "every morning", "every month", "each morning", "each day",
         "each week", "take that over", "take this over", "take it over", "from now on",
         "learn how i do", "watch this recording", "every saturday", "every sunday", "each month",
-        "going forward", "start doing", "learn it", "learn all of it", "learn this", "my whole day",
+        "going forward", "start doing", "learn it", "learn all of it", "learn this", "my whole day", "for me next time", "and remember how",
     ]
     .iter()
     .any(|p| t.contains(p))
@@ -2655,7 +2656,7 @@ fn with_unseen_note(summary: String, ledger: &WriteLedger, cards: &[crate::contr
         if id.is_empty() {
             break;
         }
-        summary = summary.replace(&format!("decision {id}"), "the request");
+        summary = summary.replace(&format!(" (decision {id})"), "").replace(&format!("decision {id}"), "decision");
     }
     // The cards are the answer too: what they state is checked the same way.
     let on_cards: String = cards.iter().filter(|c| matches!(c, crate::contracts::UiCard::SummaryCard { .. })).map(|c| format!(" {}", c.to_json())).collect();
@@ -4585,14 +4586,19 @@ fn run_loop(
                 ),
             };
             let (mut question, mut detail) = plain_ask(&tool, &args, &result_text);
+            let mut risk_tier = risk_tier;
             // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
             if tool == "request_it_change" {
                 if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    // A change that cannot be undone (an erase) shows the "Big step" mark, as the Today card does.
+                    if d["hold"] == true || d["payload"]["hold"] == true {
+                        risk_tier = "high";
+                    }
                     if let Some(t) = d["payload"]["title"].as_str().or_else(|| d["title"].as_str()).filter(|t| !t.trim().is_empty()) {
                         question = t.to_string();
                     }
                     let lines: Vec<String> = d["payload"]["steps"].as_array().or_else(|| d["steps"].as_array()).into_iter().flatten()
-                        .map(|s| format!("- {}{}", if s["later"] == true { "Later: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
+                        .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
                     if !lines.is_empty() {
                         detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
                     }
@@ -6297,6 +6303,8 @@ mod v010_hardening_tests {
         assert!(is_new_recurring_work("every friday i call the no-shows. can you handle that going forward?"));
         assert!(is_new_recurring_work("Could you start doing the monthly donor thank-you notes?"));
         assert!(is_new_recurring_work("Every Sunday I do three things in a row. Can you learn all of it?"));
+        assert!(is_new_recurring_work("Enter these slips into the Receiving Log and remember how, so you can do it for me next time"));
+        assert!(!is_new_recurring_work("do you remember how much we paid them?"));
         assert!(!is_new_recurring_work("summarize sales.xlsx"));
         assert!(!is_new_recurring_work("total the hours in this week's sheet"));
     }
@@ -7869,7 +7877,7 @@ mod answer_source_tests {
     #[test]
     fn the_decision_a_tool_raised_is_found_in_either_wording() {
         assert_eq!(decision_id_in("parked for your person's approval (decision d1796-3): send it"), "d1796-3");
-        assert_eq!(with_unseen_note("Parked (decision d17-3) for you.".into(), &WriteLedger::default(), &[]), "Parked (the request) for you.");
+        assert_eq!(with_unseen_note("Parked (decision d17-3) for you. Your decision d9-1 is on Today.".into(), &WriteLedger::default(), &[]), "Parked for you. Your decision is on Today.");
         assert_eq!(decision_id_in("raised as decision d1796698408687-0 in your person's decisions inbox"), "d1796698408687-0");
         assert_eq!(decision_id_in("the decision to wait stands"), "");
     }

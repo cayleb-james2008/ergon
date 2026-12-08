@@ -295,6 +295,22 @@ fn save_cases(root: &Config, cases: &[Value]) -> Result<(), String> {
     write(&cases_path(root), &json!(cases))
 }
 
+/// Wipes the customer's email text saved on cases older than `cutoff_ms`; the case, its prices and status stay.
+pub fn expire_requests(root: &Config, cutoff_ms: u64, dry: bool) -> usize {
+    with_lock(|| {
+        let mut cases = load_cases(root);
+        let mut n = 0;
+        for c in cases.iter_mut().filter(|c| c["ts"].as_u64().is_some_and(|t| t > 0 && t < cutoff_ms) && !s(c, "request").is_empty()) {
+            c["request"] = json!("");
+            n += 1;
+        }
+        if n > 0 && !dry && save_cases(root, &cases).is_err() {
+            return 0;
+        }
+        n
+    })
+}
+
 fn update_case(root: &Config, id: &str, f: impl FnOnce(&mut Value)) -> Result<Value, String> {
     with_lock(|| {
         let mut cases = load_cases(root);
