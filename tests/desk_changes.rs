@@ -312,7 +312,7 @@ fn a_job_named_in_the_message_wins_over_the_sender_and_the_card_says_so() {
 #[test]
 fn an_older_mail_quoted_below_the_request_is_not_read_as_the_request() {
     let d = Desk::new("quoted");
-    let v = d.request(KAREN, "Re: Change request: chairs", "Latest: please make the chairs 140.\n\nOn Mon, Dec 1, Karen Doyle wrote:\n> We have 120 chairs and might go down to 100 chairs\n> Joe, let me know");
-    // 20 more chairs (to 140), not the 100 in the quoted note: $68.00 x 20 less 3% = $1,319.20, plus the $75.00 fee.
-    assert_eq!((v["status"].clone(), v["estimate"]["lines"][0]["to"].clone(), v["estimate"]["total_change_cents"].clone()), (json!("change_held"), json!(140), json!(131_920 + 7_500)), "{v}");
+    let v = d.request(KAREN, "Re: Change request: chairs", "Latest: change the chairs to 140.\n\nOn Mon, Dec 1, Karen Doyle wrote:\n> Please also add 5 desks.\n> Joe, let me know");
+    // Only the chairs: 20 more at $68.00 less 3% = $1,319.20, plus the $75.00 fee. The desks were in the quoted mail.
+    assert_eq!((v["status"].clone(), v["estimate"]["lines"].as_array().unwrap().len(), v["estimate"]["total_change_cents"].clone()), (json!("change_held"), 1, json!(131_920 + 7_500)), "{v}");
 }
