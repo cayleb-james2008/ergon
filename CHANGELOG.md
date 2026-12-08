@@ -16,6 +16,10 @@ itself from the newest release (see README, "Versions and updates").
 ### Changed
 - **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, compares it with the rows none of the ideas used, and turns down a figure that does not match the data. Idea tests can also be started over the web.
 
+### Changed
+- **A row's approval card shows the row.** Five rows going to a web app no longer read as five identical cards: each says what it sends ("Send to receiving: po PO-7, qty 3").
+- **Apps with no web address to post to are learned by clicking.** "Remember how, for me next time" now starts learning instead of typing straight into the app, and when the site reader finds no route your agent enters the rows through background computer use (windows, controls, one row at a time), asking before any button that sends. The route cards and wording are checked on the real AI; the click path on a Windows program is tried on the lab PC and is not yet shown as done.
+
 ### Fixed
 - **Idea test results stay with you until your yes**: your agent can no longer put them on the shared drive, in a shared helper or in a shared space either, and the result card appears in the chat that asked.
 - **Big spreadsheets no longer stop partway**: cleaning and reconciling now get through tens of thousands of rows, a filter on numbers no longer counts "n/a" as one, and a second wait for a busy AI shows on screen.
