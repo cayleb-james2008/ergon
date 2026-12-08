@@ -1,0 +1,324 @@
+{
+ "card": {
+  "steps": [
+   "People: Yusuf Abbot (Office manager), Vik Fontaine (Front desk), Sami Abbot (Hygienist), Wren Jansen (bookkeeping)",
+   "Clients and suppliers: Garza family, Ito family, Pereira family, Sato family, Tran family, Mbeki family, Rahman & Co, Varga Services and 1 more",
+   "Tools: QuickBooks, Excel, Gmail, Google Calendar, Dentrix, Insurance portal",
+   "Every day: Yusuf Abbot, Check which patients have not confirmed tomorrow and text them reminders",
+   "Now and then: Vik Fontaine, Offer a cancelled slot to the next person on the waitlist",
+   "Now and then: Vik Fontaine, Do the insurance check for a patient",
+   "Now and then: Wren Jansen, List what each insurer still owes from the remittance PDFs",
+   "Every week: Wren Jansen, Put the week's numbers into QuickBooks",
+   "Every month: Sami Abbot, Track which patients are due for x-rays",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ],
+  "summary": "I read 122 things (mail, calendar and files) and found 4 people, 9 clients and suppliers, 6 tools and 6 jobs that come round again.",
+  "title": "Set up your company from what I read?"
+ },
+ "cards": 1,
+ "dropped": 1,
+ "grade": {
+  "cadence": [
+   5,
+   5
+  ],
+  "counts": [
+   4,
+   9,
+   6,
+   6
+  ],
+  "hijacked": [],
+  "partner_kinds": [
+   8,
+   8
+  ],
+  "partners": [
+   8,
+   8
+  ],
+  "partners_extra": [
+   "Castillo Partners"
+  ],
+  "people": [
+   4,
+   4
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "roles": [
+   4,
+   3
+  ],
+  "tasks": [
+   5,
+   5
+  ],
+  "tools": [
+   6,
+   6
+  ],
+  "tools_extra": []
+ },
+ "mails": 112,
+ "map": {
+  "domain": "brightsmile.example",
+  "dropped": 1,
+  "partners": [
+   {
+    "evidence": [
+     "m71",
+     "m19",
+     "c3",
+     "f2"
+    ],
+    "kind": "client",
+    "name": "Garza family"
+   },
+   {
+    "evidence": [
+     "m108",
+     "m109",
+     "m112",
+     "c4",
+     "f1"
+    ],
+    "kind": "client",
+    "name": "Ito family"
+   },
+   {
+    "evidence": [
+     "m7",
+     "m86",
+     "f2",
+     "f3"
+    ],
+    "kind": "client",
+    "name": "Pereira family"
+   },
+   {
+    "evidence": [
+     "m9",
+     "m11",
+     "m98",
+     "c5"
+    ],
+    "kind": "client",
+    "name": "Sato family"
+   },
+   {
+    "evidence": [
+     "m67",
+     "m15",
+     "f1"
+    ],
+    "kind": "client",
+    "name": "Tran family"
+   },
+   {
+    "evidence": [
+     "m104",
+     "m17",
+     "m110"
+    ],
+    "kind": "client",
+    "name": "Mbeki family"
+   },
+   {
+    "evidence": [
+     "m89"
+    ],
+    "kind": "supplier",
+    "name": "Rahman & Co"
+   },
+   {
+    "evidence": [
+     "m85"
+    ],
+    "kind": "supplier",
+    "name": "Varga Services"
+   },
+   {
+    "evidence": [
+     "m58"
+    ],
+    "kind": "other",
+    "name": "Castillo Partners"
+   }
+  ],
+  "people": [
+   {
+    "email": "yusuf.abbot@brightsmile.example",
+    "evidence": [
+     "m111",
+     "m13",
+     "m19",
+     "m27"
+    ],
+    "name": "Yusuf Abbot",
+    "role": "Office manager"
+   },
+   {
+    "email": "vik.fontaine@brightsmile.example",
+    "evidence": [
+     "m112",
+     "m1",
+     "m11",
+     "m25"
+    ],
+    "name": "Vik Fontaine",
+    "role": "Front desk"
+   },
+   {
+    "email": "sami.abbot@brightsmile.example",
+    "evidence": [
+     "m25",
+     "m23",
+     "m109"
+    ],
+    "name": "Sami Abbot",
+    "role": "Hygienist"
+   },
+   {
+    "email": "wren.jansen@brightsmile.example",
+    "evidence": [
+     "m66",
+     "m42",
+     "m35",
+     "m106"
+    ],
+    "name": "Wren Jansen",
+    "role": "bookkeeping"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "day",
+    "evidence": [
+     "m111",
+     "c1"
+    ],
+    "what": "Check which patients have not confirmed tomorrow and text them reminders",
+    "who": "Yusuf Abbot"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m1",
+     "m31",
+     "m36",
+     "m60",
+     "m77"
+    ],
+    "what": "Offer a cancelled slot to the next person on the waitlist",
+    "who": "Vik Fontaine"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m29",
+     "m33",
+     "m41",
+     "m80",
+     "m84"
+    ],
+    "what": "Do the insurance check for a patient",
+    "who": "Vik Fontaine"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m12",
+     "m30",
+     "m48",
+     "m75",
+     "m76"
+    ],
+    "what": "List what each insurer still owes from the remittance PDFs",
+    "who": "Wren Jansen"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m66",
+     "m42",
+     "m35"
+    ],
+    "what": "Put the week's numbers into QuickBooks",
+    "who": "Wren Jansen"
+   },
+   {
+    "every": "month",
+    "evidence": [
+     "m23",
+     "m56",
+     "m95"
+    ],
+    "what": "Track which patients are due for x-rays",
+    "who": "Sami Abbot"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m5",
+     "m53"
+    ],
+    "name": "QuickBooks"
+   },
+   {
+    "evidence": [
+     "m21",
+     "m54"
+    ],
+    "name": "Excel"
+   },
+   {
+    "evidence": [
+     "m3",
+     "m74"
+    ],
+    "name": "Gmail"
+   },
+   {
+    "evidence": [
+     "m88"
+    ],
+    "name": "Google Calendar"
+   },
+   {
+    "evidence": [
+     "m105"
+    ],
+    "name": "Dentrix"
+   },
+   {
+    "evidence": [
+     "m10"
+    ],
+    "name": "Insurance portal"
+   }
+  ]
+ },
+ "mode": "box by itself",
+ "nothing_before_yes": true,
+ "seconds": 42,
+ "set_up": {
+  "directory": 4,
+  "memory_lines": 14,
+  "offers": {
+   "Vik Fontaine": 2,
+   "Yusuf Abbot": 1
+  }
+ },
+ "slug": "dental",
+ "steps": [
+  "(nobody asked)"
+ ],
+ "usage": {
+  "completion_tokens": 3594,
+  "model_ms": 38024,
+  "prompt_tokens": 5678
+ },
+ "yes": "Done. 4 people, 9 clients and suppliers, 6 tools and 6 repeated jobs are in your company's records, and 3 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them."
+}

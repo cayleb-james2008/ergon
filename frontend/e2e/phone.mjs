@@ -60,7 +60,7 @@ try {
   await step("the code works once: the same link on another phone says it is used", async () => {
     const { ctx, p } = await mobile();
     await p.goto(link);
-    await p.getByText(/expired or was already used/i).waitFor({ timeout: 10000 }).catch(() => {});
+    await p.getByText(/already used or has run out/i).waitFor({ timeout: 10000 }).catch(() => {});
     const seen = await p.locator("body").innerText();
     await ctx.close();
     return { pass: !/Welcome, Pat/.test(seen) && /expired|already used|Sign in/i.test(seen), detail: seen.replace(/\n/g, " ").slice(0, 80) };

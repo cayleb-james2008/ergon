@@ -238,7 +238,7 @@ export function Today({
           <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
             {d.steps.map((step) => (
               <li key={step.id} className="flex gap-2">
-                <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Then" : "•"}</span>
+                <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Left as it is" : "•"}</span>
                 <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
               </li>
             ))}
