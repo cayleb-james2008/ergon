@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { Bot, CalendarClock, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { TextShimmer } from "@/components/ui/text-shimmer";
@@ -29,7 +29,7 @@ export type Decision = {
   hold?: boolean;
   /** The words of a held message, so the person can change them before saying yes. */
   draft?: string;
-  /** A new tool: what it does and what its try-out on the person's files made. */
+  /** A new tool: what it does and what its try-out on the person's files made. A promise to a customer: the note ready to send. */
   detail?: string;
   path?: string;
   /** The chat a question came from: asked in your own chat, it is answered in that chat. */
@@ -68,6 +68,7 @@ export function decisionLook(d: Decision, agent: string) {
   if (d.kind === "phish_hold" || d.kind === "it_finding" || d.kind === "daily_brief" || d.kind === "meeting_prep" || d.kind === "improvement") {
     return { icon: d.kind === "phish_hold" ? ShieldAlert : ShieldQuestion, title: d.title ?? "Take a look", yes: d.yes ?? "Got it", no: d.no ?? "Not now", hold: false };
   }
+  if (d.kind === "promise") return { icon: CalendarClock, title: d.title ?? "A promise to a customer", yes: d.yes ?? "Done", no: d.no ?? "Not needed", hold: false };
   if (d.kind === "order_task" || d.kind === "order_note") {
     return { icon: PackageCheck, title: d.title ?? "Order", yes: d.yes ?? "Done", no: d.no ?? "Not now", hold: false };
   }
@@ -97,6 +98,25 @@ function DraftEditor({ id, text, onSaved }: { id: string; text: string; onSaved:
         className="mt-2 w-full rounded-lg border border-hairline bg-canvas p-2 text-sm text-ink"
       />
       <Button variant="outline" size="sm" className="mt-2" disabled={!value.trim() || value === text} onClick={() => void save()}>Save my changes</Button>
+    </details>
+  );
+}
+
+/** The short note Ergon wrote for a promise that is due: one click to read it, one to copy it into the reply. */
+function PromiseNote({ text }: { text: string }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Copied. Paste it into your reply.");
+    } catch {
+      toast.error("That did not copy. Select the note and copy it instead.");
+    }
+  };
+  return (
+    <details className="mt-3 text-sm">
+      <summary className="cursor-pointer text-ink-2">A note is ready to send</summary>
+      <p className="mt-2 whitespace-pre-wrap rounded-lg border border-hairline bg-canvas p-3 text-ink">{text}</p>
+      <Button variant="outline" size="sm" className="mt-2" onClick={() => void copy()}>Copy the note</Button>
     </details>
   );
 }
@@ -239,6 +259,7 @@ export function Today({
           </div>
         )}
         {d.draft && <DraftEditor key={d.draft} id={d.id} text={d.draft} onSaved={load} />}
+        {d.kind === "promise" && d.detail && <PromiseNote text={d.detail} />}
         {d.steps && d.steps.length > 0 && (
           <details className="mt-3 text-sm text-ink-2">
             <summary className="cursor-pointer">{d.kind === "it_finding" ? "What we found" : "What will happen"}</summary>

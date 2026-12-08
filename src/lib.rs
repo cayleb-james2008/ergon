@@ -18,6 +18,7 @@ macro_rules! lock_file {
 }
 
 pub mod agent_identity;
+pub mod app_connect;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
@@ -2371,6 +2372,8 @@ fn system_prompt_for_session(
         None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
         None => "",
     };
+    // The turn after the agent asked how long a job takes by hand: only chat text carries over, so the answer is pointed out here.
+    let learn_first = format!("{learn_first}{}", thread_id.map(|t| improve::measured::answer_note(&improve::cfg_in(&root_dir), &person_id, t)).unwrap_or_default());
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
@@ -2857,6 +2860,11 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
         ("publish_website", _) => ("Publish the website?".to_string(), None),
+        // An app the agent connected from its docs: what is asked, in which app, then what it carries.
+        ("run_plugin_action", _) if text("plugin_id").starts_with(app_connect::PREFIX) && result_text.contains(" waits for a yes") => {
+            let asked = result_text.split_once("): ").map_or(result_text, |(_, rest)| rest).split(" waits for a yes").next().unwrap_or("");
+            (format!("{asked}?"), Some(ui_cards::plain_args(args.get("args").filter(|v| v.is_object()).unwrap_or(&json!({})))))
+        }
         ("run_plugin_action" | "invoke_connector", _) => {
             let inner = ["args", "payload"].iter().find_map(|k| args.get(*k).filter(|v| v.is_object()));
             let mut call = inner.unwrap_or(args).clone();
@@ -2922,8 +2930,9 @@ fn credit_writes(
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
         // The app's name, not its id: this line is read by the person.
-        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| {
-            plugin_registry::find_in_catalog(&plugin_registry::embedded_baseline(), id).map_or_else(|| id.to_string(), |p| p.name)
+        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| match id.strip_prefix(app_connect::PREFIX) {
+            Some(app) => app_connect::display_name(&cfg.data_dir, id).unwrap_or_else(|| app.to_string()),
+            None => plugin_registry::find_in_catalog(&plugin_registry::embedded_baseline(), id).map_or_else(|| id.to_string(), |p| p.name),
         }),
         _ => None,
     };
@@ -3337,7 +3346,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             let pname = args["plugin_id"]
                 .as_str()
                 .map(|id| {
-                    id.split('-')
+                    id.strip_prefix(crate::app_connect::PREFIX).unwrap_or(id).split('-')
                         .map(|w| w.get(..1).unwrap_or("").to_uppercase() + w.get(1..).unwrap_or(""))
                         .collect::<Vec<_>>()
                         .join(" ")
@@ -3346,6 +3355,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             if id_is_bridge(args) { "Using your connected tools".to_string() } else { format!("Working in {pname}") }
         }
         "list_plugins" => "Checking which apps are connected".to_string(),
+        "connect_app" => "Learning how to use that app".to_string(),
         "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
@@ -4015,7 +4025,7 @@ fn run_loop(
                 }));
                 continue;
             }
-            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
+            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience_for(cfg, &e) => {
                 // The next step takes this line's place.
                 discard_draft(live, thread_id);
                 publish_thought_delta(
@@ -4386,7 +4396,9 @@ fn run_loop(
                         }
                         tripwire::post_tool(&tool, &args, &res);
                         // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
-                        let signal = improve::step_signal(res.is_err(), t_tool.elapsed().as_secs());
+                        // Asking for a key is the flow working, not a failure to improve on.
+                        let waits_for_key = tool == "run_plugin_action" && res.as_ref().err().is_some_and(|e| e.contains("not signed in"));
+                        let signal = improve::step_signal(res.is_err() && !waits_for_key, t_tool.elapsed().as_secs());
                         if let Some(kind) = signal {
                             improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), kind, &format!("tool:{tool}"), &ctx.person_id);
                         }
@@ -4756,7 +4768,7 @@ fn run_loop(
                 ui_cards: ui_cards_acc.clone(),
             });
         }
-        if tool == "request_checkpoint" && ok {
+        if tool == "request_checkpoint" && ok && !result_text.starts_with(tools::ALREADY_WAITING) {
             let cp_pause = tools::parse_checkpoint_tool_args(cfg, &args)?;
             let mut snap_messages: Vec<Value> = messages
                 .iter()
@@ -4838,6 +4850,13 @@ fn run_loop(
         if let Some(nudge) = loop_nudge {
             spotlighted.push_str("\n\n");
             spotlighted.push_str(&nudge);
+        }
+        // A task taught before its by-hand time was asked for: the agent asks this person once, on their next run of it.
+        if ok && live.is_some() && session_tag.is_empty() && ctx.library.lock().unwrap().get(&tool).is_some_and(|i| i.kind == "tool" && !i.builtin) {
+            if let Some(ask) = improve::measured::ask_once(&improve::cfg_in(&ctx.root_data_dir), &tool, &ctx.person_id, thread_id) {
+                spotlighted.push_str("\n\n");
+                spotlighted.push_str(&ask);
+            }
         }
         if let Some(token_economy::Stuck::Warn(times)) = stuck {
             spotlighted.push_str(&format!("\n\nStop repeating this: it has given the same answer {times} times and will not change. Reply done now: say what you tried and what came back, and ask your person one short question or offer the next thing you can do."));
@@ -6185,6 +6204,7 @@ fn run_agent_inner(
         ));
     }
     let mut rollback_events: Vec<Value> = Vec::new();
+    improve::measured::close_asks(&improve::cfg_in(&ctx.root_data_dir), &ctx.person_id, thread_id, records::now_millis().saturating_sub(run_t0.elapsed().as_millis() as u64));
     {
         let mut lib = ctx.library.lock().unwrap();
         if finished_work && !ledger.used_artifacts.is_empty() {
