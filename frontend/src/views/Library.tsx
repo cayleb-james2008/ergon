@@ -105,7 +105,8 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
                 <ToolFrame name={`${item.name} preview`} url={item.url} className="absolute left-0 top-0 h-[400%] w-[400%] origin-top-left scale-[.25]" />
               </div>
             )}
-            <p className="line-clamp-3 flex-1 text-sm text-ink-2">{scrubUserText(item.description)}</p>
+            {/* The stretch goes on a wrapper: a stretched clamped paragraph shows a fourth line, cut in half. */}
+            <div className="flex-1"><p className="line-clamp-3 text-sm text-ink-2">{scrubUserText(item.description)}</p></div>
             {!item.url && (() => { const meta = [item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : null].filter(Boolean).join(", "); return meta && <p className="text-sm text-ink-2">{meta}</p>; })()}
             {item.test_report?.all_passed && <p className="text-sm text-ink-2">Passed its tests</p>}
             {has ? (

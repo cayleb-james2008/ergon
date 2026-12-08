@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { call } from "@/lib/api";
 
-type Status = { connected: boolean; address: string | null; host: string | null; allowed_domains: string[]; guess_host: string | null };
+type Status = { connected: boolean; address: string | null; host: string | null; allowed_domains: string[]; guess_host: string | null; microsoft: boolean };
 
 /** Connect your own mailbox. Ergon keeps just the mail from your company's domains and sends only after an Approve. */
 export function EmailPanel({ admin }: { admin: boolean }) {
@@ -50,7 +50,8 @@ export function EmailPanel({ admin }: { admin: boolean }) {
     await load("");
   };
 
-  if (!status) return null;
+  // Microsoft work accounts have no app passwords, so once Microsoft is signed in this form could only fail.
+  if (!status || (status.microsoft && !status.connected)) return null;
   const kept = status.allowed_domains.map((d) => d.trim()).filter(Boolean).join(", ");
   const guess = status.guess_host;
   const needsHost = address.includes("@") && !guess;

@@ -42,15 +42,16 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
     for message in thread["messages"].as_array_mut().into_iter().flatten() {
         let ended = message["ui_cards"].as_array().into_iter().flatten()
             .filter(|c| c["kind"] == "PermissionGateCard")
-            .find_map(|c| decisions.iter().find(|d| d["id"] == c["decision_id"] && matches!(d["status"].as_str(), Some("approved" | "denied"))));
+            .find_map(|c| decisions.iter().find(|d| d["id"] == c["decision_id"] && (matches!(d["status"].as_str(), Some("approved" | "denied")) || d["outcome"] == SENT_BACK)));
         let Some(d) = ended else { continue };
         let sent = d["kind"] == "connector_delivery";
         let raw_outcome = d["outcome"].as_str().unwrap_or("").trim().to_string();
+        let sent_back = raw_outcome == SENT_BACK;
         // "Approved" is the person's yes; for a message, whether it really went out is in the delivery result.
         let (went_out, outcome) = if sent && d["status"] == "approved" { records::delivery_view(&raw_outcome) } else { (d["status"] == "approved", raw_outcome.clone()) };
         let approved = d["status"] == "approved";
-        let tag = if !approved { "Not approved" } else if went_out { "Approved" } else { "Did not go through" };
-        let settled_line = if approved && !outcome.is_empty() { outcome.clone() } else if approved { "You said yes.".to_string() } else if sent { "You said no, so it was not sent.".to_string() } else { "You said no, so nothing was changed.".to_string() };
+        let tag = if sent_back { "Sent back with changes" } else if !approved { "Not approved" } else if went_out { "Approved" } else { "Did not go through" };
+        let settled_line = if sent_back || (approved && !outcome.is_empty()) { outcome.clone() } else if approved { "You said yes.".to_string() } else if sent { "You said no, so it was not sent.".to_string() } else { "You said no, so nothing was changed.".to_string() };
         for card in message["ui_cards"].as_array_mut().into_iter().flatten().filter(|c| c["kind"] == "SummaryCard") {
             card["status"] = json!(tag);
             card["summary"] = json!(settled_line);
@@ -230,6 +231,29 @@ pub(super) fn continue_with_new_tool(state: &AppState, person: &Person, runtime:
         return;
     }
     let message = format!("Yes, use the new tool \"{}\" and finish what I asked.", decision["tool_name"].as_str().unwrap_or(""));
+    next_turn(state, person, runtime, cfg, tid, message);
+}
+
+const SENT_BACK: &str = "You asked for a change first, so nothing was done.";
+
+/// "Change something" on a card: the old ask closes, so the unchanged version can no longer be approved anywhere,
+/// and the agent gets the note as its next instruction. False when nothing was started (the note is then only kept).
+fn revise_pending(state: &AppState, person: &Person, runtime: &Arc<PersonRuntime>, tid: &str, id: &str, note: &str) -> bool {
+    let Some(d) = records::load_decisions(&runtime.cfg.data_dir).into_iter().find(|d| d["id"] == id && d["status"] == "pending") else { return false };
+    // A paused routine waits for its own answer; closing its question would leave it stuck.
+    if d["pipeline_run_id"].as_str().is_some_and(|r| !r.is_empty()) {
+        return false;
+    }
+    records::expire_decision(&runtime.cfg.data_dir, id, SENT_BACK);
+    let cfg = effective_cfg(state, runtime);
+    if tid.is_empty() || tid.starts_with("sp-") || !cfg.model_configured() {
+        return false;
+    }
+    next_turn(state, person, runtime, cfg, tid.to_string(), format!("Change it first: {note}"));
+    true
+}
+
+fn next_turn(state: &AppState, person: &Person, runtime: &Arc<PersonRuntime>, cfg: Config, tid: String, message: String) {
     let history = {
         let mut store = runtime.store.lock().unwrap();
         let h = store.history_json(&tid);
@@ -473,11 +497,7 @@ pub(super) fn execute_resumed_run(
         store.push(
             &tid,
             "step",
-            &format!(
-                "Resuming interrupted task (attempt {}, {} prior step(s) preserved).",
-                claimed.resume_count,
-                claimed.steps.len()
-            ),
+            "Picking up where I left off.",
         );
         (tid, hist)
     };
@@ -508,6 +528,7 @@ pub(super) fn execute_resumed_run(
         person_id: person.id.clone(),
     };
 
+    let began = records::now_millis();
     let outcome = run_agent_resumed(
         &cfg,
         &ctx,
@@ -552,7 +573,7 @@ pub(super) fn execute_resumed_run(
         }
         Err(e) if e == "run cancelled by user" => {
             let mut store = runtime.store.lock().unwrap();
-            store.push(&thread_id, "step", "Stopped.");
+            store.note_stopped(&thread_id, began);
             let mut v = store
                 .thread_json(&thread_id)
                 .unwrap_or_else(|| json!({"thread_id": thread_id}));
@@ -1223,6 +1244,7 @@ pub(super) fn try_route_runs_and_chat(
                             goal_id: goal_bg,
                             ..AgentLoopOptions::default()
                         };
+                        let began = records::now_millis();
                         let res = run_agent_with_options(
                             &cfg,
                             &ctx_bg,
@@ -1241,11 +1263,7 @@ pub(super) fn try_route_runs_and_chat(
                                 }
                             }
                             Err(e) if e == "run cancelled by user" => {
-                                rt_bg.store.lock().unwrap().push(
-                                    &tid_bg,
-                                    "step",
-                                    "Stopped.",
-                                );
+                                rt_bg.store.lock().unwrap().note_stopped(&tid_bg, began);
                             }
                             Err(e) => {
                                 rt_bg.store.lock().unwrap().push(&tid_bg, "error", &e);
@@ -1266,6 +1284,7 @@ pub(super) fn try_route_runs_and_chat(
                     }),
                 ));
             }
+            let began = records::now_millis();
             let outcome = run_agent_with_options(
                 &cfg,
                 ctx,
@@ -1310,7 +1329,7 @@ pub(super) fn try_route_runs_and_chat(
                 }
                 Err(e) if e == "run cancelled by user" => {
                     let mut store = runtime.store.lock().unwrap();
-                    store.push(&thread_id, "step", "Stopped.");
+                    store.note_stopped(&thread_id, began);
                     let mut v = store
                         .thread_json(&thread_id)
                         .unwrap_or_else(|| json!({"thread_id": thread_id}));
@@ -1856,7 +1875,8 @@ pub(super) fn try_route_runs_and_chat(
                                 .filter(|s| !s.is_empty())
                             {
                                 let clean_note = crate::contracts::scrub_user_text(note);
-                                if !stored.thread_id.is_empty() {
+                                let taken = action == "revise" && revise_pending(state, person, runtime, &stored.thread_id, decision_id, &clean_note);
+                                if !taken && !stored.thread_id.is_empty() {
                                     runtime.store.lock().unwrap().push(
                                         &stored.thread_id,
                                         "step",

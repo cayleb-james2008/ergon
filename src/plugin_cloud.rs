@@ -145,6 +145,15 @@ pub fn suite_label(provider: &str) -> &'static str {
     }
 }
 
+/// True when the saved sign-in is known not to include sending (sending was switched on after they connected).
+pub fn lacks_send_permission(person_data_dir: &Path, plugin_id: &str) -> bool {
+    let Some(provider) = provider_for_plugin(plugin_id) else { return false };
+    let need = if provider == "google" { "gmail.send" } else { "Mail.Send" };
+    with_connections_lock(person_data_dir, || load_connections_unlocked(person_data_dir))
+        .get(provider)
+        .is_some_and(|c| !c.scopes.is_empty() && !c.scopes.contains(need) && !c.scopes.contains("mail.google.com"))
+}
+
 fn plugin_ids_for_provider(provider: &str) -> &'static [&'static str] {
     match provider {
         "google" => GOOGLE_PLUGIN_IDS,

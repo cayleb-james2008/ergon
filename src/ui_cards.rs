@@ -296,7 +296,7 @@ pub fn permission_gate_card(
             Some(p) if !p.trim().is_empty() => format!("Approve deleting {}", p.trim()),
             _ => "Approve file deletion".to_string(),
         },
-        "build_tool" => "Approve new workspace tool".to_string(),
+        "build_tool" => "Keep this new tool?".to_string(),
         "send_mail" => "Send this email?".to_string(),
         "run_plugin_action" => "Check this before it goes out".to_string(),
         "invoke_connector" => "Approve sending".to_string(),
