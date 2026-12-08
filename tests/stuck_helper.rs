@@ -61,8 +61,9 @@ fn serve_model() -> u16 {
                         done
                     }
                     Some(_) => done,
-                    None => match ["hangs", "frozen", "slow"].iter().find(|n| body.contains(&format!("HELP-ASK {n}"))) {
-                        Some(name) if !body.contains(&format!("BRIEF-{name}")) => json!({"tool": "swarm", "args": {"action": "add", "name": name, "brief": format!("BRIEF-{name} tidy the list")}}),
+                    // The latest ask: earlier ones are still in the chat's history.
+                    None => match ["hangs", "frozen", "slow"].iter().filter_map(|n| body.rfind(&format!("HELP-ASK {n}")).map(|at| (at, n))).max() {
+                        Some((at, name)) if !body[at..].contains(&format!("BRIEF-{name}")) => json!({"tool": "swarm", "args": {"action": "add", "name": name, "brief": format!("BRIEF-{name} tidy the list")}}),
                         _ => done,
                     },
                 };

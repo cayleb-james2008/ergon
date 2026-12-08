@@ -1832,7 +1832,6 @@ fn run_ergon_worker_turn(
             crate::execute_tool_full(cfg, &ctx, &tool, &args)
         };
 
-        handle.touch(worker_name);
         let (state_str, result_str) = match tool_res {
             Ok(s) => ("done", s),
             Err(e) => ("error", format!("error: {e}")),
@@ -1851,6 +1850,8 @@ fn run_ergon_worker_turn(
                 "model": member.model,
             }),
         );
+        // After the event: a post the step made has already woken whoever waits for it.
+        handle.touch(worker_name);
 
         messages.push(json!({ "role": "assistant", "content": reply_text }));
         messages.push(json!({
