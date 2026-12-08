@@ -636,7 +636,7 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
         let mut items = load_decisions(person_data_dir);
         let d = items.iter_mut().find(|d| d["id"].as_str() == Some(id)).ok_or("decision not found")?;
         let old = d["payload"]["body"].as_str().ok_or("this one has no message text to change")?.to_string();
-        if d["kind"] != "connector_delivery" || d["status"] != "pending" {
+        if !matches!(d["kind"].as_str(), Some("connector_delivery" | "change_packet")) || d["status"] != "pending" {
             return Err("only a message still waiting for your yes can be changed".to_string());
         }
         d["payload"]["body"] = json!(new_body);

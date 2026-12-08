@@ -281,3 +281,16 @@ fn a_card_for_an_old_version_of_the_job_is_not_carried_out() {
     assert!(out.starts_with("Nothing was done: job C-2026-0412 changed after this was worked out"), "{out}");
     assert_eq!((d.filed().len(), d.contract("C-2026-0412")["version"].clone()), (1, json!(2)));
 }
+
+#[test]
+fn the_estimator_can_reword_the_reply_on_the_card_before_the_yes() {
+    let d = Desk::new("edit");
+    d.request(KAREN, "Change request: chairs", "Please add 20 chairs.");
+    let card = d.pending("change_packet");
+    let (st, v) = http(d.app, "POST", &format!("/api/decisions/{}/edit", card[0]["id"].as_str().unwrap()), &json!({"body": "Hi Karen,\n\nDone: 20 more chairs. Dana"}));
+    assert_eq!(st, 200, "{v}");
+    d.answer(&card[0], true);
+    let sent = d.mail.lock().unwrap().join("\n");
+    assert!(sent.contains("Done: 20 more chairs. Dana") && !sent.contains("Thanks for the change request"), "{sent}");
+    assert_eq!(d.case("EST-0001")["reply"]["body"], "Hi Karen,\n\nDone: 20 more chairs. Dana");
+}

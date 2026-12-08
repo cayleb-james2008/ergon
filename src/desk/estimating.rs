@@ -667,6 +667,8 @@ fn packet_card(est_cfg: &Config, case: &Value, retry: &str) -> String {
     records::add_decision_with(&est_cfg.data_dir, PACKET, &summary, None, "", json!({
         "title": format!("Make the change for {}?", s(p, "customer")), "yes": "Do all three", "no": "Not now",
         "steps": steps, "detail": s(&case["reply"], "body"), "severity": "warning", "case_id": s(case, "id"),
+        // The reply, so the card can show it and the estimator can reword it before the yes (like any held mail).
+        "payload": {"to": case["reply"]["to"], "subject": case["reply"]["subject"], "body": case["reply"]["body"]},
     }))
 }
 
@@ -701,19 +703,21 @@ pub fn settle_packet(root: &Config, est_cfg: &Config, decision: &Value, approve:
         let _ = update_case(root, id, |c| c["status"] = json!("needs_review"));
         return Some(format!("Nothing was done: job {} changed after this was worked out (it is version {now} now). Ask for the change again to price it afresh.", s(&case["packet"], "job")));
     }
-    Some(match carry_out(root, est_cfg, &case) {
+    Some(match carry_out(root, est_cfg, &case, &decision["payload"]) {
         Ok(done) => done,
         // Nothing has changed yet: a manufacturer's page that was down for a minute must not end the job.
         Err(why) => {
-            let card = packet_card(est_cfg, &case, &format!("Try again, it did not go through ({why}). "));
-            let _ = update_case(root, id, |c| c["reply"]["decision_id"] = json!(card));
+            let mut again = case.clone();
+            again["reply"]["body"] = decision["payload"]["body"].clone();
+            again["reply"]["decision_id"] = json!(packet_card(est_cfg, &again, &format!("Try again, it did not go through ({why}). ")));
+            let _ = update_case(root, id, |c| c["reply"] = again["reply"].clone());
             format!("Nothing was changed: {why}. A new card is waiting so you can try again.")
         }
     })
 }
 
-/// The three steps after a yes. `Err` only while nothing at all has been done.
-fn carry_out(root: &Config, est_cfg: &Config, case: &Value) -> Result<String, String> {
+/// The three steps after a yes. `reply` is the mail as the estimator left it on the card. `Err` only while nothing at all has been done.
+fn carry_out(root: &Config, est_cfg: &Config, case: &Value, reply: &Value) -> Result<String, String> {
     let (cfg, id, e, p) = (config(root)?, s(case, "id"), &case["estimate"], &case["packet"]);
     let lines: Vec<Value> = e["lines"].as_array().into_iter().flatten().map(|l| json!({"sku": l["sku"], "name": l["name"], "from": l["from"], "to": l["to"]})).collect();
     let filing = json!({
@@ -733,12 +737,11 @@ fn carry_out(root: &Config, est_cfg: &Config, case: &Value) -> Result<String, St
         }
     };
     let handoff = crate::desk::orders::hand_off(root, &cid);
-    let reply = &case["reply"];
-    let payload = json!({"to": reply["to"], "subject": reply["subject"], "body": reply["body"]});
     let draft = s(&cfg, "draft_connector");
-    let delivery = if draft.is_empty() { "not_connected".to_string() } else { connectors::invoke_approved(est_cfg, draft, &payload, Some(&doc_rel)).map_or_else(|e| format!("failed: {e}"), |_| "sent".to_string()) };
+    let delivery = if draft.is_empty() { "not_connected".to_string() } else { connectors::invoke_approved(est_cfg, draft, reply, Some(&doc_rel)).map_or_else(|e| format!("failed: {e}"), |_| "sent".to_string()) };
     let _ = update_case(root, id, |c| {
         c["status"] = json!("change_filed");
+        c["reply"]["body"] = reply["body"].clone();
         c["filing"] = json!({"id": filed, "status": "filed"});
         c["amendment"] = json!({"version": version, "file": doc_rel});
         c["reply"]["delivery"] = json!(delivery);
