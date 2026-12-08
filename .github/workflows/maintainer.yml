@@ -184,7 +184,7 @@ jobs:
           [ "$N" != 0 ] && gh pr create --base "$TARGET" --head "$BRANCH" --title "$TITLE" --body "Written by Ergon's maintainer for #$N. ${summary}" >/dev/null 2>&1 || true
           # Events made with this job's token start no other workflow, except one started by name.
           # gh prints the address of the run it started; the list can lag far behind when the queue is long.
-          id=$(gh workflow run ci.yml --ref "$BRANCH" 2>&1 | grep -oE 'actions/runs/[0-9]+' | grep -oE '[0-9]+$' | head -1)
+          id=$(gh workflow run ci.yml --ref "$BRANCH" 2>&1 | grep -oE 'actions/runs/[0-9]+' | grep -oE '[0-9]+$' | head -1) || true
           for _ in $(seq 30); do
             [ -n "$id" ] && break
             sleep 10
