@@ -900,3 +900,40 @@ fn pressing_send_in_an_app_waits_even_when_the_model_says_it_was_confirmed() {
     let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
     assert!(threads.contains("so I have just done that step"), "{threads}");
 }
+
+#[test]
+fn a_no_to_a_step_in_an_app_stands_even_when_the_model_tries_again() {
+    use ergon_rs::desktop_control::{mint_pair_token, pair_node_with_token};
+    let click = on_pc(json!({"action": "click", "window": "1", "element": "e2"}));
+    let o = office("pc-no", "Reports API", vec![click.clone(), json!({"done": true, "summary": "Waiting."}), click]);
+    let token = mint_pair_token(&o.data, "default", "default", "pc", None).unwrap();
+    pair_node_with_token(&o.data, token["token"].as_str().unwrap(), "pc", "windows", "x86_64", Some("sim")).unwrap();
+    o.say("Send the message");
+    let (_, list) = http(o.app, "GET", "/api/decisions", None);
+    let id = serde_json::from_str::<Value>(&list).unwrap()["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/deny"), None);
+    assert_eq!(status, 200, "{body}");
+    o.say("Finish it");
+    assert_eq!(o.waiting("pc_work"), 0, "no second card for something they said no to");
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("said NO"), "{threads}");
+    assert!(!threads.contains("\\\"did\\\":\\\"click\\\""), "the click must never fire: {threads}");
+}
+
+#[test]
+fn a_step_run_by_a_yes_is_not_run_again_when_the_model_resends_it() {
+    use ergon_rs::desktop_control::{mint_pair_token, pair_node_with_token};
+    let click = on_pc(json!({"action": "click", "window": "1", "element": "e2"}));
+    let o = office("pc-yes", "Reports API", vec![click.clone(), json!({"done": true, "summary": "Waiting."}), click]);
+    let token = mint_pair_token(&o.data, "default", "default", "pc", None).unwrap();
+    pair_node_with_token(&o.data, token["token"].as_str().unwrap(), "pc", "windows", "x86_64", Some("sim")).unwrap();
+    o.say("Send the message");
+    let (_, list) = http(o.app, "GET", "/api/decisions", None);
+    let id = serde_json::from_str::<Value>(&list).unwrap()["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), None);
+    assert_eq!(status, 200, "{body}");
+    o.say("Finish it");
+    assert_eq!(o.waiting("pc_work"), 0);
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("already happened"), "{threads}");
+}

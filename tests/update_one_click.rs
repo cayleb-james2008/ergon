@@ -9,15 +9,19 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Tests here run side by side: each gets its own copy of the program and its own port.
+static NEXT_ID: AtomicU16 = AtomicU16::new(0);
 /// Far above any real release, and exactly as long as this one: the "newer build" below is patched in place.
 const NEXT: &str = match VERSION.len() { 6 => "99.0.0", 7 => "999.0.0", _ => "9999.0.0" };
 
 /// The real program without debug info (a test build is larger than an update may be).
 fn real_build() -> PathBuf {
-    let p = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ergon-stripped-{}", std::process::id()));
+    let p = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ergon-stripped-{}-{}", std::process::id(), NEXT_ID.fetch_add(1, Ordering::SeqCst)));
     std::fs::copy(env!("CARGO_BIN_EXE_ergon"), &p).unwrap();
     assert!(Command::new("strip").arg(&p).status().unwrap().success(), "strip is needed to shrink the test build");
     p
@@ -73,9 +77,15 @@ fn release_server(payload: Vec<u8>) -> u16 {
 }
 
 fn call(port: u16, method: &str, path: &str) -> (u16, Value) {
+    call_as(port, method, path, "{}", None)
+}
+
+/// A request with a body, as a signed-in person when a session cookie is given.
+fn call_as(port: u16, method: &str, path: &str, body: &str, cookie: Option<&str>) -> (u16, Value) {
     let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) else { return (0, Value::Null) };
-    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
-    let _ = s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes());
+    s.set_read_timeout(Some(Duration::from_secs(240))).unwrap();
+    let cookie = cookie.map(|c| format!("Cookie: ergon_session={c}\r\n")).unwrap_or_default();
+    let _ = s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n{cookie}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
     let mut raw = Vec::new();
     let _ = s.read_to_end(&mut raw);
     let text = String::from_utf8_lossy(&raw).to_string();
@@ -106,6 +116,10 @@ struct Box_ {
     dir: PathBuf,
     port: u16,
     api: u16,
+    /// The AI the box talks to.
+    model: String,
+    /// More settings of the box.
+    env: Vec<(&'static str, String)>,
 }
 
 impl Box_ {
@@ -114,8 +128,8 @@ impl Box_ {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("home")).unwrap();
         std::fs::copy(real, dir.join("ergon")).unwrap();
-        let port = (19300..19900).find(|p| TcpStream::connect(("127.0.0.1", *p)).is_err()).unwrap();
-        Box_ { dir, port, api }
+        let port = (19300 + NEXT_ID.fetch_add(1, Ordering::SeqCst)..19900).find(|p| TcpStream::connect(("127.0.0.1", *p)).is_err()).unwrap();
+        Box_ { dir, port, api, model: "http://127.0.0.1:1".into(), env: Vec::new() }
     }
     fn start(&self, extra: &[&str]) -> Proc {
         let log = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("log.txt")).unwrap();
@@ -125,13 +139,14 @@ impl Box_ {
             .env("HOME", self.dir.join("home"))
             .env("ERGON_NO_OPEN", "1")
             .env("ERGON_DISABLE_SCHEDULER", "1")
-            .env("ERGON_MODEL_BASE_URL", "http://127.0.0.1:1")
+            .env("ERGON_MODEL_BASE_URL", &self.model)
             .env("ERGON_ALLOW_TEST_CRASH", "1")
             .env("ERGON_UPDATE_MODE", "notify")
             .env("ERGON_UPDATE_API", format!("http://127.0.0.1:{}", self.api))
             .env("ERGON_UPDATE_REPO", "test/release")
             .env("ERGON_UPDATE_ALLOW_UNSIGNED", "1")
             .env("ERGON_UPDATE_DEV", "1")
+            .envs(self.env.iter().map(|(k, v)| (*k, v)))
             .args(["--no-open", "--port", &self.port.to_string(), "--data"])
             .arg(self.dir.join("data"))
             .args(extra)
@@ -202,4 +217,257 @@ fn one_click_update_swaps_restarts_into_the_new_build_confirms_it_and_a_failing_
     let _ = std::fs::remove_file(&real);
     let _ = std::fs::remove_dir_all(&b.dir);
     let _ = std::fs::remove_dir_all(&b2.dir);
+}
+
+
+// ------------------------------------------------ trying a new version on the company's own recent work
+
+/// (vendor, the total, a wrong total): what "Total <vendor> for me" is worth.
+const TOTALS: [(&str, &str, &str); 4] = [("Acme", "449.99", "449.89"), ("Bolt", "199.50", "199.40"), ("Cedar", "500.25", "500.15"), ("Dana", "1250.00", "1249.90")];
+
+const GOOD: u8 = 0;
+/// The same AI with a planted fault: every total is a dime off.
+const WRONG: u8 = 1;
+/// Hangs up on every request.
+const DOWN: u8 = 2;
+
+/// An AI that does "Total <vendor> for me": it writes <vendor>.csv, then says the total. `mode` can be changed later.
+fn totals_model(mode: u8) -> (u16, Arc<AtomicU8>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mode = Arc::new(AtomicU8::new(mode));
+    let seen = mode.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mode = seen.clone();
+            std::thread::spawn(move || {
+                if mode.load(Ordering::SeqCst) == DOWN {
+                    return;
+                }
+                let bad = mode.load(Ordering::SeqCst) == WRONG;
+                let mut reader = std::io::BufReader::new(stream);
+                let (mut len, mut line) = (0usize, String::new());
+                while std::io::BufRead::read_line(&mut reader, &mut line).is_ok() {
+                    let t = line.trim().to_lowercase();
+                    if t.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = t.strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0u8; len];
+                let _ = reader.read_exact(&mut body);
+                let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let users: Vec<String> = req["messages"].as_array().into_iter().flatten().filter(|m| m["role"] == "user").map(|m| m["content"].as_str().unwrap_or("").to_string()).collect();
+                let task = users.iter().rev().find(|u| !u.starts_with("Tool result")).cloned().unwrap_or_default();
+                let (name, good, wrong) = TOTALS.iter().find(|v| task.contains(v.0)).copied().unwrap_or(("Nobody", "0", "0"));
+                let total = if bad { wrong } else { good };
+                let reply = if users.last().is_some_and(|u| u.starts_with("Tool result")) {
+                    json!({"done": true, "summary": format!("Saved {name}.csv. {name} owes ${total}.")})
+                } else if task.contains("Update Ergon") {
+                    json!({"tool": "request_it_change", "args": {"kind": "update"}})
+                } else {
+                    json!({"tool": "write_file", "args": {"path": format!("{name}.csv"), "content": format!("total,{total}\n")}})
+                };
+                let payload = json!({"choices": [{"message": {"role": "assistant", "content": reply.to_string()}}]}).to_string();
+                let _ = reader.into_inner().write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len()).as_bytes());
+            });
+        }
+    });
+    (port, mode)
+}
+
+/// The program as a new version: the real one, with `setup` run first (shell lines) and the same arguments after.
+fn wrapped(real: &Path, setup: &str) -> Vec<u8> {
+    format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo ergon {NEXT}; exit 0; fi\n{setup}\nexec {} \"$@\"\n", real.display()).into_bytes()
+}
+
+/// A box with an admin and an employee who have each done two tasks with the good AI. Returns the admin's session.
+fn company_with_history(b: &Box_) -> String {
+    let (st, setup) = call_as(b.port, "POST", "/api/auth/setup", r#"{"username":"admin","password":"Passw0rd-Test-2026!","display_name":"Ada","email":"ada@example.test"}"#, None);
+    assert_eq!(st, 201, "{setup}");
+    let admin = setup["token"].as_str().unwrap().to_string();
+    let (st, made) = call_as(b.port, "POST", "/api/auth/users", r#"{"username":"erin","password":"Passw0rd-Test-2027!","role":"office","display_name":"Erin","email":"erin@example.test"}"#, Some(&admin));
+    assert!(st == 200 || st == 201, "{made}");
+    let (st, login) = call_as(b.port, "POST", "/api/auth/login", r#"{"username":"erin","password":"Passw0rd-Test-2027!"}"#, None);
+    assert_eq!(st, 200, "{login}");
+    let erin = login["token"].as_str().unwrap().to_string();
+    for (who, vendor) in [(&admin, "Acme"), (&admin, "Bolt"), (&erin, "Cedar"), (&erin, "Dana")] {
+        let (st, done) = call_as(b.port, "POST", "/api/chat", &json!({"thread_id": "main", "message": format!("Total {vendor} for me")}).to_string(), Some(who));
+        assert_eq!(st, 200, "{done}");
+        assert!(done["messages"].to_string().contains(&format!("{vendor} owes")), "{done}");
+    }
+    admin
+}
+
+#[test]
+fn a_new_version_that_makes_recent_work_worse_is_held_back_and_a_clean_one_is_installed() {
+    let real = real_build();
+    let ((good, _), (bad, _)) = (totals_model(GOOD), totals_model(WRONG));
+    // The planted regression: the same program, its AI giving totals a dime off.
+    let regressed = wrapped(&real, &format!("export ERGON_MODEL_BASE_URL=http://127.0.0.1:{bad}"));
+    let mut b = Box_::new("held", release_server(regressed), &real);
+    b.model = format!("http://127.0.0.1:{good}");
+    let _box = b.start(&[]);
+    assert!(wait_for(30, || call(b.port, "GET", "/api/health").0 == 200), "never listened:\n{}", b.log());
+    let admin = company_with_history(&b);
+    let original = std::fs::read(b.dir.join("ergon")).unwrap();
+    assert_eq!(call_as(b.port, "POST", "/api/update/check", "{}", Some(&admin)).1["available"], json!(true));
+
+    let (st, held) = call_as(b.port, "POST", "/api/update/install", "{}", Some(&admin));
+    assert_eq!(st, 409, "{held}\n{}", b.log());
+    let line = held["error"].as_str().unwrap().to_string();
+    assert!(line.starts_with("4 of 4 recent tasks got worse: ") && line.ends_with(&format!("Version {NEXT} was not installed.")), "{line}");
+    assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "nothing was swapped");
+    assert!(!b.dir.join("ergon.new").exists() && !b.dir.join("data/update-check").exists(), "nothing is left behind");
+    let (_, page) = call_as(b.port, "GET", "/api/update", "{}", Some(&admin));
+    assert_eq!((page["held"]["line"].as_str(), page["checking"].is_null(), page["can_apply"].clone()), (Some(line.as_str()), true, json!(true)), "{page}");
+    // The weekly page and the team hear of it with counts and reasons, never a task.
+    let (_, report) = call_as(b.port, "GET", "/api/improve/report", "{}", Some(&admin));
+    assert!(report["text"].as_str().unwrap().contains("Held back before installing: version 99.0.0 was not installed because 4 of 4 recent tasks got worse (different figures 4)"), "{report}");
+    let (_, tickets) = call_as(b.port, "GET", "/api/support/tickets", "{}", Some(&admin));
+    assert!(tickets.to_string().contains("Version 99.0.0 made 4 of 4 recent tasks worse") && !tickets.to_string().contains("Acme"), "{tickets}");
+
+    // An administrator can still choose it, by asking in plain words (the agent files this same request): a checklist
+    // that says why it was held waits for a yes, and nothing is swapped before it.
+    let (st, asked) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
+    assert_eq!(st, 200, "{asked}");
+    assert!(asked["steps"].to_string().contains(&line), "{asked}");
+    assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "asking alone swaps nothing");
+    let id = asked["decision_id"].as_str().unwrap();
+    let (st, done) = call_as(b.port, "POST", &format!("/api/decisions/{id}/approve"), "{}", Some(&admin));
+    assert_eq!(st, 200, "{done}");
+    assert!(done.to_string().contains(&format!("Installed version {NEXT}")), "{done}");
+    assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "swapped");
+    assert!(call_as(b.port, "GET", "/api/update", "{}", Some(&admin)).1["held"].is_null());
+    let (_, again) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
+    assert_eq!(again["summary"], "Update Ergon to the newest version", "nothing is held any more, so asking is the plain update: {again}");
+
+    // A clean new build is tried the same way and installs.
+    let clean = newer_build(&real);
+    let mut c = Box_::new("clean", release_server(clean.clone()), &real);
+    c.model = format!("http://127.0.0.1:{good}");
+    let _clean_box = c.start(&[]);
+    assert!(wait_for(30, || call(c.port, "GET", "/api/health").0 == 200), "{}", c.log());
+    let admin = company_with_history(&c);
+    assert_eq!(call_as(c.port, "POST", "/api/update/check", "{}", Some(&admin)).1["available"], json!(true));
+    let (st, done) = call_as(c.port, "POST", "/api/update/install", "{}", Some(&admin));
+    assert_eq!(st, 200, "{done}\n{}", c.log());
+    assert_eq!((done["installed"].clone(), done["tried"].as_str()), (json!(NEXT), Some("Tried on 4 of your recent tasks: none got worse.")), "{done}");
+    assert_eq!(std::fs::read(c.dir.join("ergon")).unwrap(), clean);
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_dir_all(&b.dir);
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// A box with history, a new version made by `setup` (shell lines run before the real program), and the AI's mode.
+fn box_with_history(tag: &str, real: &Path, setup: &str, env: Vec<(&'static str, String)>) -> (Box_, Proc, String, Arc<AtomicU8>) {
+    let (good, mode) = totals_model(GOOD);
+    let mut b = Box_::new(tag, release_server(wrapped(real, setup)), real);
+    b.model = format!("http://127.0.0.1:{good}");
+    b.env = env;
+    let p = b.start(&[]);
+    assert!(wait_for(30, || call(b.port, "GET", "/api/health").0 == 200), "never listened:\n{}", b.log());
+    let admin = company_with_history(&b);
+    assert_eq!(call_as(b.port, "POST", "/api/update/check", "{}", Some(&admin)).1["available"], json!(true));
+    (b, p, admin, mode)
+}
+
+#[test]
+fn an_admin_can_just_ask_to_update_ergon_and_the_new_version_is_tried_before_it_installs() {
+    let real = real_build();
+    let (b, _box, admin, _) = box_with_history("ask", &real, "", vec![]);
+    let original = std::fs::read(b.dir.join("ergon")).unwrap();
+    // One kept mistake (docs/SELF-IMPROVEMENT.md): it is tried on the new version as well, and counted.
+    let improve = b.dir.join("data/company/improve");
+    std::fs::create_dir_all(&improve).unwrap();
+    std::fs::write(improve.join("mistakes.json"), json!({"m1": {"id": "m1", "kind": "gave_up", "target": "chat", "what": "ended without an answer", "request": "Total Acme for me", "tools": [], "checks": [{"type": "no_give_up"}, {"type": "output_contains", "value": "Acme owes"}], "n": 2, "first": 1, "last": 2}}).to_string()).unwrap();
+    let (st, asked) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
+    assert_eq!(st, 200, "{asked}");
+    assert!(asked["steps"].to_string().contains("Try the newest version on a copy"), "{asked}");
+    assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "asking alone changes nothing");
+    let id = asked["decision_id"].as_str().unwrap();
+    let t = Instant::now();
+    let (st, done) = call_as(b.port, "POST", &format!("/api/decisions/{id}/approve"), "{}", Some(&admin));
+    assert_eq!(st, 200, "{done}");
+    assert!(done.to_string().contains("Trying version 99.0.0") && t.elapsed() < Duration::from_secs(20), "the yes comes back at once: {done}");
+    // The try runs on its own; when it is clean the new version is in place and the page says what it was tried on.
+    assert!(wait_for(120, || std::fs::read(b.dir.join("ergon")).unwrap() != original), "never installed:\n{}", b.log());
+    let (_, page) = call_as(b.port, "GET", "/api/update", "{}", Some(&admin));
+    assert_eq!(page["tried"].as_str(), Some("Tried on 5 of your recent tasks: none got worse."), "4 recent tasks and the kept mistake: {page}");
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_dir_all(&b.dir);
+}
+
+#[test]
+fn asking_for_the_update_in_a_chat_is_answered_in_that_chat_when_the_try_is_over() {
+    let real = real_build();
+    let (b, _box, admin, _) = box_with_history("chatask", &real, "", vec![]);
+    let original = std::fs::read(b.dir.join("ergon")).unwrap();
+    let (st, said) = call_as(b.port, "POST", "/api/chat", &json!({"thread_id": "main", "message": "Please Update Ergon"}).to_string(), Some(&admin));
+    assert_eq!(st, 200, "{said}");
+    let (_, all) = call_as(b.port, "GET", "/api/decisions", "{}", Some(&admin));
+    let card = all["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "it_change" && d["status"] == "pending").unwrap_or_else(|| panic!("no card was asked: {said}\n{all}")).clone();
+    let (st, approved) = call_as(b.port, "POST", &format!("/api/decisions/{}/approve", card["id"].as_str().unwrap()), "{}", Some(&admin));
+    assert_eq!(st, 200, "{approved}");
+    // The try takes a few minutes in real life; the person who asked hears how it went right where they asked.
+    let told = |text: &str| call_as(b.port, "GET", "/api/threads/main", "{}", Some(&admin)).1.to_string().contains(text);
+    assert!(wait_for(120, || told("tried version 99.0.0 on a copy of your recent work and none of it got worse")), "no answer in the chat:\n{}", b.log());
+    // The asked-for task is one the running build is started on a copy for; that must not remove the staged file.
+    assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "installed");
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_dir_all(&b.dir);
+}
+
+#[test]
+fn the_copy_a_version_is_tried_on_gets_the_ai_and_nothing_else_of_the_boxs_settings() {
+    let real = real_build();
+    let seen = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("replica-env-{}-{}", std::process::id(), NEXT_ID.fetch_add(1, Ordering::SeqCst)));
+    let _ = std::fs::remove_file(&seen);
+    let setup = format!("env | sort >> {0}; ls -A \"$7\" >> {0}", seen.display());
+    let env = vec![("ERGON_MAIL_SEND", "on".to_string()), ("ERGON_SECRET_KEY", "the-boxs-vault-key".to_string()), ("ERGON_SUPPORT_HUB_URL", "http://127.0.0.1:1".to_string()), ("ERGON_JSON_MODE", "chat".to_string())];
+    let (b, _box, admin, _) = box_with_history("copyenv", &real, &setup, env);
+    let (st, done) = call_as(b.port, "POST", "/api/update/install", "{}", Some(&admin));
+    assert_eq!(st, 200, "{done}\n{}", b.log());
+    let seen_text = std::fs::read_to_string(&seen).unwrap();
+    for kept in ["ERGON_REPLAY_COPY=1", "ERGON_NO_OPEN=1", &format!("ERGON_MODEL_BASE_URL={}", b.model), "ERGON_JSON_MODE=chat"] {
+        assert!(seen_text.lines().any(|l| l == kept), "the copy should have {kept}:\n{seen_text}");
+    }
+    for gone in ["ERGON_MAIL_SEND", "ERGON_SECRET_KEY", "ERGON_SUPPORT_HUB_URL", "ERGON_UPDATE_", "ERGON_DISABLE_SCHEDULER", "ERGON_ALLOW_TEST_CRASH"] {
+        assert!(!seen_text.contains(gone), "the copy must not inherit {gone}:\n{seen_text}");
+    }
+    assert!(seen_text.lines().any(|l| l == "people.json") && !seen_text.contains(".vault.key"), "the copy holds the company's data, never the box's vault key:\n{seen_text}");
+    let _ = std::fs::remove_file(&seen);
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_dir_all(&b.dir);
+}
+
+#[test]
+fn a_version_is_held_when_the_ai_is_down_or_when_it_cannot_start_on_a_copy() {
+    let real = real_build();
+    // The AI hangs up: nothing can be tried, on either version, so nothing is said about the new one, and it waits.
+    let (b, _box, admin, mode) = box_with_history("aidown", &real, "", Vec::new());
+    mode.store(DOWN, Ordering::SeqCst);
+    let original = std::fs::read(b.dir.join("ergon")).unwrap();
+    let (st, held) = call_as(b.port, "POST", "/api/update/install", "{}", Some(&admin));
+    assert_eq!(st, 409, "{held}");
+    let line = held["error"].as_str().unwrap();
+    assert!(line.starts_with(&format!("Version {NEXT} was not installed: it could not be tried on your recent work (none of your recent tasks could be run on a copy, so the AI may not be reachable)")), "{line}");
+    assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original);
+    // When the AI is back, the same click tries again and installs.
+    mode.store(GOOD, Ordering::SeqCst);
+    assert_eq!(call_as(b.port, "POST", "/api/update/install", "{}", Some(&admin)).0, 200, "{}", b.log());
+
+    // A version that stops as soon as it starts on a copy of the company's data is held at once.
+    let (c, _clean_box, admin, _) = box_with_history("nostart", &real, "case \"$*\" in *--data*) exit 3;; esac", Vec::new());
+    let t = std::time::Instant::now();
+    let (st, held) = call_as(c.port, "POST", "/api/update/install", "{}", Some(&admin));
+    assert_eq!(st, 409, "{held}");
+    assert!(held["error"].as_str().unwrap().contains("the version did not start on a copy of your data"), "{held}");
+    assert!(t.elapsed() < Duration::from_secs(60), "a version that exits is not waited for");
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_dir_all(&b.dir);
+    let _ = std::fs::remove_dir_all(&c.dir);
 }
