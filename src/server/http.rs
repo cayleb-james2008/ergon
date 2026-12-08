@@ -1383,6 +1383,10 @@ pub(super) fn settle_it_change(
     });
     let ctx = crate::it_desk::Ctx { root: &state.cfg, auth: &state.auth, people: &state.people, library: &library, updater: Some(state.updater.clone()), tell };
     let outcome = crate::it_desk::settle(&ctx, &person.id, decision, approve);
+    // A restored backup replaced the files the running server holds: accounts, people, library, settings.
+    if approve && decision["payload"]["kind"] == "restore_backup" && outcome.starts_with("Done") {
+        reload_state_after_restore(state);
+    }
     // A person erased by this change must not have an open chat that writes itself back.
     let live: Vec<String> = state.people.read().unwrap_or_else(|p| p.into_inner()).people.iter().map(|p| p.id.clone()).collect();
     state.runtimes.write().unwrap_or_else(|p| p.into_inner()).retain(|id, _| live.contains(id));

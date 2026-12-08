@@ -26,7 +26,7 @@ use crate::{truncate, Config, PeopleState, Person};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::RwLock;
 
 pub const KIND: &str = "memory_question";
 const DAY_MS: u64 = 86_400_000;
@@ -48,9 +48,6 @@ const RETIRED_KEPT: usize = 100;
 const TRAIL_KEPT: usize = 6;
 /// Local hours (server clock) when the pass starts; after three days without one it runs at any hour.
 const NIGHT_HOURS: std::ops::Range<i64> = 1..6;
-
-static STATE_LOCK: Mutex<()> = Mutex::new(());
-static RUNNING: Mutex<()> = Mutex::new(());
 
 pub struct Ctx<'a> {
     pub root: &'a Config,
@@ -82,7 +79,7 @@ fn state(root: &Path) -> Value {
 }
 
 fn update<T>(root: &Path, f: impl FnOnce(&mut Value) -> T) -> T {
-    let _g = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(path(root));
     let mut st = state(root);
     let out = f(&mut st);
     if let Ok(bytes) = serde_json::to_vec_pretty(&st) {
@@ -404,7 +401,9 @@ fn close_flags(ctx: &Ctx) {
 /// Runs the nightly pass now. One at a time; `notify` is told about each new question so the person's phone can ping.
 pub fn run(ctx: &Ctx, cfg: &Config, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Report {
     let mut rep = Report::default();
-    let Ok(_g) = RUNNING.try_lock() else { return rep };
+    // One pass at a time for this company's notes.
+    let running = crate::tools::path_lock(&path(&ctx.root.data_dir).with_extension("running"));
+    let Ok(_g) = running.try_lock() else { return rep };
     if !ctx.auth.has_users() {
         return rep;
     }

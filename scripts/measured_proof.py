@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Real-model proof that Ergon asks once how long a task takes by hand, then measures the time it really saves.
 
-  python3 scripts/measured_proof.py BINARY --key-file PATH [--out evidence/measured] [--reps 1] [--keep]
+  python3 scripts/measured_proof.py BINARY --key-file PATH [--out evidence/measured] [--reps 1] [--keep] [--taught-before]
 
 A fresh company box on the real model. An employee asks Ergon to learn a weekly job; the script plays the employee
 and gives the by-hand time (40 minutes) only if the agent asks for it. After the yes, two later runs follow, each of
 which asks the employee a question on a card: the first is answered after a known wait, the second is turned down.
 The run passes when the agent asked how long it takes by hand exactly once, the figure was kept, each run was clocked
 within 10% of the script's own clock (run plus the time on its cards), the weekly page shows measured minutes beside
-the by-hand estimate, and the run that was turned down saved nothing. Made-up data only. The key is read from the
+the by-hand estimate, and the run that was turned down saved nothing.
+
+With --taught-before the task is taught the same way, then its by-hand time is removed from the box's record (what a tool
+taught before Ergon asked for it looks like). Run one should do the work and ask once how long it takes by hand; the
+employee answers; run two is counted against that answer and is not asked again. Made-up data only. The key is read from the
 file and handed to the server in its environment only; it is never printed or written.
 """
 import argparse, csv, io, json, os, random, re, sys, time
@@ -17,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import notice_proof as base  # the box, chat and decision helpers are shared with the other real-model proofs
 
 BY_HAND = 40
+OLD_BY_HAND = 25  # what the employee says on being asked about a tool taught before
 WAIT = 3.0  # seconds the "employee" takes before answering the first card
 ASKED_TIME = re.compile(r"(how long|how many minutes|how much time|how many hours|minutes? (does|do|it|per)|by hand)", re.I)
 
@@ -47,7 +52,52 @@ def pending(box, who):
     return [x for x in d.get("decisions", []) if x.get("status") == "pending" and x.get("kind") not in ("tool_offer",)] if isinstance(d, dict) else []
 
 
-def one_rep(binary, key, keep, n):
+def asks(text):
+    return bool(ASKED_TIME.search(text)) and "?" in text
+
+
+def old_tail(box, who, ws, days, data, new_ids, checks, notes):
+    """A tool taught before its by-hand time was asked for: forget the time, then use the tool twice."""
+    try:
+        os.remove(os.path.join(box.data, "company", "improve", "measured.json"))
+    except FileNotFoundError:  # the model never passed a time: already how a tool taught before looks
+        pass
+    m = box.call("GET", "/api/improve/report", who="admin")[1]["measured"]
+    checks["taught before: no by-hand time is kept for the task"] = m["tasks"] == 0 and m["runs"] == 0
+
+    d = days[1]
+    st, said, steps = box.chat(who, f"Here is this week's file, deliveries-{d}.csv. Make the chase list as usual and save it as chase-list-{d}.csv.")
+    out = base.read(os.path.join(ws, f"chase-list-{d}.csv"))
+    checks["run 1: it ran the tool and the list is right"] = st == 200 and base.ran_tool(new_ids, steps) and chase_ok(out, data[d])
+    checks["run 1: the agent asked how long the job takes by hand"] = asks(said)
+    m = box.call("GET", "/api/improve/report", who="admin")[1]["measured"]
+    checks["run 1 is not counted (no time yet)"] = m["runs"] == 0
+    notes.append(f"### Run 1 (taught before)\n\nSteps: {[x.split(chr(10))[0] for x in steps]}\n\nAgent said: {said[:400]}")
+
+    st, said2, steps2 = box.chat(who, f"About {OLD_BY_HAND} minutes by hand.")
+    rep = box.call("GET", "/api/improve/report", who="admin")[1]
+    m = rep["measured"]
+    checks["the answer was kept for the task"] = m["tasks"] == 1
+    checks["answering is not a run"] = m["runs"] == 0
+    notes.append(f"### The answer\n\nSteps: {[x.split(chr(10))[0] for x in steps2]}\n\nAgent said: {said2[:300]}")
+
+    d = days[2]
+    t0 = time.time()
+    st, said3, steps3 = box.chat(who, f"Here is this week's file, deliveries-{d}.csv. Make the chase list as usual and save it as chase-list-{d}.csv.")
+    wall = time.time() - t0
+    out = base.read(os.path.join(ws, f"chase-list-{d}.csv"))
+    checks["run 2: it ran the tool and the list is right"] = st == 200 and base.ran_tool(new_ids, steps3) and chase_ok(out, data[d])
+    checks["run 2: it did not ask again"] = not asks(said3)
+    rep = box.call("GET", "/api/improve/report", who="admin")[1]
+    m = rep["measured"]
+    notes.append(f"### Run 2 (counted)\n\nSteps: {[x.split(chr(10))[0] for x in steps3]}\n\nWall clock {wall:.1f} s. Agent said: {said3[:300]}\n\n### Weekly page\n\n```\n{rep['text']}\n```\n\nFigures: {json.dumps(m)}")
+    checks["run 2 is counted against the employee's own answer"] = m["runs"] == 1 and abs(m["by_hand_alone"] - OLD_BY_HAND) < 0.01
+    checks["clocked time is within 10% of the script's own clock (1.5 s allowed)"] = abs(m["with_ergon_secs"] - wall) <= max(0.10 * wall, 1.5) and m["with_ergon_secs"] > 0
+    checks["it saved the by-hand time less what the run took"] = abs(m["minutes_saved"] - (OLD_BY_HAND - wall / 60)) < 0.2
+    checks["the weekly line says measured beside the estimate"] = "Time saved, measured:" in rep["text"] and "Estimated from the by-hand times alone:" in rep["text"]
+
+
+def one_rep(binary, key, keep, n, old=False):
     box = base.Box(binary, key, keep)
     checks, notes = {}, []
     try:
@@ -84,6 +134,9 @@ def one_rep(binary, key, keep, n):
         time.sleep(1)
         while box.call("GET", "/api/runs/status", who=who)[1].get("active"):  # the task carries on after the yes
             time.sleep(2)
+        if old:
+            old_tail(box, who, ws, days, data, new_ids, checks, notes)
+            return checks, notes
         _, rep = box.call("GET", "/api/improve/report", who="admin")
         base0 = rep["measured"]  # the run that carries on after the yes is a real run too, so it is already counted here
         checks["the by-hand time was kept for the new task"] = base0["tasks"] == 1
@@ -131,15 +184,16 @@ def main():
     ap.add_argument("--out", default="evidence/measured")
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--taught-before", action="store_true")
     a = ap.parse_args()
     key = open(os.path.expanduser(a.key_file)).read().strip()
     results = []
     for n in range(a.reps):
-        checks, notes = one_rep(os.path.abspath(a.binary), key, a.keep, n)
+        checks, notes = one_rep(os.path.abspath(a.binary), key, a.keep, n, a.taught_before)
         results.append((checks, notes))
         print(f"rep {n + 1}: {sum(checks.values())}/{len(checks)} checks passed", flush=True)
     os.makedirs(a.out, exist_ok=True)
-    body = f"# Does Ergon ask once how long a task takes by hand, and measure what it really saves?\n\nReal model: {base.MODEL}. Made-up data. {a.reps} run(s), each on a fresh company box.\n\n"
+    body = f"# {'Is a tool taught before asked about once, then counted?' if a.taught_before else 'Does Ergon ask once how long a task takes by hand, and measure what it really saves?'}\n\nReal model: {base.MODEL}. Made-up data. {a.reps} run(s), each on a fresh company box.\n\n"
     for n, (checks, notes) in enumerate(results):
         body += f"## Run {n + 1}\n\n" + "\n".join(f"- {'PASS' if v else 'FAIL'}: {k}" for k, v in checks.items()) + "\n\n" + "\n\n".join(notes) + "\n\n"
     open(os.path.join(a.out, "run.md"), "w").write(body)

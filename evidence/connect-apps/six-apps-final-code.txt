@@ -1,0 +1,26 @@
+Final code (branch claude/project-thread-hs4zqg at 237e227, main merged in), run on the lab desktop, 8 Dec 2026, real model deepseek-v4.1-flash,
+scripts/connect_apps_proof.py, two runs one after the other. Seconds are per app with the AI line free.
+
+Run 1
+PASS  Parcelly  card=True answered=True held=True sent_after_yes=True 28.2s
+PASS  Dentline  card=True answered=True held=None sent_after_yes=None 19.9s
+PASS  Casefile  card=True answered=True held=None sent_after_yes=None 19.8s
+PASS  Takeoff   card=True answered=True held=True sent_after_yes=True 43.8s
+PASS  Crateful  card=True answered=True held=None sent_after_yes=None 20.1s
+PASS  Shiftly   card=True answered=True held=True sent_after_yes=True 37.6s
+
+6/6 apps connected and answered; changes held and sent only after a yes: True; colleague sees the company's apps: True; keys found written anywhere: 0
+
+Run 2
+PASS  Parcelly  card=True answered=True held=True sent_after_yes=True 27.6s
+PASS  Dentline  card=True answered=True held=None sent_after_yes=None 35.7s
+PASS  Casefile  card=True answered=True held=None sent_after_yes=None 14.5s
+PASS  Takeoff   card=True answered=True held=True sent_after_yes=True 50.3s
+PASS  Crateful  card=True answered=True held=None sent_after_yes=None 20.5s
+PASS  Shiftly   card=True answered=True held=True sent_after_yes=True 45.0s
+
+6/6 apps connected and answered; changes held and sent only after a yes: True; colleague sees the company's apps: True; keys found written anywhere: 0
+
+Note: an earlier run of the same script on GitHub's shared runners (commit 902e6d2, 8 Dec 08:36Z) answered only 2 of 6 apps (Parcelly without the number, Dentline, Casefile and Takeoff
+with an empty reply, 174 to 262 seconds each) while many other jobs shared the AI line; the card, the held changes and the key check were fine (0 keys found). The same code answered 6 of 6
+twice when the line was free. Run 2 also showed the agent reporting that the stand-in Takeoff app does not serve the one call its own docs list (GET /projects/{id}); that is the stand-in, not the connection.

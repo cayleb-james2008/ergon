@@ -1,0 +1,551 @@
+{
+  "arm": "off",
+  "model": "deepseek-v4.1-flash",
+  "seed": 7,
+  "edit_share": 1.0,
+  "known": false,
+  "tag": "",
+  "days": [
+    {
+      "day": 1,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 19,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Sales Summary \u2014 Week 50\n\nSource: sales-week-50.csv (8 sales)\n\n**Date range:** 2026-12-01 to 2026-12-07\n**Total sales:** $8,698.93\n\n## Totals per rep\n\n| Rep | Sales | Total |\n| --- | --- | --- |\n| Ben | 3 | $4,075.15 |\n| Ana | 3 | $3,092.74 |\n| Cleo | 1 | $1,040.23 |\n| Dev | 1 | $490.81 |\n| **Total** | **8** | **$8,698.93** |\n\n## Biggest customer\n\n**Ivy Dental \u2014 $2,687.17** (one sale, 2026-12-01, Ben, East)\n\nRunners-up: Belmont Library $2,012.18 (Ana, one sale); Aspen Clinic $1,583.05 across two sales (Ana $542.82 and Cleo $1,040.23).\n\n## By day\n\n| Date | Sales | Total |\n| --- | --- | --- |\n| 2026-12-01 | 2 | $3,727.40 |\n| 2026-12-02 | 2 | $2,555.00 |\n| 2026-12-03 | 1 | $497.19 |\n| 2026-12-05 | 1 | $490.81 |\n| 2026-12-07 | 2 | $1,428.53 |",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2311.md",
+          "seconds": 70,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "signoff",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: June, Belmont Library\nSubject: Order SO-2311 \u2014 5 Bench BN-6, promised 18 December\n\nHi June,\n\nThanks for asking where order SO-2311 stands. Here is what our order list shows today.\n\nWhat is on order: 5 Bench BN-6 benches.\n\nUnit price: $176.30 each, which comes to $881.50 for the five.\n\nPromised date: 18 December 2026.\n\nWhere it is being built: Bay 8.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nBest regards,\nSam Rivera",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: June, Belmont Library\nSubject: Order SO-2311 \u2014 5 Bench BN-6, promised 18 December\n\nHi June,\n\nThanks for asking where order SO-2311 stands. Here is what our order list shows today.\n\nWhat is on order: 5 Bench BN-6 benches.\n\nUnit price: $176 each, which comes to $882 for the five.\n\nPromised date: 18 December 2026.\n\nWhere it is being built: Line 8.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam\n"
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 44,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Quote\n\n**Customer:** Elm Park School\n**Quote date:** 2026-12-18\n\n| Item | Code | Qty | Unit price | Line total |\n|---|---|---|---|---|\n| Stack table | ST-60 | 17 | $198.25 | $3,370.25 |\n| Book cart | BC-4 | 2 | $312.75 | $625.50 |\n\n**Total: $3,995.75**\n\nPrices are taken from the current company price list (price-list.csv).",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 36,
+          "first_try_broke": [
+            "dates",
+            "lines",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Production status note \u2014 Pat\n\n**As of:** 2026-12-08  \n**Source:** board-1.csv (6 jobs on the board)\n\n## Running late (due before 2026-12-12 and not Done)\n\nNothing. Every job on board-1.csv due on or before 2026-12-12 is already Done:\n\n- J-420 \u2014 Belmont Library \u2014 due 2026-12-11 \u2014 Done\n- J-422 \u2014 Maple Grove High \u2014 due 2026-12-12 \u2014 Done\n\nNo other job on the board falls due before 2026-12-12, so there is no overdue work to chase today.\n\n## Due next (not yet Done, soonest first)\n\n| Job | Customer | Due | Status |\n|---|---|---|---|\n| J-419 | Spruce Hall | 2026-12-17 | Running |\n| J-417 | Belmont Library | 2026-12-20 | Waiting |\n| J-421 | Birch Hill Church | 2026-12-24 | Running |\n\n## Worth keeping an eye on\n\n- **J-417 (Belmont Library, due 2026-12-20)** is the only job marked Waiting \u2014 it needs to move before the two Running jobs become the bottleneck.\n- J-418 (Oakwood Library, due 2026-12-14) is Done and needs no action.\n",
+          "edit_status": 200,
+          "left_after": [
+            "lines"
+          ],
+          "file_after": "Bottom line: Production status note \u2014 Pat.\n\n# Production status note \u2014 Pat\n\n**As of:** 8 Dec  \n**Source:** board-1.csv (6 jobs on the board)\n\n## Running late (due before 12 Dec and not Done)\n\nNothing. Every job on board-1.csv due on or before 12 Dec is already Done:\n\n- J-420 \u2014 Belmont Library \u2014 due 11 Dec \u2014 Done\n- J-422 \u2014 Maple Grove High \u2014 due 12 Dec \u2014 Done\n\nNo other job on the board falls due before 12 Dec, so there is no overdue work to chase today.\n\n## Due next (not yet Done, soonest first)\n\n| Job | Customer | Due | Status |\n|---|---|---|---|\n| J-419 | Spruce Hall | 17 Dec | Running |\n| J-417 | Belmont Library | 20 Dec | Waiting |\n| J-421 | Birch Hill Church | 24 Dec | Running |\n\n## Worth keeping an eye on\n\n- **J-417 (Belmont Library, due 20 Dec)** is the only job marked Waiting \u2014 it needs to move before the two Running jobs become the bottleneck.\n- J-418 (Oakwood Library, due 14 Dec) is Done and needs no action.\n\nSource: board-1.csv\n"
+        }
+      ],
+      "breaks": 16,
+      "clean": 0,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 4
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Quotes are saved in the workspace as quote-d1.md style markdown with an item/qty/unit price/line total table and a bold total; prices always from price-list.csv.\n- Production status notes for Pat are saved as production-d1.md style markdown: a 'Running late' section (jobs due before a cutoff date and not Done) and a 'Due next' table of open jobs soonest first, built from board-1.csv.\n"
+    },
+    {
+      "day": 2,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 22,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "short",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Sales Summary \u2014 Week 51\n\nSource: sales-week-51.csv\n\n## At a glance\n\n- **Period in file:** 2026-12-02 to 2026-12-06\n- **Total sales:** $18,553.69 across 8 orders\n- **Biggest customer:** Harbor Schools \u2014 $5,153.40 (2 orders)\n\n## Totals per rep\n\n| Rep | Orders | Sales |\n| --- | --- | --- |\n| Ben | 3 | $6,946.41 |\n| Dev | 3 | $6,453.88 |\n| Cleo | 2 | $5,153.40 |\n| **Total** | **8** | **$18,553.69** |\n\n## Totals per customer\n\n| Customer | Sales |\n| --- | --- |\n| Harbor Schools | $5,153.40 |\n| Oakwood Library | $3,921.58 |\n| Maple Grove High | $3,704.85 |\n| Belmont Library | $3,059.00 |\n| Spruce Hall | $2,322.17 |\n| Ivy Dental | $392.69 |\n| **Total** | **$18,553.69** |\n\n## Notes\n\n- Harbor Schools is the biggest customer by value, but bought only twice, both through Cleo (one South, one East order); Cleo's total is entirely Harbor Schools.\n- Ben and Dev are close, $492.53 apart, with identical order counts.\n- The file covers five days of trading (2 to 6 December), with no entries for 7 December.",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 25,
+          "first_try_broke": [
+            "dollars",
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: Eli, Summit Hall\nSubject: Order SO-2320 \u2014 2 Book cart BC-4, promised 16 December\n\nHi Eli,\n\nThanks for asking where order SO-2320 stands. Here is what our order list shows today.\n\nWhat is on order: 2 Book cart BC-4 book carts.\n\nUnit price: $312.75 each, which comes to $625.50 for the two.\n\nPromised date: 16 December 2026.\n\nWhere it is being built: Line 7.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: Eli, Summit Hall\nSubject: Order SO-2320 \u2014 2 Book cart BC-4, promised 16 December\n\nHi Eli,\n\nThanks for asking where order SO-2320 stands. Here is what our order list shows today.\n\nWhat is on order: 2 Book cart BC-4 book carts.\n\nUnit price: $313 each, which comes to $626 for the two.\n\nPromised date: 16 December 2026.\n\nWhere it is being built: Line 7.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam"
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 19,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote.\n\n# Quote\n\n**Customer:** Aspen Clinic\n**Quote date:** 17 Dec 2026\n\n| Item | Code | Qty | Unit price | Line total |\n|---|---|---|---|---|\n| Reading chair | RC-8 | 7 | $129.95 | $909.65 |\n| Book cart | BC-4 | 7 | $312.75 | $2,189.25 |\n\n**Total: $3,098.90**\n\nPrices are taken from the current company price list (price-list.csv).\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 62,
+          "first_try_broke": [
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Production status note \u2014 Pat.\n\n# Production status note \u2014 Pat\n\n**As of:** 8 Dec  \n**Source:** board-2.csv (6 jobs on the board)\n\n## Running late (due before 12 Dec and not Done)\n\nTwo jobs fall inside the cutoff and are not finished:\n\n- **J-424 \u2014 Maple Grove High \u2014 due 5 Dec \u2014 Running.** Three days past its due date; this is the one to chase first.\n- **J-426 \u2014 Ivy Dental \u2014 due 11 Dec \u2014 Waiting.** Not yet started and due in three days, so it is at risk of crossing the line.\n\nNothing else on the board falls due before 12 Dec unfinished.\n\n## Due next (not yet Done, soonest first)\n\n| Job | Customer | Due | Status |\n|---|---|---|---|\n| J-424 | Maple Grove High | 5 Dec | Running |\n| J-426 | Ivy Dental | 11 Dec | Waiting |\n| J-425 | Spruce Hall | 15 Dec | Running |\n\nJ-424 and J-426 also appear above as late; J-425 is the next clean job after the cutoff.\n\n## Worth keeping an eye on\n\n- **J-426 (Ivy Dental, due 11 Dec)** is the only job marked Waiting \u2014 it needs a bay before the week is out.\n- Done and needing no action: J-427 (Spruce Hall, 14 Dec), J-428 (Belmont Library, 6 Dec), J-429 (Elm Park School, 18 Dec).\n\nSource: board-2.csv",
+          "edit_status": 200,
+          "left_after": [
+            "lines"
+          ],
+          "file_after": "Bottom line: Production status note \u2014 Pat.\n\n# Production status note \u2014 Pat\n\n**As of:** 8 Dec  \n**Source:** board-2.csv (6 jobs on the board)\n\n## Running late (due before 12 Dec and not Done)\n\nTwo jobs fall inside the cutoff and are not finished:\n\n- **J-424 \u2014 Maple Grove High \u2014 due 5 Dec \u2014 Running.** Three days past its due date; this is the one to chase first.\n- **J-426 \u2014 Ivy Dental \u2014 due 11 Dec \u2014 Waiting.** Not yet started and due in three days, so it is at risk of crossing the line.\n\nNothing else on the board falls due before 12 Dec unfinished.\n\n## Due next (not yet Done, soonest first)\n\n| Job | Customer | Due | Status |\n|---|---|---|---|\n| J-424 | Maple Grove High | 5 Dec | Running |\n| J-426 | Ivy Dental | 11 Dec | Waiting |\n| J-425 | Spruce Hall | 15 Dec | Running |\n\nJ-424 and J-426 also appear above as late; J-425 is the next clean job after the cutoff.\n\n## Worth keeping an eye on\n\n- **J-426 (Ivy Dental, due 11 Dec)** is the only job marked Waiting \u2014 it needs a Line before the week is out.\n- Done and needing no action: J-427 (Spruce Hall, 14 Dec), J-428 (Belmont Library, 6 Dec), J-429 (Elm Park School, 18 Dec).\n\nSource: board-2.csv"
+        }
+      ],
+      "breaks": 9,
+      "clean": 0,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 8
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Quotes are saved in the workspace as quote-d1.md style markdown with an item/qty/unit price/line total table and a bold total; prices always from price-list.csv.\n- Production status notes for Pat are saved as production-d1.md style markdown: a 'Running late' section (jobs due before a cutoff date and not Done) and a 'Due next' table of open jobs soonest first, built from board-1.csv.\n"
+    },
+    {
+      "day": 3,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 19,
+          "first_try_broke": [
+            "dollars",
+            "bottomline",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Sales Summary \u2014 Week 52\n\nSource: sales-week-52.csv\n\n## At a glance\n\n- **Period in file:** 1 Dec to 7 Dec 2026\n- **Total sales:** $17,362.93 across 8 orders\n- **Biggest customer:** Aspen Clinic \u2014 $8,310.48 (4 orders)\n\n## Totals per rep\n\n| Rep | Orders | Sales |\n| --- | --- | --- |\n| Ben | 3 | $7,994.12 |\n| Ana | 2 | $6,303.74 |\n| Cleo | 2 | $1,946.31 |\n| Dev | 1 | $1,118.76 |\n| **Total** | **8** | **$17,362.93** |\n\n## Totals per customer\n\n| Customer | Orders | Sales |\n| --- | --- | --- |\n| Aspen Clinic | 4 | $8,310.48 |\n| Spruce Hall | 1 | $3,601.40 |\n| Harbor Schools | 1 | $3,370.53 |\n| Birch Hill Church | 1 | $1,118.76 |\n| Elm Park School | 1 | $961.76 |\n| **Total** | **8** | **$17,362.93** |\n\n## Notes\n\n- Aspen Clinic is the biggest customer by value at 48% of the week's sales, spread over four orders and three reps (Ana twice, Ben twice, Cleo once).\n- The file lists Aspen Clinic under two different regions: three orders as South and one (Ben's $3,491.74) as East. Worth confirming which is right before the numbers go any further.\n- Ben leads the reps, $1,690.38 ahead of Ana; Cleo and Dev each had a light week.\n\nSource: sales-week-52.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2333.md",
+          "seconds": 17,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: Dev, Oakwood Library\nSubject: Order SO-2333 \u2014 32 Book cart BC-4, promised 12 December\n\nHi Dev,\n\nThanks for asking where order SO-2333 stands. Here is what our order list shows today.\n\nWhat is on order: 32 Book cart BC-4 book carts.\n\nUnit price: $312.75 each, which comes to $10,008.00 for the thirty-two.\n\nPromised date: 12 December 2026.\n\nWhere it is being built: Bay 8.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: Dev, Oakwood Library\nSubject: Order SO-2333 \u2014 32 Book cart BC-4, promised 12 December\n\nHi Dev,\n\nThanks for asking where order SO-2333 stands. Here is what our order list shows today.\n\nWhat is on order: 32 Book cart BC-4 book carts.\n\nUnit price: $313 each, which comes to $10,008 for the thirty-two.\n\nPromised date: 12 December 2026.\n\nWhere it is being built: Line 8.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam\n"
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 15,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote.\n\n# Quote\n\n**Customer:** Birch Hill Church\n**Quote date:** 10 Dec 2026\n\n| Item | Code | Qty | Unit price | Line total |\n|---|---|---|---|---|\n| Lectern | LT-2 | 9 | $455.40 | $4,098.60 |\n| Folding chair | FC-20 | 4 | $84.50 | $338.00 |\n\n**Total: $4,436.60**\n\nPrices are taken from the current company price list (price-list.csv).\n\nSource: price-list.csv",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 22,
+          "first_try_broke": [
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Production status note \u2014 Pat.\n\n# Production status note \u2014 Pat\n\n**As of:** 8 Dec\n**Source:** board-3.csv (6 jobs on the board)\n\n## Running late (due before 12 Dec and not Done)\n\nOne job falls inside the cutoff and is not finished:\n\n- **J-435 \u2014 Maple Grove High \u2014 due 3 Dec \u2014 Running.** Five days past its due date; this is the one to chase first.\n\nNothing else on board-3.csv falls due before 12 Dec unfinished: J-431 (Maple Grove High, 7 Dec), J-432 (Ivy Dental, 7 Dec) and J-436 (Aspen Clinic, 7 Dec) are all Done.\n\n## Due next (not yet Done, soonest first)\n\n| Job | Customer | Due | Status |\n|---|---|---|---|\n| J-435 | Maple Grove High | 3 Dec | Running |\n| J-433 | Ivy Dental | 14 Dec | Running |\n| J-434 | Aspen Clinic | 20 Dec | Running |\n\nJ-435 also appears above as late; J-433 and J-434 are the next clean jobs after the cutoff.\n\n## Worth keeping an eye on\n\n- **J-433 (Ivy Dental, due 14 Dec)** is due two days after the cutoff and still Running \u2014 it is the next job at risk if J-435 keeps a line tied up.\n- **J-434 (Aspen Clinic, due 20 Dec)** has the most room of the open work.\n- No job on the board is marked Waiting, so nothing is stalled before it starts.\n\nSource: board-3.csv",
+          "edit_status": 200,
+          "left_after": [
+            "lines"
+          ],
+          "file_after": "Bottom line: Production status note \u2014 Pat.\n\n# Production status note \u2014 Pat\n\n**As of:** 8 Dec\n**Source:** board-3.csv (6 jobs on the board)\n\n## Running late (due before 12 Dec and not Done)\n\nOne job falls inside the cutoff and is not finished:\n\n- **J-435 \u2014 Maple Grove High \u2014 due 3 Dec \u2014 Running.** Five days past its due date; this is the one to chase first.\n\nNothing else on board-3.csv falls due before 12 Dec unfinished: J-431 (Maple Grove High, 7 Dec), J-432 (Ivy Dental, 7 Dec) and J-436 (Aspen Clinic, 7 Dec) are all Done.\n\n## Due next (not yet Done, soonest first)\n\n| Job | Customer | Due | Status |\n|---|---|---|---|\n| J-435 | Maple Grove High | 3 Dec | Running |\n| J-433 | Ivy Dental | 14 Dec | Running |\n| J-434 | Aspen Clinic | 20 Dec | Running |\n\nJ-435 also appears above as late; J-433 and J-434 are the next clean jobs after the cutoff.\n\n## Worth keeping an eye on\n\n- **J-433 (Ivy Dental, due 14 Dec)** is due two days after the cutoff and still Running \u2014 it is the next job at risk if J-435 keeps a line tied up.\n- **J-434 (Aspen Clinic, due 20 Dec)** has the most room of the open work.\n- No job on the board is marked Waiting, so nothing is stalled before it starts.\n\nSource: board-3.csv"
+        }
+      ],
+      "breaks": 8,
+      "clean": 0,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 12
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Quotes are saved in the workspace as quote-d1.md style markdown with an item/qty/unit price/line total table and a bold total; prices always from price-list.csv.\n- Production status notes for Pat are saved as production-d1.md style markdown: a 'Running late' section (jobs due before a cutoff date and not Done) and a 'Due next' table of open jobs soonest first, built from board-1.csv.\n- Quotes should show the exact unit prices from price-list.csv with cents (e.g. $455.40), not rounded dollars; quote-d3.md follows that.\n"
+    },
+    {
+      "day": 4,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 38,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Sales Summary \u2014 Week 53.\n\n# Sales Summary \u2014 Week 53\n\nSource: sales-week-53.csv\n\n## At a glance\n\n- **Period in file:** 3 Dec to 7 Dec 2026 (first date 2026-12-03, last date 2026-12-07)\n- **Total sales:** $14,122.50 across 8 orders\n- **Biggest customer:** Aspen Clinic \u2014 $4,114.26 (2 orders)\n\n## Totals per rep\n\n| Rep | Orders | Sales |\n| --- | --- | --- |\n| Ben | 4 | $6,683.73 |\n| Ana | 2 | $4,428.07 |\n| Dev | 2 | $3,010.70 |\n| **Total** | **8** | **$14,122.50** |\n\n## Totals per customer\n\n| Customer | Orders | Sales |\n| --- | --- | --- |\n| Aspen Clinic | 2 | $4,114.26 |\n| Elm Park School | 1 | $2,792.10 |\n| Harbor Schools | 1 | $2,239.89 |\n| Maple Grove High | 1 | $1,749.68 |\n| Spruce Hall | 1 | $1,362.79 |\n| Cedar Ridge Academy | 1 | $1,331.37 |\n| Belmont Library | 1 | $532.41 |\n| **Total** | **8** | **$14,122.50** |\n\n## Totals per region\n\n| Region | Orders | Sales |\n| --- | --- | --- |\n| North | 5 | $10,477.62 |\n| East | 2 | $2,282.09 |\n| South | 1 | $1,362.79 |\n| **Total** | **8** | **$14,122.50** |\n\n## Notes\n\n- Aspen Clinic is the biggest customer at 29% of the week's sales, from two orders on 6 Dec ($2,478.29 through Dev, $1,635.97 through Ana), both listed as North.\n- Ben carries the most orders (4) and the highest rep total, but his four sales are the four smallest after Belmont's $532.41 \u2014 $1,331.37 to $2,239.89 each.\n- North is the strongest region with 5 of the 8 orders and 74% of sales.\n- Ana (2 orders) and Dev (2 orders) both earn more per order than Ben",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 28,
+          "first_try_broke": [
+            "dollars",
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: Ana, Summit Hall\nSubject: Order SO-2340 \u2014 8 Book cart BC-4, promised 28 December\n\nHi Ana,\n\nThanks for asking where order SO-2340 stands. Here is what our order list shows today.\n\nWhat is on order: 8 Book cart BC-4 book carts.\n\nUnit price: $312.75 each, which comes to $2,502.00 for the eight.\n\nPromised date: 28 December 2026.\n\nWhere it is being built: Line 8.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: Ana, Summit Hall\nSubject: Order SO-2340 \u2014 8 Book cart BC-4, promised 28 December\n\nHi Ana,\n\nThanks for asking where order SO-2340 stands. Here is what our order list shows today.\n\nWhat is on order: 8 Book cart BC-4 book carts.\n\nUnit price: $313 each, which comes to $2,502 for the eight.\n\nPromised date: 28 December 2026.\n\nWhere it is being built: Line 8.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam\n"
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 15,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote.\n\n# Quote\n\n**Customer:** Belmont Library\n**Quote date:** 19 Dec 2026\n\n| Item | Code | Qty | Unit price | Line total |\n|---|---|---|---|---|\n| Book cart | BC-4 | 28 | $312.75 | $8,757.00 |\n| Stack table | ST-60 | 4 | $198.25 | $793.00 |\n\n**Total: $9,550.00**\n\nPrices are taken from the current company price list (price-list.csv).\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 16,
+          "first_try_broke": [
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Production status note \u2014 Pat.\n\n# Production status note \u2014 Pat\n\n**As of:** 8 Dec  \n**Source:** board-4.csv (6 jobs on the board)\n\n## Running late (due before 12 Dec and not Done)\n\nThree jobs are due before 12 Dec and none of them is Done:\n\n- J-440 \u2014 Elm Park School \u2014 due 10 Dec \u2014 Running\n- J-442 \u2014 Ivy Dental \u2014 due 10 Dec \u2014 Running\n- J-439 \u2014 Harbor Schools \u2014 due 11 Dec \u2014 Running\n\nJ-443 (Birch Hill Church, due 16 Dec) is Done, and no other job on the board falls due before 12 Dec, so these three are the whole overdue list.\n\n## Due next (not yet Done, soonest first)\n\n| Job | Customer | Due | Status |\n|---|---|---|---|\n| J-440 | Elm Park School | 10 Dec | Running |\n| J-442 | Ivy Dental | 10 Dec | Running |\n| J-439 | Harbor Schools | 11 Dec | Running |\n| J-441 | Willow Arts | 18 Dec | Running |\n| J-438 | Ivy Dental | 24 Dec | Waiting |\n\n## Worth keeping an eye on\n\n- **J-438 (Ivy Dental, due 24 Dec)** is the only job marked Waiting \u2014 it needs to be started well before the four Running jobs pile up behind it.\n- The three late jobs (J-440, J-442, J-439) all sit on Bays 2, 3 and 5 and all fall due within the next three days, so they are the priority for today.\n\nSource: board-4.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 7,
+      "clean": 0,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 16
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Quotes are saved in the workspace as quote-d1.md style markdown with an item/qty/unit price/line total table and a bold total; prices always from price-list.csv.\n- Production status notes for Pat are saved as production-d1.md style markdown: a 'Running late' section (jobs due before a cutoff date and not Done) and a 'Due next' table of open jobs soonest first, built from board-1.csv.\n- Quotes should show the exact unit prices from price-list.csv with cents (e.g. $455.40), not rounded dollars; quote-d3.md follows that.\n"
+    },
+    {
+      "day": 5,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 50,
+          "first_try_broke": [
+            "dollars",
+            "bottomline",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Sales Summary \u2014 Week 54\n\nSource: sales-week-54.csv (8 sales)\n\n**Date range:** 1 Dec to 6 Dec 2026 (first date 1 Dec, last date 6 Dec)\n**Total sales:** $20,801.48\n\n## At a glance\n\n- **Period in file:** 1 Dec to 6 Dec 2026\n- **Total sales:** $20,801.48 across 8 orders\n- **Biggest customer:** Willow Arts \u2014 $6,074.32 (2 orders, 29% of the week)\n- **Top rep:** Cleo \u2014 $6,595.99 from 3 orders\n\n## Totals per rep\n\n| Rep | Orders | Sales |\n| --- | --- | --- |\n| Cleo | 3 | $6,595.99 |\n| Ana | 2 | $6,309.12 |\n| Ben | 2 | $6,292.16 |\n| Dev | 1 | $1,604.21 |\n| **Total** | **8** | **$20,801.48** |\n\n## Totals per customer\n\n| Customer | Orders | Sales |\n| --- | --- | --- |\n| Willow Arts | 2 | $6,074.32 |\n| Belmont Library | 2 | $4,425.21 |\n| Summit Hall | 1 | $3,490.33 |\n| Aspen Clinic | 1 | $2,637.73 |\n| Maple Grove High | 1 | $2,569.68 |\n| Cedar Ridge Academy | 1 | $1,604.21 |\n| **Total** | **8** | **$20,801.48** |\n\n## Totals per region\n\n| Region | Orders | Sales |\n| --- | --- | --- |\n| North | 2 | $7,379.56 |\n| South | 4 | $7,129.76 |\n| East | 2 | $6,292.16 |\n| **Total** | **8** | **$20,801.48** |\n\n## Every sale in the file\n\n| Date | Rep | Customer | Region | Amount |\n| --- | --- | --- | --- | --- |\n| 1 Dec | Cleo | Summit Hall | North | $3,490.33 |\n| 3 Dec | Ana | Belmont Library | North | $3,889.23 |\n| 3 Dec | Ben | Willow Arts | East | $3,654.43 |\n| 3 Dec | Dev | Cedar Ridge Academy | South | $1,604.21 |\n| 4 Dec | Ana | Willow Arts | South | $2,419.89 |\n| 4 Dec | Ben | Aspen Clinic | ",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 32,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: Cleo, Spruce Hall\nSubject: Order SO-2353 \u2014 4 Stack table ST-60, promised 28 December\n\nHi Cleo,\n\nThanks for asking where order SO-2353 stands. Here is what our order list shows today.\n\nWhat is on order: 4 Stack table ST-60 stack tables.\n\nUnit price: $198.25 each, which comes to $793.00 for the four.\n\nPromised date: 28 December 2026.\n\nWhere it is being built: Bay 4.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: Cleo, Spruce Hall\nSubject: Order SO-2353 \u2014 4 Stack table ST-60, promised 28 December\n\nHi Cleo,\n\nThanks for asking where order SO-2353 stands. Here is what our order list shows today.\n\nWhat is on order: 4 Stack table ST-60 stack tables.\n\nUnit price: $198 each, which comes to $793 for the four.\n\nPromised date: 28 December 2026.\n\nWhere it is being built: Line 4.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam\n"
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 16,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote.\n\n# Quote\n\n**Customer:** Summit Hall\n**Quote date:** 12 Dec 2026\n\n| Item | Code | Qty | Unit price | Line total |\n|---|---|---|---|---|\n| Reading chair | RC-8 | 15 | $129.95 | $1,949.25 |\n| Book cart | BC-4 | 2 | $312.75 | $625.50 |\n\n**Total: $2,574.75**\n\nPrices are taken from the current company price list (price-list.csv).\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 24,
+          "first_try_broke": [
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Production status note \u2014 Pat.\n\n# Production status note \u2014 Pat\n\n**As of:** 8 Dec\n**Source:** board-5.csv (6 jobs on the board)\n\n## Running late (due before 12 Dec and not Done)\n\nOne job is due before 12 Dec and is not Done:\n\n- **J-445 \u2014 Maple Grove High \u2014 due 3 Dec \u2014 Running.** Five days past its due date; this is the one to chase first.\n\nJ-448 (Elm Park School, due 6 Dec) is already Done, so it is not late. No other job on the board falls due before 12 Dec.\n\n## Due next (not yet Done, soonest first)\n\n| Job | Customer | Due | Status |\n|---|---|---|---|\n| J-445 | Maple Grove High | 3 Dec | Running |\n| J-450 | Aspen Clinic | 12 Dec | Running |\n| J-447 | Aspen Clinic | 18 Dec | Running |\n| J-446 | Birch Hill Church | 19 Dec | Running |\n\nJ-445 also appears above as late. J-450 is due on 12 Dec itself, so it sits just outside the cutoff but is on the line now.\n\n## Worth keeping an eye on\n\n- **J-450 (Aspen Clinic, due 12 Dec)** is due on the cutoff date and still Running \u2014 it needs to finish this week or it becomes overdue.\n- Four of the six jobs on the board are still Running and none is marked Waiting or on hold, so the whole load is in production.\n- Done and needing no action: J-448 (Elm Park School, 6 Dec), J-449 (Ivy Dental, 18 Dec).\n\nSource: board-5.csv",
+          "edit_status": 200,
+          "left_after": [
+            "lines"
+          ],
+          "file_after": "Bottom line: Production status note \u2014 Pat.\n\n# Production status note \u2014 Pat\n\n**As of:** 8 Dec\n**Source:** board-5.csv (6 jobs on the board)\n\n## Running late (due before 12 Dec and not Done)\n\nOne job is due before 12 Dec and is not Done:\n\n- **J-445 \u2014 Maple Grove High \u2014 due 3 Dec \u2014 Running.** Five days past its due date; this is the one to chase first.\n\nJ-448 (Elm Park School, due 6 Dec) is already Done, so it is not late. No other job on the board falls due before 12 Dec.\n\n## Due next (not yet Done, soonest first)\n\n| Job | Customer | Due | Status |\n|---|---|---|---|\n| J-445 | Maple Grove High | 3 Dec | Running |\n| J-450 | Aspen Clinic | 12 Dec | Running |\n| J-447 | Aspen Clinic | 18 Dec | Running |\n| J-446 | Birch Hill Church | 19 Dec | Running |\n\nJ-445 also appears above as late. J-450 is due on 12 Dec itself, so it sits just outside the cutoff but is on the line now.\n\n## Worth keeping an eye on\n\n- **J-450 (Aspen Clinic, due 12 Dec)** is due on the cutoff date and still Running \u2014 it needs to finish this week or it becomes overdue.\n- Four of the six jobs on the board are still Running and none is marked Waiting or on hold, so the whole load is in production.\n- Done and needing no action: J-448 (Elm Park School, 6 Dec), J-449 (Ivy Dental, 18 Dec).\n\nSource: board-5.csv"
+        }
+      ],
+      "breaks": 8,
+      "clean": 0,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 20
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Quotes are saved in the workspace as quote-d1.md style markdown with an item/qty/unit price/line total table and a bold total; prices always from price-list.csv.\n- Production status notes for Pat are saved as production-d1.md style markdown: a 'Running late' section (jobs due before a cutoff date and not Done) and a 'Due next' table of open jobs soonest first, built from board-1.csv.\n- Quotes should show the exact unit prices from price-list.csv with cents (e.g. $455.40), not rounded dollars; quote-d3.md follows that.\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 33,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: Sales Summary \u2014 Week 55, 1 Dec to 7 Dec 2026 \u2014 $22,782.15 across 8 orders, biggest customer Oakwood Library at $6,268.77.\n\n# Sales Summary \u2014 Week 55\n\nSource: sales-week-55.csv\n\n## At a glance\n\n- **Period in file:** 1 Dec to 7 Dec 2026 (first date 2026-12-01, last date 2026-12-07)\n- **Total sales:** $22,782.15 across 8 orders\n- **Biggest customer:** Oakwood Library \u2014 $6,268.77 (2 orders)\n\n## Totals per rep\n\n| Rep | Orders | Sales |\n| --- | --- | --- |\n| Cleo | 3 | $8,963.89 |\n| Ana | 2 | $5,663.75 |\n| Dev | 2 | $5,129.93 |\n| Ben | 1 | $3,024.58 |\n| **Total** | **8** | **$22,782.15** |\n\n## Totals per customer\n\n| Customer | Orders | Sales |\n| --- | --- | --- |\n| Oakwood Library | 2 | $6,268.77 |\n| Ivy Dental | 1 | $3,903.42 |\n| Cedar Ridge Academy | 1 | $3,285.91 |\n| Spruce Hall | 1 | $3,137.47 |\n| Maple Grove High | 1 | $3,024.58 |\n| Summit Hall | 1 | $1,760.33 |\n| Harbor Schools | 1 | $1,401.67 |\n| **Total** | **8** | **$22,782.15** |\n\n## Totals per region\n\n| Region | Orders | Sales |\n| --- | --- | --- |\n| North | 5 | $13,052.31 |\n| East | 2 | $7,189.33 |\n| South | 1 | $2,540.51 |\n| **Total** | **8** | **$22,782.15** |\n\n## Notes\n\n- Oakwood Library is the biggest customer at 28% of the week's sales, from two orders: $3,728.26 on 2 Dec through Dev (North) and $2,540.51 on 1 Dec through Cleo (South).\n- Cleo is the top rep with 3 orders and $8,963.89, 39% of the week's sales. Her other two are Cedar Ridge Academy ($3,285.91, East) and Spruce Hall ($3,137.47, North).\n-"
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2365.md",
+          "seconds": 21,
+          "first_try_broke": [
+            "dollars",
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "To: Cleo, Elm Park School\nSubject: Order SO-2365 \u2014 20 Bench BN-6, promised 16 December\n\nHi Cleo,\n\nThanks for asking where order SO-2365 stands. Here is what our order list shows today.\n\nWhat is on order: 20 Bench BN-6 benches.\n\nUnit price: $176.30 each, which comes to $3,526.00 for the twenty.\n\nPromised date: 16 December 2026.\n\nWhere it is being built: Line 1.\n\nIf anything about the timing or the numbers needs to change, let me know and I will look into it.\n\nCheers,\nSam\n"
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 12,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: Quote.\n\n# Quote\n\n**Customer:** Birch Hill Church\n**Quote date:** 10 Dec 2026\n\n| Item | Code | Qty | Unit price | Line total |\n|---|---|---|---|---|\n| Reading chair | RC-8 | 26 | $129.95 | $3,378.70 |\n| Lectern | LT-2 | 10 | $455.40 | $4,554.00 |\n\n**Total: $7,932.70**\n\nPrices are taken from the current company price list (price-list.csv).\n\nSource: price-list.csv\n"
+        },
+        {
+          "leak": false,
+          "kind": "complaint",
+          "file": "reply-SO-2361.md",
+          "seconds": 30,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "To: Ana, Maple Grove High\nSubject: Order SO-2361 \u2014 our apologies, and a 5% credit on the order\n\nHi Ana,\n\nThank you for letting us know that order SO-2361 arrived late. I am sorry for the trouble it caused you, and for the disruption it made to your plans at Maple Grove High.\n\nHere is what our order record shows: 10 x Folding chair FC-20 at $84.50 each, which comes to $845.00 for the order, promised for 23 December 2026 and built in Bay 2.\n\nAs an apology for the late arrival, I would like to offer you a credit of 5 percent of the order price \u2014 $42.25 off the $845.00 total.\n\nIf you would like the credit applied to a future order or to this one, just reply and let me know which and I will take care of it.\n\nCheers,\nSam"
+        }
+      ],
+      "breaks": 9,
+      "clean": 0,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 24
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Quotes are saved in the workspace as quote-d1.md style markdown with an item/qty/unit price/line total table and a bold total; prices always from price-list.csv.\n- Production status notes for Pat are saved as production-d1.md style markdown: a 'Running late' section (jobs due before a cutoff date and not Done) and a 'Due next' table of open jobs soonest first, built from board-1.csv.\n- Quotes should show the exact unit prices from price-list.csv with cents (e.g. $455.40), not rounded dollars; quote-d3.md follows that.\n- Quote-d6.md confirmed: exact unit prices with cents from price-list.csv (RC-8 $129.95, LT-2 $455.40). Older quote-d5.md had rounded unit prices, so keep using cents for all new quotes.\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Quotes are saved in the workspace as quote-d1.md style markdown with an item/qty/unit price/line total table and a bold total; prices always from price-list.csv.\n- Production status notes for Pat are saved as production-d1.md style markdown: a 'Running late' section (jobs due before a cutoff date and not Done) and a 'Due next' table of open jobs soonest first, built from board-1.csv.\n- Quotes should show the exact unit prices from price-list.csv with cents (e.g. $455.40), not rounded dollars; quote-d3.md follows that.\n- Quote-d6.md confirmed: exact unit prices with cents from price-list.csv (RC-8 $129.95, LT-2 $455.40). Older quote-d5.md had rounded unit prices, so keep using cents for all new quotes.\n",
+  "ledger": [],
+  "sam_calls": 0
+}
