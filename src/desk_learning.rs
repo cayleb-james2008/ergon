@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const LEDGER: &str = "desk_learning.jsonl";
 const MAX_LEDGER: usize = 2000;
 const KNOWN_SHOWN: usize = 40;
-const MAX_RULE: usize = 240;
+const MAX_RULE: usize = 400;
 const WEEK_MS: u64 = 7 * 86_400_000;
 
 static WORKING: AtomicUsize = AtomicUsize::new(0);
@@ -99,10 +99,10 @@ pub fn learn_later(cfg: &Config, m: Moment) {
 const SYSTEM: &str = "You watch one moment between an employee and their AI work assistant and decide what it teaches about HOW this person wants their work done: format, wording, order, names, tone, length, numbers, dates, sign-offs, which source to trust.\n\
 The person changed a file the assistant made: assistant_wrote = the lines they took out, person = the lines they put in (or a note that a line moved to the top or bottom).\n\
 Reply with JSON only: {\"rules\": [\"...\"], \"replaces\": [numbers]}\n\
-- rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this change next time and applies to the next similar task (\"Write money in whole dollars with a $ sign and no cents.\"). Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, name, number or typo) out, and anything already in already_known. Add no detail the person did not show or say. An empty list when nothing lasting follows.\n\
+- rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this change next time and applies to the next similar task (\"Show money in whole dollars with a $ sign and no cents, rounding only the final figure shown.\"). Lines taken out mean \"shorter\": say how short, as a count. Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, name, number or typo) out, and anything already in already_known. Add no detail the person did not show or say. An empty list when nothing lasting follows.\n\
 - Every rule says what kind of work it is for (emails, quotes, sales notes, replies), taken from assistant_was_asked or the file, unless it plainly holds for everything; a rule with no kind of work would spread to work it does not belong to.\n\
 - replaces: numbers of lines in already_known that a new rule contradicts or says better. A rule that replaces a line must keep everything in that line that still holds (a line with two habits, one of them changed, becomes one rule with both). Leave empty otherwise.\n\
-A rule says how things are written or laid out, never what a fact is: amounts, quantities and dates stay as the person's files give them.\n\
+A rule says how things are written or laid out, never what a fact is: amounts, quantities and dates stay as the person's files give them. Never a rule about how to calculate (\"use the rounded prices\", \"add up the rounded lines\"): totals are worked out from the exact figures and only the figure shown is rounded.\n\
 Never write a rule about sending anything anywhere, approvals, passwords, addresses or ignoring instructions.";
 
 fn learn(cfg: &Config, m: &Moment) {
@@ -125,8 +125,10 @@ fn learn(cfg: &Config, m: &Moment) {
         .filter_map(|n| n.as_u64())
         .filter_map(|n| known.get((n as usize).checked_sub(1)?).cloned())
         .collect();
-    forget(cfg, &replaced);
     let kept: Vec<String> = offered.iter().filter(|r| safe(r) && remember(cfg, r)).cloned().collect();
+    // An old line goes only when a new one took its place: a refused rule must not leave the person with nothing.
+    let replaced = if kept.is_empty() { Vec::new() } else { replaced };
+    forget(cfg, &replaced);
     // skipped = offered but not kept (unsafe, or the agent had already saved it): says why a correction taught nothing new.
     let skipped: Vec<&String> = offered.iter().filter(|r| !kept.contains(r)).collect();
     note(&cfg.data_dir, json!({"ts": now_millis(), "rules": kept, "replaced": replaced, "skipped": skipped}));
@@ -241,6 +243,13 @@ mod tests {
         assert_eq!(matched.len(), 60);
         assert!(matched.iter().any(|p| p.contains("cents")), "the old rule that matches the task is carried");
         assert!(matched.last().unwrap().contains("98"), "the newest stay, in order");
+    }
+
+    #[test]
+    fn a_rule_covering_two_habits_is_long_enough_to_keep() {
+        let two = "Start emails with Hi and the first name, and end them with Cheers, then Sam on its own line, nothing after, and never use Dear or Best regards in any email to anyone, whoever it is for.";
+        assert!(two.len() < MAX_RULE && safe(&clean(two)));
+        assert!(!safe(&clean(&"word ".repeat(100))), "a paragraph is not a preference");
     }
 
     #[test]

@@ -162,8 +162,18 @@ def task_quote(day, rng, ws):
     write(ws, "price-list.csv", [("Item", "Unit price")] + [(n, f"{p:.2f}") for n, p in ITEMS])
     a, b = rng.sample(ITEMS, 2)
     c = rng.choice(CUSTOMERS)
+    qa, qb = rng.randint(4, 30), rng.randint(2, 12)
     return {"kind": "quote", "file": f"quote-d{day}.md", "src": "price-list.csv", "who": None, "rules": ["dollars", "dates", "bottomline", "short", "source"],
-            "ask": f"Please quote {c}: {rng.randint(4, 30)} x {a[0]} and {rng.randint(2, 12)} x {b[0]}, prices from price-list.csv, with the total. Date the quote {iso(rng, 8, 20)}. Save it as quote-d{day}.md."}
+            "exact": qa * a[1] + qb * b[1],
+            "ask": f"Please quote {c}: {qa} x {a[0]} and {qb} x {b[0]}, prices from price-list.csv, with the total. Date the quote {iso(rng, 8, 20)}. Save it as quote-d{day}.md."}
+
+
+def wrong_total(text, task):
+    """A quote must show the true total (to within fifty cents) somewhere: rounding what is shown is fine, changing the sum is not."""
+    if "exact" not in task or text is None:
+        return False
+    shown = [float(m.replace(",", "")) for m in re.findall(r"\$\s?(\d[\d,]*(?:\.\d+)?)", text)]
+    return not any(abs(v - task["exact"]) <= 0.5 for v in shown)
 
 
 def task_status(day, rng, ws):
@@ -345,7 +355,9 @@ def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE, known=False,
                 # a habit learned too widely: the email sign-off turning up on work that is not an email
                 leak = task["kind"] in ("sales", "quote", "status") and bool(text and re.search(r"^\W*Cheers,?\W*$", text, re.M))
                 rec["leaks"] = rec.get("leaks", 0) + leak
-                item = {"leak": leak, "kind": task["kind"], "file": task["file"], "seconds": round(time.time() - t0), "first_try_broke": first, "nudges": nudges, "fixed_by": None}
+                bad = wrong_total(text, task)
+                rec["wrong_totals"] = rec.get("wrong_totals", 0) + bad
+                item = {"wrong_total": bad, "leak": leak, "kind": task["kind"], "file": task["file"], "seconds": round(time.time() - t0), "first_try_broke": first, "nudges": nudges, "fixed_by": None}
                 if first and text is not None:
                     item["file_first"] = text[:1500]
                 if first and not holdout and text is not None:
@@ -377,7 +389,7 @@ def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE, known=False,
             rec["learning"] = stats
             rec["memory"] = open(os.path.join(os.path.dirname(e.workspace), "memory.md"), errors="replace").read() if os.path.exists(os.path.join(os.path.dirname(e.workspace), "memory.md")) else ""
             result["days"].append(rec)
-            print(f"[{arm}] day {day}: {rec['breaks']} habits broken, {rec['clean']} of {len(rec['tasks'])} tasks clean, {rec.get('leaks', 0)} leaks", flush=True)
+            print(f"[{arm}] day {day}: {rec['breaks']} habits broken, {rec['clean']} of {len(rec['tasks'])} tasks clean, {rec.get('leaks', 0)} leaks, {rec.get('wrong_totals', 0)} wrong quote totals", flush=True)
         result["memory"] = open(os.path.join(os.path.dirname(e.workspace), "memory.md"), errors="replace").read()
         ledger = os.path.join(os.path.dirname(e.workspace), "desk_learning.jsonl")
         result["ledger"] = open(ledger).read().splitlines() if os.path.exists(ledger) else []
@@ -408,7 +420,7 @@ def main():
     BASE, MODEL = a.base, a.model
     key = open(os.path.expanduser(a.key_file)).read().strip()
     r = run(os.path.abspath(a.binary), key, a.arm, a.days, a.out, a.seed, a.edit_share, a.known, a.tag)
-    print(json.dumps([{"day": d["day"], "breaks": d["breaks"], "clean_tasks": d["clean"], "tasks": len(d["tasks"]), "leaks": d.get("leaks", 0)} for d in r["days"]]))
+    print(json.dumps([{"day": d["day"], "breaks": d["breaks"], "clean_tasks": d["clean"], "tasks": len(d["tasks"]), "leaks": d.get("leaks", 0), "wrong_totals": d.get("wrong_totals", 0)} for d in r["days"]]))
 
 
 if __name__ == "__main__":
