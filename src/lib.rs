@@ -77,6 +77,7 @@ pub use llm::{
 };
 pub mod logging;
 pub mod measure;
+pub mod memory_keeper;
 pub mod mcp;
 pub mod allowance;
 pub mod model_gate;
