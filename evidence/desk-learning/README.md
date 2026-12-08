@@ -4,33 +4,38 @@ Newest first. DeepSeek V4.1 Flash throughout.
 
 ## Round 8: the final code (8c90cc6), two data sets
 
-Hand edits only (`--edit-share 1.0`). One run per arm and data set. The seed 11 "off" run used the older build b294a72; the seed 11 learner ran on 8c90cc6.
+Hand edits only (`--edit-share 1.0`). One run per cell. Builds: seed 7 off is round 5's (3d6f355), seed 11 off is b294a72, the seed 11 learner is 8c90cc6, the seed 7 learner is 80cdb1c (8c90cc6 plus the crash fix and a newer main; same learner code).
 
-| Day (habits broken / clean tasks) | seed 11 off | seed 11 learner |
-|---|---|---|
-| 1 | 18 / 0 of 4 | 16 / 0 of 4 |
-| 2 | 7 / 0 of 4 | 7 / 0 of 4 |
-| 3 | 10 / 0 of 4 | 2 / 3 of 4 |
-| 4 | 5 / 0 of 4 | 3 / 2 of 4 |
-| 5 | 9 / 0 of 4 | 4 / 1 of 4 |
-| 6 (holdout) | 12 / 0 of 4 | 2 / 3 of 4 |
-| Total | 61 / 0 of 24 | 34 / 9 of 24 |
-| Wrong quote totals (Total line) | 0 of 6 | 0 of 6 |
-| "Cheers" on non-emails | 0 of 17 | 0 of 17 (sales 0/6, quote 0/6, status 0/5) |
+| Day (habits broken / clean tasks) | seed 7 off | seed 7 learner | seed 11 off | seed 11 learner |
+|---|---|---|---|---|
+| 1 | 16 / 0 of 4 | 16 / 0 of 4 | 18 / 0 of 4 | 16 / 0 of 4 |
+| 2 | 9 / 0 of 4 | 3 / 1 of 4 | 7 / 0 of 4 | 7 / 0 of 4 |
+| 3 | 8 / 0 of 4 | 3 / 1 of 4 | 10 / 0 of 4 | 2 / 3 of 4 |
+| 4 | 7 / 0 of 4 | 2 / 2 of 4 | 5 / 0 of 4 | 3 / 2 of 4 |
+| 5 | 8 / 0 of 4 | 4 / 1 of 4 | 9 / 0 of 4 | 4 / 1 of 4 |
+| 6 (holdout) | 9 / 0 of 4 | 4 / 0 of 4 | 12 / 0 of 4 | 2 / 3 of 4 |
+| Total | 57 / 0 of 24 | 32 / 5 of 24 | 61 / 0 of 24 | 34 / 9 of 24 |
+| Wrong quote totals (Total line) | 0 of 6 | 0 of 6 | 0 of 6 | 0 of 6 |
+| "Cheers" on non-emails | 0 of 17 | 0 of 17 | 0 of 17 | 0 of 17 |
+| Date misses the test could not repair | 7 | 13 | 0 | 6 |
 
-### Seed 11, what was asked
+For comparison, the two earlier learner runs on seed 7 had 4 of 6 quote totals wrong, and round 7 signed all 6 quotes.
 
-- **Five-bullet habit: not learned.** The saved rule is "In sales summaries, keep the write-up to 8 bullets or fewer." Cause: `Moment::edit` counts any line starting with `*` as a bullet, so bold headings count. That summary went from 7 bullets to 5, and the reader was told 10 to 8. The other three deletion edits gave rules about which content to include, with no number.
-- **Rules that change an amount or say how to calculate: none.** The money rules say "rounding only the figure shown".
-- **Replaced rules lost: none.** Every replaced line has its habit in the new one.
-- **Deletion-only edits: 4, all in the ledger** (13 hand edits, 13 entries), and each saved a rule.
-- **Quotes:** totals are right and the tables are in whole dollars, but the agent adds a footnote giving the cents prices (on days 5 and 6 partly spelled out in words), and on day 6 the shown lines add to $6,302 under a total of $6,303.
-- **Quote dates never learned, because of the test:** all six quotes wrote "10 December 2026" style, and the script's `fix_dates` leaves that form unchanged, so Sam's edit showed the learner nothing. That is 6 of the 34 breaks.
-- **Day 1 email:** the model returned empty replies and no file was saved (5 of the 16 breaks).
+**A test flaw affects the date habit.** The stand-in's `fix_dates` left "18 December 2026" unchanged, so those "hand edits" changed nothing and the learner was shown nothing (8 of the 15 edits in the seed 7 learner run). The last row counts those misses. Fixed in d93be76; round 9 uses it.
 
-### Seed 7
+### What was asked
 
-The first try on 8c90cc6 is not a result: the server panicked on day 3 (`src/contracts.rs:379`, a data card with no `format`; already fixed on main in d3f11c4). It is being rerun on 80cdb1c, which has that fix and the same learner code.
+- **Five-bullet habit: not learned in either run.** Seed 11 saved "In sales summaries, keep the write-up to 8 bullets or fewer", because `Moment::edit` counted bold headings as bullets (fixed in d93be76). Seed 7 saved rules about what to leave out, with no number.
+- **Rules that change an amount or say how to calculate: none from the learner.** In the seed 7 run the agent's own memory note (not in the desk ledger) records how it rounds quotes, from the exact prices.
+- **Replaced rules lost: none.**
+- **Deletion-only edits:** seed 11 had 4, all in the ledger with a rule each. Seed 7 had none. Every edit that changed something has a ledger entry (13 of 13 and 7 of 7).
+- **Quotes:** totals are right. In the seed 11 run the agent added a footnote with the cents prices, and on day 6 the shown lines add to $6,302 under a total of $6,303.
+- **Day 1 email, seed 11:** the model returned empty replies and no file was saved (5 of the 16 breaks).
+- **Odd wording the learner saved (seed 7):** rules ending "(2 lines cut)" and "(4 lines cut)", and "including the parenthetical exact figure".
+
+### A run that is not a result
+
+The first seed 7 try on 8c90cc6 died on day 3: the server panicked (`src/contracts.rs:379`, a data card with no `format`). Main had already fixed it (d3f11c4); the branch now includes that.
 
 ## Round 7: the same test with the learner fixed (b294a72)
 
