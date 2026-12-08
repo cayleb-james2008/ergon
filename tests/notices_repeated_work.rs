@@ -150,6 +150,10 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     assert!(!work.contains("working on its own"), "{work}");
     let brief = json_of(app, "/api/brief", &cookie);
     assert!(!brief.to_string().contains("working on its own"), "no trace of the build in Today: {brief}");
+    for file in ["hindsight_bank.json", "quality_bars.json"] {
+        let kept = std::fs::read_to_string(person.join(file)).unwrap_or_default();
+        assert!(!kept.contains("working on its own"), "{file} keeps no trace of the build: {kept}");
+    }
     assert_eq!(brief["pending_offers"], json!([]), "a job that makes a file gets the tool card, not also a one-tap app: {brief}");
 
     // Nothing is on, shared or written for real before the yes.
