@@ -42,21 +42,23 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
     for message in thread["messages"].as_array_mut().into_iter().flatten() {
         let ended = message["ui_cards"].as_array().into_iter().flatten()
             .filter(|c| c["kind"] == "PermissionGateCard")
-            .find_map(|c| decisions.iter().find(|d| d["id"] == c["decision_id"] && matches!(d["status"].as_str(), Some("approved" | "denied"))));
+            .find_map(|c| decisions.iter().find(|d| d["id"] == c["decision_id"] && (matches!(d["status"].as_str(), Some("approved" | "denied")) || d["outcome"] == SENT_BACK)));
         let Some(d) = ended else { continue };
         let approved = d["status"] == "approved";
         let outcome = d["outcome"].as_str().unwrap_or("").trim().to_string();
-        let settled_line = if approved && !outcome.is_empty() { outcome.clone() } else if approved { "You said yes.".to_string() } else { "You said no, so nothing was changed.".to_string() };
+        let sent_back = outcome == SENT_BACK;
+        let word = if approved { "Approved" } else if sent_back { "Sent back with changes" } else { "Not approved" };
+        let settled_line = if sent_back || (approved && !outcome.is_empty()) { outcome.clone() } else if approved { "You said yes.".to_string() } else { "You said no, so nothing was changed.".to_string() };
         for card in message["ui_cards"].as_array_mut().into_iter().flatten().filter(|c| c["kind"] == "SummaryCard") {
-            card["status"] = json!(if approved { "Approved" } else { "Not approved" });
+            card["status"] = json!(word);
             card["summary"] = json!(settled_line);
             for f in card["fields"].as_array_mut().into_iter().flatten() {
                 if matches!(f["label"].as_str().map(|l| l.to_ascii_lowercase()).as_deref(), Some("state" | "status")) {
-                    f["value"] = json!(if approved { "Approved" } else { "Not approved" });
+                    f["value"] = json!(word);
                 }
             }
             if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
-                card["title"] = json!(if approved { "Approved" } else { "Not approved" });
+                card["title"] = json!(word);
             }
         }
         // The agent's words were written while the yes was open. An IT request is fully told by its card and the record.
@@ -222,6 +224,29 @@ pub(super) fn continue_with_new_tool(state: &AppState, person: &Person, runtime:
         return;
     }
     let message = format!("Yes, use the new tool \"{}\" and finish what I asked.", decision["tool_name"].as_str().unwrap_or(""));
+    next_turn(state, person, runtime, cfg, tid, message);
+}
+
+const SENT_BACK: &str = "You asked for a change first, so nothing was done.";
+
+/// "Change something" on a card: the old ask closes, so the unchanged version can no longer be approved anywhere,
+/// and the agent gets the note as its next instruction. False when nothing was started (the note is then only kept).
+fn revise_pending(state: &AppState, person: &Person, runtime: &Arc<PersonRuntime>, tid: &str, id: &str, note: &str) -> bool {
+    let Some(d) = records::load_decisions(&runtime.cfg.data_dir).into_iter().find(|d| d["id"] == id && d["status"] == "pending") else { return false };
+    // A paused routine waits for its own answer; closing its question would leave it stuck.
+    if d["pipeline_run_id"].as_str().is_some_and(|r| !r.is_empty()) {
+        return false;
+    }
+    records::expire_decision(&runtime.cfg.data_dir, id, SENT_BACK);
+    let cfg = effective_cfg(state, runtime);
+    if tid.is_empty() || tid.starts_with("sp-") || !cfg.model_configured() {
+        return false;
+    }
+    next_turn(state, person, runtime, cfg, tid.to_string(), format!("Change it first: {note}"));
+    true
+}
+
+fn next_turn(state: &AppState, person: &Person, runtime: &Arc<PersonRuntime>, cfg: Config, tid: String, message: String) {
     let history = {
         let mut store = runtime.store.lock().unwrap();
         let h = store.history_json(&tid);
@@ -1940,7 +1965,8 @@ pub(super) fn try_route_runs_and_chat(
                                 .filter(|s| !s.is_empty())
                             {
                                 let clean_note = crate::contracts::scrub_user_text(note);
-                                if !stored.thread_id.is_empty() {
+                                let taken = action == "revise" && revise_pending(state, person, runtime, &stored.thread_id, decision_id, &clean_note);
+                                if !taken && !stored.thread_id.is_empty() {
                                     runtime.store.lock().unwrap().push(
                                         &stored.thread_id,
                                         "step",

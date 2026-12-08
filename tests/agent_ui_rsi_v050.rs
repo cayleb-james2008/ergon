@@ -1064,3 +1064,42 @@ fn ergon_mode_manager_loopback_allows_management_when_unauth_and_enforces_rbac_w
 
     std::env::remove_var("ERGON_MODE");
 }
+
+#[test]
+fn change_something_closes_the_old_ask_and_hands_the_note_to_the_agent() {
+    let env = TestEnv::new("revise");
+    let p_cfg = env.cfg.person_config(&Person { id: "alice".to_string(), name: "Alice".to_string(), role: "pm".to_string() });
+    p_cfg.ensure_dirs().unwrap();
+    std::fs::write(p_cfg.workspace_dir.join("old.txt"), "old data\n").unwrap();
+    ergon_rs::save_workspace_policy(&p_cfg.data_dir, "strict_client").unwrap();
+    let mock = start_mock_model(vec![
+        r#"{"tool":"delete_file","args":{"path":"old.txt"}}"#.to_string(),
+        r#"{"done":true,"summary":"Waiting for your yes."}"#.to_string(),
+        r#"{"done":true,"summary":"Kept a copy first."}"#.to_string(),
+    ]);
+    let mut cfg = env.cfg.clone();
+    (cfg.model_base_url, cfg.model_id, cfg.api_key) = (format!("http://{mock}/v1"), "mock".to_string(), Some("mock-key".to_string()));
+    let addr = spawn_server(cfg);
+    let setup = http_req(addr, "POST", "/api/auth/setup", None, Some(json!({"username": "alice", "password": "AlicePassword123!", "display_name": "Alice"})));
+    let cookie = setup.session_cookie().unwrap();
+    let thread = http_req(addr, "POST", "/api/chat", Some(&cookie), Some(json!({"thread_id": "main", "message": "Delete old.txt"}))).json();
+    let card = thread["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().cloned().unwrap_or_default()).find(|c| c["kind"] == "PermissionGateCard").expect("a card to answer");
+    let url = format!("/api/ui-cards/{}/action", card["id"].as_str().unwrap());
+
+    let sent = http_req(addr, "POST", &url, Some(&cookie), Some(json!({"action": "revise", "note": "keep a copy first"})));
+    assert_eq!(sent.json()["card"]["status"], json!("revised"));
+    // The version the person asked to change can no longer be approved, from the card or from Today.
+    let decision = card["decision_id"].as_str().unwrap();
+    assert_ne!(http_req(addr, "POST", &format!("/api/decisions/{decision}/approve"), Some(&cookie), Some(json!({}))).status, 200);
+    assert!(p_cfg.workspace_dir.join("old.txt").exists());
+    // And the agent gets the note as its next instruction.
+    let mut chat = String::new();
+    for _ in 0..100 {
+        chat = http_req(addr, "GET", "/api/threads/main", Some(&cookie), None).body;
+        if chat.contains("Kept a copy first.") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(chat.contains("Change it first: keep a copy first") && chat.contains("Kept a copy first."), "{chat}");
+}

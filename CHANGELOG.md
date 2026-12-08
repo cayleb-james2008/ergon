@@ -20,6 +20,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Fixed
 
+- **"Change something" really changes it.** The old version can no longer be approved from the chat, Today or your phone, and your agent gets your note and asks again.
 - **A computer on an older Ergon says so**: picking a folder on it now asks you to update Ergon there, instead of showing an internal error.
 - **An approval to run something on your computer reads in one line**: the command itself waits behind "Show exactly what will run" instead of filling the card.
 - **The Website app shows the website**, with its styling, pictures and page links. On a company server, people without a website of their own see the company's. With sign-in on, the preview shows the pages without running their scripts.

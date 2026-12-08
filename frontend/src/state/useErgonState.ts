@@ -998,7 +998,7 @@ export function useErgonState() {
         (failed ? toast.error : toast.success)(label);
         announce(label);
         // The server rewrites the "not deleted yet" note once settled; reload to show it.
-        if (payload.action === "approve" || payload.action === "deny") {
+        if (payload.action === "approve" || payload.action === "deny" || payload.action === "revise") {
           void loadBootstrap();
           // The bootstrap carries the main chat only: a side chat is read again so what happened shows there too.
           const id = threadIdRef.current;
