@@ -4602,14 +4602,11 @@ fn run_loop(
             let mut yes_label = String::new();
             if tool == "request_it_change" {
                 if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
-<<<<<<< HEAD
                     // A change that cannot be undone (an erase) shows the "Big step" mark, as the Today card does.
                     if d["hold"] == true || d["payload"]["hold"] == true {
                         risk_tier = "high";
                     }
-=======
                     yes_label = d["payload"]["yes"].as_str().or_else(|| d["yes"].as_str()).unwrap_or("").chars().take(40).collect();
->>>>>>> cf9798183 (Agent reads answered requests from the record; big steps name the act on the yes button)
                     if let Some(t) = d["payload"]["title"].as_str().or_else(|| d["title"].as_str()).filter(|t| !t.trim().is_empty()) {
                         question = t.to_string();
                     }
