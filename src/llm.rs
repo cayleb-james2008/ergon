@@ -553,16 +553,6 @@ fn finalize_sse_reply(
     tool_calls: &BTreeMap<usize, SseToolCallAccum>,
     sse_error: Option<&str>,
 ) -> Result<Value, String> {
-    if let Some(tools) = native() {
-        let calls: Vec<_> = tool_calls.values().map(|tc| (tc.name.clone(), tc.arguments.clone())).collect();
-        // A model that makes calls has said all it means in them: the words beside them are only a lead-in.
-        if let Some(reply) = tools.reply(&calls) {
-            return reply;
-        }
-        if !content_buf.trim().is_empty() {
-            return crate::native_tools::text_reply(content_buf);
-        }
-    }
     if !content_buf.trim().is_empty() {
         return parse_model_reply(content_buf);
     }
@@ -640,18 +630,6 @@ fn parse_single_json_model_response(
 
     let msg = &v["choices"][0]["message"];
     let content = &msg["content"];
-    if let Some(tools) = native() {
-        let calls: Vec<_> = msg["tool_calls"].as_array().into_iter().flatten().map(|c| (
-            c["function"]["name"].as_str().unwrap_or("").to_string(),
-            match &c["function"]["arguments"] { Value::String(s) => s.clone(), other => other.to_string() },
-        )).collect();
-        if let Some(reply) = tools.reply(&calls) {
-            return reply.map(|r| (r, usage));
-        }
-        if let Some(text) = content.as_str().filter(|s| !s.trim().is_empty()) {
-            return crate::native_tools::text_reply(text).map(|r| (r, usage));
-        }
-    }
     let parsed = match content {
         Value::String(s) if !s.trim().is_empty() => parse_model_reply(s)?,
         Value::Object(_) => normalize_model_reply(content.clone()),
@@ -808,31 +786,18 @@ thread_local! {
     static AGENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-thread_local! {
-    /// The tools the agent's next call sends as real definitions (and so reads real tool calls back).
-    static NATIVE: std::cell::RefCell<Option<std::sync::Arc<crate::native_tools::Tools>>> = const { std::cell::RefCell::new(None) };
-}
-
 /// One step of the chat agent's loop. It is the only caller that marks its call as the agent's, so
 /// `ERGON_JSON_MODE=chat` can ask for a strict JSON answer there and leave every other AI feature alone.
 pub fn agent_step(
     cfg: &Config,
     session: &str,
     messages: &[Value],
-    tools: Option<&std::sync::Arc<crate::native_tools::Tools>>,
     stream_target: Option<ModelStreamTarget<'_>>,
 ) -> Result<(Value, ModelCallUsage), String> {
     AGENT.with(|a| a.set(true));
-    NATIVE.with(|n| *n.borrow_mut() = tools.cloned());
     let out = call_model_with_usage_streaming(cfg, session, messages, stream_target);
-    NATIVE.with(|n| *n.borrow_mut() = None);
     AGENT.with(|a| a.set(false));
     out
-}
-
-/// The tools this thread's current agent step sends, when it sends any.
-fn native() -> Option<std::sync::Arc<crate::native_tools::Tools>> {
-    NATIVE.with(|n| n.borrow().clone())
 }
 
 /// Whether the model is asked to answer in strict JSON: always for a model on this computer, for every call with
@@ -996,23 +961,17 @@ fn call_model_inner(
     let payload = if anthropic {
         build_anthropic_payload(cfg, messages, stream_target.is_some())
     } else {
-        let tools = native();
-        let wired = tools.as_ref().map(|t| t.wire(messages));
         let mut p = json!({
             "model": cfg.model_id,
-            "messages": wired.as_deref().unwrap_or(messages),
+            "messages": messages,
         });
-        if let Some(t) = &tools {
-            p["tools"] = json!(t.definitions());
-            p["tool_choice"] = json!("auto");
-        }
         if !model_disallows_temperature(&cfg.model_id) {
             p["temperature"] = json!(0.2);
         }
         if stream_target.is_some() {
             p["stream"] = json!(true);
         }
-        if tools.is_none() && wants_json_mode(cfg) {
+        if wants_json_mode(cfg) {
             p["response_format"] = json!({"type": "json_object"});
         }
         // How long a thinking model thinks before each step ("none" answers far faster). "auto" thinks only
