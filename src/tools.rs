@@ -2809,9 +2809,21 @@ pub fn execute_tool_full(
             if crate::desktop_control::BACKGROUND_ACTIONS.contains(&action) {
                 let method = format!("ui.{action}");
                 let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
+                let chat = thread.as_ref().and_then(|t| t.as_str()).unwrap_or("");
+                let answered = records::load_decisions(&cfg.data_dir);
+                const REFUSED: &str = "blocked: your person said NO to this step. It stays undone. Do not try it again or another way: say so and finish.";
+                if crate::desktop_control::was_refused(&answered, chat, &method, args, None) {
+                    return Err(REFUSED.to_string());
+                }
+                if crate::desktop_control::already_done(&answered, chat, &method, args) {
+                    return Ok("That step already happened when your person said yes, so it was not done again. Go on with the next one; send it again only if they asked for it twice.".to_string());
+                }
                 let out = crate::desktop_control::execute_desktop_action(&ctx.root_data_dir, &ctx.person_id, admin, node_id, &method, args)
                     .map_err(|e| e.message().to_string())?;
                 if let Some(question) = out.result["needs_yes"].as_str() {
+                    if crate::desktop_control::was_refused(&answered, chat, &method, args, Some(question)) {
+                        return Err(REFUSED.to_string());
+                    }
                     let mut payload = args.clone();
                     payload["action"] = method.into();
                     payload["node_id"] = out.node_id.into();
