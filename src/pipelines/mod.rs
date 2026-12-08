@@ -50,7 +50,6 @@ pub(super) const ITEM_INDEX_INPUT_KEY: &str = "__ergon_item_index";
 
 pub(super) static PIPELINE_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) static CANCEL_GEN_SEQ: AtomicU64 = AtomicU64::new(1);
-pub(super) static PIPELINES_LOCK: Mutex<()> = Mutex::new(());
 pub(super) type ActiveCancelMap = HashMap<String, (u64, Arc<AtomicBool>)>;
 
 pub(super) static ACTIVE_CANCELS: std::sync::OnceLock<Mutex<ActiveCancelMap>> =
@@ -60,10 +59,8 @@ pub(super) static ACTIVE_SUBPIPELINE_CHILDREN: std::sync::OnceLock<Mutex<HashMap
 pub(super) static RECOVERED_DIRS: std::sync::OnceLock<Mutex<HashSet<PathBuf>>> =
     std::sync::OnceLock::new();
 
-pub(super) fn with_pipelines_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = PIPELINES_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+pub(super) fn with_pipelines_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(pipeline_runs_path(person_data_dir));
     f()
 }
 

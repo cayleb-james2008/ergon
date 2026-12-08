@@ -328,7 +328,7 @@ export function SettingsSheet({
           <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-t border-hairline pt-4 text-sm text-ink">
             <span className="flex flex-col">
               <span className="font-medium">Skyline on Today</span>
-              <span className="text-xs text-ink-2">A small animated city above your greeting. Off unless you want it.</span>
+              <span className="text-xs text-ink-2">A small animated city above your greeting.</span>
             </span>
             <input type="checkbox" data-testid="skyline-toggle" className="size-5 accent-[var(--ink)]" checked={skyline} onChange={(e) => setSkyline(e.target.checked)} />
           </label>
