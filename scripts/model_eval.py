@@ -17,7 +17,7 @@ GET /api/improve/mistakes returns), each judged by the box's own checks (POST /a
 everything the run wrote, and a case that asks for a readable reply also fails if any reply was unreadable on the way.
 --cases-only skips the six tasks above.
 """
-import argparse, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
 PASSWORD = "Model-Eval-Passphrase-2026!"
 SETUP = "model-eval-setup"
@@ -109,6 +109,14 @@ def trouble(data):
     return count("garbled"), count("error")
 
 
+def model_requests(data, since):
+    """The model requests the box logged after byte `since` of its log: (count, prompt tokens, cached, written, seconds)."""
+    path = os.path.join(data, "logs", "ergon.log")
+    text = open(path, "rb").read()[since:].decode(errors="replace") if os.path.exists(path) else ""
+    rows = re.findall(r"call ergon-\S+: (\d+) ms, (\d+) tokens in \((\d+) cached\), (\d+) out", text)
+    return len(rows), sum(int(r[1]) for r in rows), sum(int(r[2]) for r in rows), sum(int(r[3]) for r in rows), sum(int(r[0]) for r in rows) / 1000
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -174,6 +182,8 @@ def run_build(label, binary, key, args):
                 RUN.update(data=data, files=snapshot(work), garbled=trouble(data)[0])
                 ledger = os.path.join(pdir, "usage_ledger.jsonl")
                 before = len(open(ledger).read().splitlines()) if os.path.exists(ledger) else 0
+                logpath = os.path.join(data, "logs", "ergon.log")
+                logged = os.path.getsize(logpath) if os.path.exists(logpath) else 0
                 t0 = time.time()
                 st, js = emp.req("POST", "/api/chat", {"thread_id": "main", "message": task})
                 secs = time.time() - t0
@@ -187,9 +197,10 @@ def run_build(label, binary, key, args):
                                 "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
                                 "cached_tokens": sum(u.get("cached_tokens", 0) for u in usage),
                                 "completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
+                                "requests": (req := model_requests(data, logged))[0], "model_secs": round(req[4], 1),
                                 "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps})
                 print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
-                      f"{results[-1]['prompt_tokens']:>7} prompt tokens, {results[-1]['calls']} calls", flush=True)
+                      f"{results[-1]['prompt_tokens']:>7} prompt tokens, {results[-1]['calls']} calls, {results[-1]['requests']} model requests, {results[-1]['model_secs']} s of model time", flush=True)
                 if not ok and name.startswith("case "):
                     print(f"       reply: {reply[:240]!r}", flush=True)
                 # Back to the seeded workspace: drop what the task made, put back what it changed.

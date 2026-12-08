@@ -1,7 +1,7 @@
 name: native-ab
 # One-off A/B for the "native tool calls" trial: the same build with the agent's tools sent as real tool definitions
 # (ERGON_NATIVE_TOOLS=1) against the same build as it is today, on the real AI. Runs only when this file changes.
-# run 2
+# run 3
 on:
   push:
     branches: [claude/project-thread-s5g3cw]
@@ -59,12 +59,11 @@ jobs:
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
           for r in 1 2 3 4; do
             case $r in
-              1) arms="base fold foldbare";; 2) arms="foldbare base fold";; 3) arms="fold foldbare base";; 4) arms="base foldbare fold";;
+              1) arms="base native fold";; 2) arms="fold base native";; 3) arms="native fold base";; 4) arms="base fold native";;
             esac
             list=""; for a in $arms; do list="$list $a=bin/ergon"; done
             timeout 1500 python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --out eval-$r.json \
-              --env fold ERGON_NATIVE_TOOLS=1 --env fold ERGON_NATIVE_VARIANT=fold \
-              --env foldbare ERGON_NATIVE_TOOLS=1 --env foldbare ERGON_NATIVE_VARIANT=fold,bare $list | tee eval-$r.txt || true
+              --env native ERGON_NATIVE_TOOLS=1 --env fold ERGON_NATIVE_TOOLS=1 --env fold ERGON_NATIVE_VARIANT=fold $list | tee eval-$r.txt || true
           done
       - name: Result
         if: always()
@@ -78,7 +77,7 @@ jobs:
               for label, rs in json.load(open(f)).items():
                   a = agg.setdefault(label, dict(n=0, ok=0, secs=0, calls=0, tok=0, cached=0, out=0, garbled=0, fails=0, bad=[]))
                   a["n"] += len(rs); a["ok"] += sum(r["ok"] for r in rs); a["secs"] += sum(r["secs"] for r in rs)
-                  a["calls"] += sum(r["calls"] for r in rs); a["tok"] += sum(r["prompt_tokens"] for r in rs)
+                  a["calls"] += sum(r["calls"] for r in rs); a["req"] += sum(r.get("requests", 0) for r in rs); a["msecs"] += sum(r.get("model_secs", 0) for r in rs); a["tok"] += sum(r["prompt_tokens"] for r in rs)
                   a["cached"] += sum(r.get("cached_tokens", 0) for r in rs); a["out"] += sum(r.get("completion_tokens", 0) for r in rs)
                   a["bad"] += [f"{r['task']}: {r['reply'][:160]!r}" for r in rs if not r["ok"]]
                   m = re.search(rf"^{label}: .* (\d+) unreadable replies, (\d+) model failures", txt, re.M)
@@ -86,57 +85,6 @@ jobs:
           for label, a in agg.items():
               n = max(a["n"], 1)
               cost = (a["tok"] - a["cached"] + 0.1 * a["cached"] + 4 * a["out"]) // n
-              print(f"{label:>8}: {a['ok']}/{a['n']} passed, {a['secs']/n:.1f} s/task, {a['calls']/n:.1f} calls/task, {a['tok']//n} prompt tokens/task ({a['cached']//n} cached), {a['out']//n} written, cost proxy {cost}/task, {a['garbled']} unreadable, {a['fails']} model failures")
+              print(f"{label:>8}: {a['ok']}/{a['n']} passed, {a['secs']/n:.1f} s/task, {a['calls']/n:.1f} steps/task, {a['req']/n:.1f} model requests/task ({a['msecs']/max(a['req'],1):.1f} s each), {a['tok']//n} prompt tokens/task ({a['cached']//n} cached), {a['out']//n} written, cost proxy {cost}/task, {a['garbled']} unreadable, {a['fails']} model failures")
               for b in a["bad"]: print("          failed:", b)
-          PY
-
-  sim:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 170
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: ergon
-          path: bin
-      - name: Eleven companies, one working day each, same people and asks for both ways
-        env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        run: |
-          chmod +x bin/ergon
-          umask 077
-          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          for arm in base native; do
-            flag=0; [ $arm = native ] && flag=1
-            ERGON_NATIVE_TOOLS=$flag ERGON_NATIVE_VARIANT=fold timeout 4200 python3 scripts/simulate.py bin/ergon --weeks 1 --days 1 --parallel 2 --data "$RUNNER_TEMP/sim-$arm" --out sim-$arm.json \
-              --real-model "https://opencode.ai/inference/go/openai/v1,deepseek-v4.1-flash,$RUNNER_TEMP/model-key" > sim-$arm.txt 2>&1 || true
-            tail -n 2 sim-$arm.txt
-          done
-      - name: Result
-        if: always()
-        env:
-          SIMDIR: ${{ runner.temp }}
-        run: |
-          rm -f "$RUNNER_TEMP/model-key"
-          python3 - <<'PY'
-          import glob, json, os, re, statistics
-          bad = re.compile(r'DSML|<tool_call|invoke name=|"tool"\s*:|"done"\s*:|function_calls')
-          for arm in ("base", "native"):
-              try: d = json.load(open(f"sim-{arm}.json"))
-              except Exception as e: print(arm, "no result:", e); continue
-              t = d["transcripts"]; secs = sorted(x["secs"] for x in t)
-              raw = sum(1 for x in t for m in x["turn"] if m["role"] == "assistant" and bad.search(m["text"]))
-              garbled = sum(1 for p in glob.glob(f"{os.environ['SIMDIR']}/sim-{arm}/*/company/improve/signals.jsonl") for l in open(p) if '"garbled"' in l)
-              empty = sum(1 for x in t if not any(m['role']=='assistant' and m['text'].strip() for m in x['turn']))
-              print(f"{arm:>7}: {len(t)} asks, {sum(x['status']!=200 for x in t)} not answered, median {statistics.median(secs):.0f} s, p90 {secs[int(len(secs)*.9)]:.0f} s, {raw} replies showing call markup, {garbled} unreadable replies, {empty} with no reply")
-          for arm in ("base", "native"):
-              try: t = json.load(open(f"sim-{arm}.json"))["transcripts"]
-              except Exception: continue
-              print(f"--- {arm} replies ---")
-              for x in t:
-                  said = next((m["text"] for m in reversed(x["turn"]) if m["role"] == "assistant"), "")
-                  print(f"[{arm}] {x['company']} {x['secs']}s {x['status']} | {x['asked'][:90]!r} -> {said[:260]!r}")
           PY
