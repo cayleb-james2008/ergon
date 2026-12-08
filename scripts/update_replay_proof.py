@@ -164,6 +164,8 @@ def main():
     key = open(os.path.expanduser(args.key_file)).read().strip()
     root = tempfile.mkdtemp(prefix="ergon-update-proof-")
     version = current_version(args.good)
+    global NEXT
+    NEXT = "9" * max(2, len(version) - 4) + ".0.0"  # the new build is the old one with its version text patched: same length
     name = "ergon-x86_64-unknown-linux-gnu"
     results = []
     try:

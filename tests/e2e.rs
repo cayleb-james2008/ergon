@@ -5116,3 +5116,16 @@ fn new_commands_turn_a_remembered_workflow_back_to_asking() {
     assert!(!is_command_preapproved(&dir, "python3", &["other.py".to_string()]));
     assert!(!is_command_preapproved(&dir, "python3", &report), "automatic runs are off until turned on again");
 }
+
+#[test]
+fn local_install_says_whether_its_owner_is_the_admin() {
+    for (role, admin) in [("admin", true), ("", false)] {
+        let root = test_root("localadmin");
+        let cfg = test_config(&root, None, "http://127.0.0.1:9/v1".to_string());
+        std::fs::write(cfg.data_dir.join("people.json"), format!(r#"{{"active":"default","people":[{{"id":"default","name":"You","role":"{role}"}}]}}"#)).unwrap();
+        let port = start_app(cfg);
+        let me: serde_json::Value = serde_json::from_str(&http(port, "GET", "/api/auth/me", None).1).unwrap();
+        assert!(me["user"].is_null());
+        assert_eq!(me["local_admin"], admin, "role {role:?}");
+    }
+}
