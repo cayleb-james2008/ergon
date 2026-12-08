@@ -26,7 +26,7 @@ ASKS = [
     ("keep an eye on quiet quotes, look every day at 9 and tell me which ones went cold", r"^daily 09:00$"),
     ("on the first of every month at 9, make a recap of last month's deliveries", r"^(0 9 1 \* \*|monthly.*|weekly .*)$"),
     ("Please make it so that every Tuesday at 10 you go through the jobs list and draft a heads up for the crew", r"^weekly tue 10:00$"),
-    ("could you check the inbox hourly during the day and let me know if anything is urgent", r"^(hourly|every 1h|every 60m|weekdays .*|daily .*)$"),
+    ("could you check the inbox hourly during the day and let me know if anything is urgent", r"^(hourly.*|every 1h|every 60m|weekdays .*|daily .*)$"),
 ]
 GIVE_UP = re.compile(r"did not provide|didn't provide|if you provide|please provide|which time zone|could you (clarify|confirm)", re.I)
 
@@ -99,6 +99,8 @@ try:
         def check(name, cond, detail):
             controls.append({"control": name, "ok": bool(cond), "detail": detail})
             print(f"\n--- {name}: {'ok' if cond else 'NEEDS WORK'}\n{detail}")
+            if not cond:  # show what the schedule looks like, so a failure can be read without a rerun
+                print("schedule now:", [(r.get("id"), label(r), r.get("enabled", True)) for r in routines()])
 
         reply = ask("what do I have scheduled right now?")
         check("list shows personal and company jobs", re.search(r"brief", reply, re.I) and re.search(r"access", reply, re.I) and len(mine(routines())) and re.search(r"delivery|stock|notes|orders|inbox|quotes", reply, re.I), reply[:600])

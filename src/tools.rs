@@ -2468,7 +2468,12 @@ pub fn execute_tool_full(
             let off = when.eq_ignore_ascii_case("off");
             // A standing job is named by its own words: stopping accepts a loose match, changing its time only a
             // full one, so a task of your own that merely mentions "the brief" is never taken for it.
-            let job = if same.is_empty() { company.iter().find(|r| { let theirs = words(r["name"].as_str().unwrap_or("")); !mine.is_empty() && (mine.is_subset(&theirs) || off && theirs.is_subset(&mine)) }) } else { None };
+            // `replaces` naming the job is the person's own words for it, so it wins even over a task of theirs that sounds alike.
+            let named = args["replaces"].as_str().is_some_and(|t| !words(t).is_empty());
+            let job = company.iter().find(|r| {
+                let theirs = words(r["name"].as_str().unwrap_or(""));
+                !mine.is_empty() && ((named || same.is_empty()) && mine.is_subset(&theirs) || same.is_empty() && (off || named) && theirs.is_subset(&mine))
+            });
             if let Some(j) = job {
                 let patch = if off { json!({"enabled": false}) } else { json!({"enabled": true, "schedule": when}) };
                 let done = crate::routines::patch_routine(&company_dir, j["id"].as_str().unwrap_or(""), &patch)?.ok_or("that standing job is gone")?;

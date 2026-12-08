@@ -164,6 +164,26 @@ fn the_agent_pauses_retimes_and_lists_company_jobs_in_the_words_it_uses_for_any_
     assert!(listed.contains("Morning brief") && listed.contains("Every morning send me the brief on new leads"), "{listed}");
 }
 
+#[test]
+fn naming_the_standing_job_in_replaces_moves_that_job_however_the_task_is_worded() {
+    let c = cfg("replaces");
+    cr::seed(&c, MON_0830);
+    // One of the person's own tasks sounds a lot like the review: it must not take the change.
+    say(&c, json!({"task": "Review weekly access logs for the shop", "when": "daily 07:00"}));
+    let out = say(&c, json!({"task": "Run the weekly access review every Friday at 9", "when": "weekly fri 09:00", "replaces": "weekly access review"}));
+    assert!(out.starts_with("Changed") && out.contains("Weekly access review"), "{out}");
+    assert_eq!(job(&c, "access-review")["schedule"], "weekly fri");
+    assert_eq!(job(&c, "access-review")["enabled"], true);
+    let mine = routines::list_routines(&c.data_dir);
+    assert_eq!((mine.len(), mine[0]["schedule"].as_str()), (1, Some("daily 07:00")), "{mine:?}");
+    // A shorter way of naming it works too, and a paused job comes back with the new time.
+    say(&c, json!({"task": "stop the weekly access review", "when": "off", "replaces": "weekly access review"}));
+    assert_eq!(job(&c, "access-review")["enabled"], false);
+    say(&c, json!({"task": "go through the weekly company access review", "when": "weekly mon 08:00", "replaces": "the access review"}));
+    assert_eq!((job(&c, "access-review")["schedule"].as_str(), job(&c, "access-review")["enabled"].as_bool()), (Some("weekly mon 08:00"), Some(true)));
+    assert_eq!(routines::list_routines(&c.data_dir).len(), 1, "their own task stayed");
+}
+
 fn growth(c: &Config, args: Value) -> Value {
     let (ctx, cfg) = tools(c);
     serde_json::from_str(&ergon_rs::tools::execute_tool_full(&cfg, &ctx, "growth_loop", &args).unwrap()).unwrap()
