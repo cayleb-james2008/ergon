@@ -1101,7 +1101,7 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
             let task = format!(
                 "Growth experiment {id} (goal: {goal}). Test this idea: {idea}\n\
                  The number is {metric}: {how}. Normally it is {metric_before} (Ergon worked that out). Look at that data, find the rows that belong to this idea, \
-                 then call growth_loop record_experiment_result with experiment_id \"{id}\", where: [{{\"col\": ..., \"value\": ...}}] picking those rows, \
+                 then call growth_loop record_experiment_result with experiment_id \"{id}\", where: [{{\"col\": ..., \"value\": ...}}] naming only what makes a row this idea's (no other conditions: every idea must be counted alike), \
                  verdict \"running\" and promote_to_playbook false, and finish. Ergon works out the number; do not send one. \
                  If no rows belong to this idea, finish and say so. Stay inside your budget of {cap}.",
                 idea = ideas[i],
