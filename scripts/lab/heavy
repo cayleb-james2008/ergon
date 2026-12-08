@@ -1,0 +1,11 @@
+#!/bin/sh
+# One heavy build or test at a time on this computer:  scripts/lab/heavy cargo test ...
+[ $# -gt 0 ] || { echo "usage: heavy COMMAND [ARGS...]" >&2; exit 2; }
+lock=${HEAVY_LOCK:-/tmp/ergon-heavy.lock}
+flock -n "$lock" true 2>/dev/null || echo "heavy: waiting for $(cat "$lock.who" 2>/dev/null)" >&2
+export HEAVY_WHO="pid $$ in $PWD: $*" HEAVY_WHO_FILE="$lock.who" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+# -o: the command does not inherit the lock, so a server it leaves behind cannot hold it.
+flock -o -w "${HEAVY_WAIT:-1800}" -E 75 "$lock" sh -c 'echo "$HEAVY_WHO" > "$HEAVY_WHO_FILE"; exec nice -n 10 "$@"' sh "$@"
+status=$?
+[ "$status" = 75 ] && echo "heavy: gave up waiting; held by $(cat "$lock.who" 2>/dev/null)" >&2
+exit "$status"
