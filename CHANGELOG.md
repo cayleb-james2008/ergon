@@ -12,7 +12,8 @@ itself from the newest release (see README, "Versions and updates").
 ### Fixed
 - **The Website app shows the website**, with its styling, pictures and page links. On a company server, people without a website of their own see the company's. With sign-in on, the preview shows the pages without running their scripts.
 - **No asking for a yes that cannot work**: when email is not connected, sending is switched off, or the sign-in has no permission to send, your agent says so instead of putting up an approval.
-- **The yes is on the card in the chat**: your agent no longer sends you to your mail app to approve it.
+- **The yes is on the card in the chat**: your agent no longer sends you to your mail app to approve it, and it names the button you will see.
+- **A yes given on your phone shows on your computer**: the open chat says what was sent without a reload, and the card no longer keeps saying nothing was sent.
 - **Less noise**: a step repeated over and over shows once with a count, a task picked up after a restart says so in plain words, and Settings stops asking for an email app password once Microsoft is signed in.
 - **Stop sticks to what you stopped**: its note no longer lands under your next message, so your agent drops the right request.
 - **Library cards** no longer show a half-cut line under an app's description.
