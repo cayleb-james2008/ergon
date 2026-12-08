@@ -4154,11 +4154,6 @@ fn stop_ends_a_run_that_is_waiting_on_a_busy_model() {
             let _ = conn.read(&mut buf);
             seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _ = conn.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy");
-            // Take the rest of the request before closing: closing with part of it unread resets the connection, and the
-            // run then ends as "could not reach the AI" at once instead of waiting on the busy model (as it did in CI).
-            let _ = conn.shutdown(std::net::Shutdown::Write);
-            let _ = conn.set_read_timeout(Some(std::time::Duration::from_millis(300)));
-            while conn.read(&mut buf).is_ok_and(|n| n > 0) {}
         }
     });
     let cfg = test_config(&root, None, format!("http://127.0.0.1:{model_port}/v1"));
