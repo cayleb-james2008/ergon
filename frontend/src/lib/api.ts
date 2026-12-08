@@ -4103,6 +4103,7 @@ export type DesktopPairTokenPayload = {
   expires_at_ms?: number;
   owner_person_id?: string;
   command?: string;
+  pairing_code?: string;
 };
 
 export type DesktopSessionAudit = {
@@ -4125,12 +4126,11 @@ export async function fetchDesktopLive(): Promise<Res<{ image_base64?: string; t
   return call("/api/desktop/live");
 }
 
-export async function createDesktopPairToken(
-  ownerPersonId?: string
-): Promise<Res<DesktopPairTokenPayload>> {
+/** A one-time code that connects one of the signed-in person's own computers. */
+export async function createDesktopPairToken(): Promise<Res<DesktopPairTokenPayload>> {
   return call<DesktopPairTokenPayload>("/api/desktop/pair-token", {
     method: "POST",
-    body: ownerPersonId ? { owner_person_id: ownerPersonId } : {},
+    body: { hub_url: window.location.origin },
   });
 }
 

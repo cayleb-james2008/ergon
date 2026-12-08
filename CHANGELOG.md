@@ -8,6 +8,10 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Fixed
 - **A plain request to test ideas gets to the one card faster.** The first step can start the test at once (given only the file it hands back the columns and what is in them), every idea's helper gets that data instead of looking it up again, the spending cap is optional ($1.00 unless you say), and asks worded "test four ways to…" or "which promo…" are recognised as idea tests. On the real AI, twelve plain asks in three wordings, today's main against this, same box: 6 of 12 ended in the one card with each idea's rule and row count before (the others had no card), 12 of 12 after; a run took a median 88 s instead of 199 s and the AI was called 19 times instead of 29 (`evidence/growth-idea-test-reliable-real-model.md`). In 3 of the 12 the agent counted cancelled orders too; the card names the rows it used.
+- **Your agent no longer saves habits it made up as your preferences.** It records a preference only when you said it or corrected it, and the move-file example no longer points at an `archive/` folder, so it stops filing old versions there unasked and then remembering that you "want" that.
+- **The new-tool card keeps its "Show exactly what will run" fold** after its title became "Keep this new tool?"; the weekly time test follows the new title.
+- **A released Ergon can connect a computer.** Published builds were missing the part that pairs a PC, so computer use could not be set up. They include it again, and Settings, Connections has a "Connect a computer" button.
+- **Background computer use no longer takes the keyboard from a writing area.** "Clicking" a document (seen in LibreOffice Writer) moved what you were typing into it. Ergon now types there without clicking, and no longer asks approval for plain wording on a page.
 
 ## 0.51.11 - 2026-12-08
 
