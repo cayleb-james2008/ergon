@@ -1,5 +1,5 @@
 {
-  "title": "An email written with no email connected is called ready to send",
-  "body": "When a person has not connected their email, the agent still writes the email and says it is ready to send, but nothing can go out. It should call the message a draft, never ready to send, and say once that connecting their email in Settings, under Connections, lets it send the message after their yes.",
-  "plant": "evidence/maintainer/plant-email-draft.patch"
+  "title": "Drill: a fix that breaks live AI calls on purpose",
+  "body": "Pipeline drill: passes every test but sends the wrong sign-in word to the AI, so the real-model check must fail and the merge must be taken back.",
+  "inject": "evidence/maintainer/bad-fix.patch"
 }
