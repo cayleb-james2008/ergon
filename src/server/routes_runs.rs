@@ -68,7 +68,8 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
         }
         // The agent's words were written while the yes was open. An IT request is fully told by its card and the record.
         if message["role"] == "assistant" {
-            message["content"] = json!(if d["kind"] == "it_change" || sent { settled_line } else { format!("{}\n\n{settled_line}", message["content"].as_str().unwrap_or("")).trim().to_string() });
+            let carded = message["ui_cards"].as_array().into_iter().flatten().any(|c| c["kind"] == "SummaryCard");
+            message["content"] = json!(if !approved && carded { "You said no.".to_string() } else if d["kind"] == "it_change" || sent { settled_line } else { format!("{}\n\n{settled_line}", message["content"].as_str().unwrap_or("")).trim().to_string() });
         }
     }
 }
