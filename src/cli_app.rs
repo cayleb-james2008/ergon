@@ -1306,6 +1306,7 @@ fn run_restore_cli(opts: &CliOpts) -> i32 {
         opts.export_force,
     ) {
         Ok(summary) => {
+            ergon_rs::it_desk::replay_erasures(&data_dir);
             if opts.json_output {
                 println!(
                     "{}",

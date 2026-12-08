@@ -23,6 +23,8 @@ pub struct Inputs {
     /// One entry per account with its own model key: name and the last test result, if any.
     pub keys: Vec<(String, Value)>,
     pub uptime_secs: u64,
+    /// Where Ergon sends the company's AI work.
+    pub model_base_url: String,
 }
 
 fn check(id: &str, title: &str, status: &str, big: &str, detail: impl Into<String>) -> Value {
@@ -349,6 +351,60 @@ pub fn confirm_recovery_saved(data_dir: &Path, by: &str, now: u64) -> Result<(),
     std::fs::write(recovery_marker(data_dir), json!({"ms": now, "by": by, "key": fp}).to_string()).map_err(|e| format!("save confirmation: {e}"))
 }
 
+fn provider_marker(data_dir: &Path) -> PathBuf {
+    data_dir.join("provider_no_training.json")
+}
+
+/// Who receives the work: "inference.example.com" from "https://inference.example.com:443/v1".
+pub(crate) fn provider_host(url: &str) -> String {
+    let url = url.trim().to_ascii_lowercase();
+    let rest = url.split_once("://").map_or(url.as_str(), |x| x.1);
+    rest.split(['/', '?', '#']).next().and_then(|a| a.rsplit('@').next()).and_then(|a| a.split(':').next()).unwrap_or("").to_string()
+}
+
+fn provider_note(data_dir: &Path) -> Value {
+    std::fs::read(provider_marker(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+
+/// Whether an administrator confirmed, within the year, that the AI service this address names is set not to train on
+/// or keep what it receives. Ergon cannot see that setting itself.
+pub fn provider_confirmed(data_dir: &Path, url: &str, now: u64) -> bool {
+    let (host, note) = (provider_host(url), provider_note(data_dir));
+    !host.is_empty() && note["host"] == host.as_str() && now.saturating_sub(note["ms"].as_u64().unwrap_or(0)) < 365 * DAY_MS
+}
+
+/// Amber until an admin says the AI service's no-training setting is on, and again when the service changes or a year passes.
+fn provider_check(data_dir: &Path, url: &str, now: u64) -> Value {
+    let title = "AI provider privacy";
+    if url.trim().is_empty() {
+        return check("provider", title, "na", "No AI set", "No AI service is set up yet.");
+    }
+    if crate::is_loopback_url(url) {
+        return check("provider", title, "ok", "On this computer", "The AI model runs on this computer, so no work goes to an AI provider.");
+    }
+    let (host, note) = (provider_host(url), provider_note(data_dir));
+    let ask = format!("Ergon cannot see {host}'s own settings, so it cannot tell whether they keep what they receive or train on it. Turn off data training (and request logging, where the provider has it) in your {host} account, then press the button. Until then Zero Data Retention is only a label.");
+    if note.is_null() {
+        return check("provider", title, "warn", "Not confirmed", format!("Ergon sends the company's AI work to {host}. {ask}"));
+    }
+    if note["host"] != host.as_str() {
+        return check("provider", title, "warn", "Provider changed", format!("The no-training setting was confirmed for {}, but Ergon now sends work to {host}. {ask}", note["host"].as_str().unwrap_or("another service")));
+    }
+    let age = now.saturating_sub(note["ms"].as_u64().unwrap_or(0));
+    if age >= 365 * DAY_MS {
+        return check("provider", title, "warn", "Confirm again", format!("It was confirmed {} ago; providers change their settings. {ask}", ago(age)));
+    }
+    check("provider", title, "ok", "Confirmed", format!("{} confirmed {} ago that {host} is set not to train on or keep what Ergon sends it.", note["by"].as_str().unwrap_or("An admin"), ago(age)))
+}
+
+/// An admin says the AI service's no-training setting is on. Keeps who, when, and which service.
+pub fn confirm_provider_no_training(data_dir: &Path, url: &str, by: &str, now: u64) -> Result<(), String> {
+    if url.trim().is_empty() || crate::is_loopback_url(url) {
+        return Err("Ergon is not sending work to an outside AI service, so there is nothing to confirm.".to_string());
+    }
+    std::fs::write(provider_marker(data_dir), json!({"ms": now, "by": by, "host": provider_host(url)}).to_string()).map_err(|e| format!("save confirmation: {e}"))
+}
+
 fn not_covered() -> [Value; 2] {
     [
         check("host_patching", "Host patching", "na", "Not covered", "Ergon cannot see or patch the operating system under it. That belongs to whoever runs the machine."),
@@ -383,6 +439,7 @@ pub fn collect(i: &Inputs, now: u64) -> Value {
         keys_check(&i.keys, now),
         uptime_check(i.uptime_secs),
         recovery_check(&i.data_dir, now),
+        provider_check(&i.data_dir, &i.model_base_url, now),
     ];
     checks.extend(not_covered());
     let worst = ["bad", "warn"].into_iter().find(|w| checks.iter().any(|c| c["status"] == *w)).unwrap_or("ok");
@@ -425,7 +482,7 @@ mod tests {
     use super::*;
 
     fn inputs(dir: &Path) -> Inputs {
-        Inputs { data_dir: dir.into(), update: json!({"current": "1.0.0"}), failed_hour: 0, throttled_day: 0, cert: None, keys: vec![], uptime_secs: 90_000 }
+        Inputs { data_dir: dir.into(), update: json!({"current": "1.0.0"}), failed_hour: 0, throttled_day: 0, cert: None, keys: vec![], uptime_secs: 90_000, model_base_url: String::new() }
     }
     fn status<'a>(r: &'a Value, id: &str) -> &'a str {
         r["checks"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap()["status"].as_str().unwrap()
@@ -561,6 +618,29 @@ mod tests {
         let r = collect(&inputs(&d), t);
         assert_eq!(status(&r, "recovery"), "warn", "{r}");
         assert!(!r.to_string().to_lowercase().contains(&"cd".repeat(8)));
+    }
+
+    #[test]
+    fn the_ai_providers_no_training_setting_is_amber_until_an_admin_confirms_it() {
+        let d = tmp("provider");
+        let t = now();
+        let with = |url: &str| Inputs { model_base_url: url.into(), ..inputs(&d) };
+        let c = |url: &str, at: u64| collect(&with(url), at);
+        let cloud = "https://inference.example.com:443/go/v1";
+        assert_eq!(status(&c("", t), "provider"), "na", "no AI set up");
+        assert_eq!(status(&c("http://127.0.0.1:11434/v1", t), "provider"), "ok", "a model on this computer sends nothing out");
+        let r = c(cloud, t);
+        assert_eq!(status(&r, "provider"), "warn");
+        let detail = r["checks"].as_array().unwrap().iter().find(|x| x["id"] == "provider").unwrap()["detail"].as_str().unwrap().to_string();
+        assert!(detail.contains("inference.example.com") && detail.contains("only a label"), "{detail}");
+        assert!(!provider_confirmed(&d, cloud, t));
+        assert!(confirm_provider_no_training(&d, "http://localhost:1/v1", "Ada", t).is_err(), "nothing to confirm for a local model");
+        confirm_provider_no_training(&d, cloud, "Ada", t).unwrap();
+        assert_eq!(status(&c(cloud, t), "provider"), "ok");
+        assert!(provider_confirmed(&d, "https://INFERENCE.example.com/other/path", t), "same service, any path");
+        assert_eq!(c("https://other.example.org/v1", t)["checks"].as_array().unwrap().iter().find(|x| x["id"] == "provider").unwrap()["big"], "Provider changed");
+        assert!(!provider_confirmed(&d, "https://other.example.org/v1", t));
+        assert_eq!(c(cloud, t + 400 * DAY_MS)["checks"].as_array().unwrap().iter().find(|x| x["id"] == "provider").unwrap()["big"], "Confirm again");
     }
 
     #[test]

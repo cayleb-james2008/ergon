@@ -46,16 +46,16 @@ export function PermissionGateCard({
         {!pending && <PhasePill phase={STATUS_WORDS[card.status] ?? card.status} tone={phaseTone} />}
       </div>
 
-      <h3 className="mt-2.5 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(card.title)}</h3>
+      <h3 className="mt-2.5 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{pending || !/^(approval required|needs your yes)$/i.test(card.title.trim()) ? scrubUserText(card.title) : "Answered"}</h3>
       <p className="mt-1 whitespace-pre-line break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(card.summary)}</p>
-      {card.impact && (
+      {pending && card.impact && (
         <p className="mt-2 break-words rounded-md bg-board px-3 py-2 text-xs text-ink-2 [overflow-wrap:anywhere]">
           {scrubUserText(card.impact)}
         </p>
       )}
 
       {card.diff_preview && (
-        <pre className="mt-2.5 max-h-40 overflow-auto rounded-md border border-hairline bg-board p-2.5 font-mono text-xs text-ink">
+        <pre className="mt-2.5 max-h-[70vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-board p-2.5 font-mono text-xs text-ink">
           {scrubUserText(card.diff_preview)}
         </pre>
       )}

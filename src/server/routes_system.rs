@@ -1793,6 +1793,7 @@ pub(super) fn try_route_system(
             let _guard = state.backup_lock.lock().unwrap_or_else(|p| p.into_inner());
             match backup::restore_backup(&resolved, &root_cfg.data_dir, true) {
                 Ok(summary) => {
+                    crate::it_desk::replay_erasures(&root_cfg.data_dir);
                     reload_state_after_restore(state);
                     let next_cfg = backup::load_backup_config(&root_cfg.data_dir);
                     let next_dir = next_cfg.effective_local_dir(&root_cfg.data_dir);
