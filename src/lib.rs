@@ -1875,6 +1875,13 @@ fn offers_a_decision(tool: &str, result_text: &str) -> bool {
     tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
 
+/// A "what/why/how...?" asked of the agent that only looked things up: an answer, not work done for the person.
+fn is_plain_question(task: &str, tools_seen: &str) -> bool {
+    let t = task.trim().to_ascii_lowercase();
+    let asks = ["what", "why", "how", "when", "where", "who", "which", "did", "does", "is", "are", "was", "has", "have"].iter().any(|w| t.strip_prefix(w).is_some_and(|r| r.starts_with(' ')));
+    asks && t.ends_with('?') && !["send_mail", "invoke_connector", "run_plugin_action", "request_it_change", "write_file", "delete_file"].iter().any(|w| tools_seen.contains(w))
+}
+
 /// The learned facts and preferences in a memory file: every bullet
 /// that is not an identity line. Identity is exactly the two seeded
 /// lines (`- Name: …`, `- Role: …`); everything else in the file is
@@ -2361,15 +2368,19 @@ fn system_prompt_for_session(
         }
     }
     let mut today_line = records::today_line(&cfg.data_dir, records::now_millis());
-    // What became of the requests asked in this chat comes from the record, never from memory of the chat.
-    if let Some(tid) = thread_id.map(str::trim).filter(|s| !s.is_empty()) {
-        for d in records::load_decisions(&cfg.data_dir).iter().filter(|d| d["thread_id"].as_str() == Some(tid)).rev().take(5) {
-            let said = match d["status"].as_str() {
-                Some("approved") => "YES",
-                Some("denied") => "NO",
-                _ => continue,
-            };
-            today_line.push_str(&format!("\nYour person answered {said} to \"{}\": {}", truncate(d["summary"].as_str().unwrap_or(""), 120), truncate(d["outcome"].as_str().unwrap_or(""), 160)));
+    // What became of the requests asked recently comes from the record, never from memory of a chat.
+    {
+        let now = records::now_millis();
+        let mut asked: Vec<Value> = records::load_decisions(&cfg.data_dir).into_iter().filter(|d| now.saturating_sub(d["ts"].as_u64().unwrap_or(0)) < 7 * 86_400_000).collect();
+        asked.sort_by_key(|d| d["resolved_ts"].as_u64().or(d["ts"].as_u64()).unwrap_or(0));
+        for d in asked.iter().rev().take(6) {
+            let what = truncate(d["summary"].as_str().unwrap_or(""), 120);
+            match d["status"].as_str() {
+                Some("approved") => today_line.push_str(&format!("\nYour person answered YES to \"{what}\": {}", truncate(d["outcome"].as_str().unwrap_or(""), 160))),
+                Some("denied") => today_line.push_str(&format!("\nYour person answered NO to \"{what}\": nothing was done, and it is NOT waiting any more")),
+                Some("pending") => today_line.push_str(&format!("\nStill waiting for your person's answer: \"{what}\"")),
+                _ => {}
+            }
         }
     }
     let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
@@ -2407,6 +2418,7 @@ fn system_prompt_for_session(
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - Facts from records only: say a job, quote or invoice is paid, invoiced, shipped, delivered or overdue, give a date, a past price or an invoice number, only when a record you read this run says so; otherwise say \"I found no record of it\" and do not guess from a similar record.\n\
+         - Say a length of time over a year in years (730 days is 2 years), and never print request ids or account ids.\n\
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
@@ -2417,7 +2429,7 @@ fn system_prompt_for_session(
          {software_charter}\
          - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
-         - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson (for the company) or update_memory (for this person).\n\
+         - Recall First: Check memory_recall and browse_library before reinventing solutions; save verified discoveries with update_memory (scope \"company\" to help colleagues, otherwise for this person).\n\
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via browse_library (item_id) -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
@@ -2460,7 +2472,7 @@ fn system_prompt_for_session(
         prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     }
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !comp_s.is_empty() {
-        comp_s = "\n\n         [Company shared memory folded — call read_company_memory to inspect]".to_string();
+        comp_s = "\n\n         [Company shared memory folded — look it up with memory_recall]".to_string();
         prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     }
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES {
@@ -3294,6 +3306,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "audit_contract" => "Reviewing contract clauses".to_string(),
         "triage_inbox" => "Triaging incoming items".to_string(),
         "clean_dataset" => "Cleaning and normalizing dataset".to_string(),
+        "growth_loop" => "Working through your ideas".to_string(),
         "compare_documents" => "Comparing document changes".to_string(),
         "draft_brief" => "Drafting brief from sources".to_string(),
         "extract_tables" => "Extracting structured table".to_string(),
@@ -4217,6 +4230,7 @@ fn run_loop(
         };
         let mut args = reply["args"].clone();
         tools::strip_server_keys(&mut args);
+        let tool = tool_registry::route(tool, &mut args);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -5490,7 +5504,7 @@ fn run_agent_inner(
             system.push_str(&format!("\n\n         HELPERS IN THE SHARED LIBRARY, use one as profile when it fits the part: {}", helpers.join("; ")));
         }
         system.push_str(&format!(
-            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan only if the goal needs it (a direct task needs no plan), then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Leave workspace out so helpers write into the person's own files, and use swarm helpers (not spawn_sub_session) for goals. Follow with swarm_wait (it returns when a helper reports, or after a short wait; then read_board) , check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
+            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan only if the goal needs it (a direct task needs no plan), then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Leave workspace out so helpers write into the person's own files, and use swarm helpers for goals. Follow with swarm_wait (it returns when a helper reports, or after a short wait; then read_board) , check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
         ));
     }
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {
@@ -6121,7 +6135,7 @@ fn run_agent_inner(
             engagement_id.as_deref(),
             Some(&run_usage),
         );
-    } else if ledger.written.is_empty() && (ledger.ok_steps == 0 || stuck) {
+    } else if ledger.written.is_empty() && (ledger.ok_steps == 0 || stuck || is_plain_question(task, &ledger.tools_seen)) {
         run_usage.finalize_attribution(true, true, 0, 0, hourly_rate_usd);
         record_ledger(&run_usage, true, true);
         records::append_answer_with_usage(
@@ -7903,6 +7917,7 @@ mod answer_source_tests {
     #[test]
     fn the_decision_a_tool_raised_is_found_in_either_wording() {
         assert_eq!(decision_id_in("parked for your person's approval (decision d1796-3): send it"), "d1796-3");
+        assert!(is_plain_question("What happened to that request?", "read_file") && !is_plain_question("Can you email Ray the quote?", "") && !is_plain_question("What is the total? Then send it?", "send_mail"));
         assert_eq!(with_unseen_note("Parked (decision d17-3) for you. Your decision d9-1 is on Today.".into(), &WriteLedger::default(), &[]), "Parked for you. Your decision is on Today.");
         assert_eq!(decision_id_in("raised as decision d1796698408687-0 in your person's decisions inbox"), "d1796698408687-0");
         assert_eq!(decision_id_in("the decision to wait stands"), "");

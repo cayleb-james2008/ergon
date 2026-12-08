@@ -3,9 +3,9 @@
 Rule (owner, Dec 7): the best single way to do each thing. Fewer tools in the agent's prompt, fewer settings for a person to weigh.
 A "hidden alias" still works by name (saved scripts, old tests, stored data) but is no longer shown to the agent.
 
-Agent tool prompt: 9 fewer lines and about 1,900 fewer bytes than main without this change (19,117 bytes after). A test (`tool_registry`) holds the ceiling.
+Agent tool prompt: 18,217 bytes, against a ceiling of 19,500 that a test (`tool_registry`) holds.
 
-## Done in this change
+## One way
 
 | Job | Overlapping options today | The one way | Change |
 |---|---|---|---|
@@ -18,19 +18,18 @@ Agent tool prompt: 9 fewer lines and about 1,900 fewer bytes than main without t
 | Read web pages | `fetch_url`, `research` | `fetch_url` | `research` hidden |
 | Remember about a person | `update_memory` (memory.md), `memory_retain` (Hindsight) | `update_memory`; Hindsight is fed by the run itself | `memory_retain` hidden |
 | Consolidate memory | `memory_reflect`, `harness_steward reflect` | `harness_steward` | `memory_reflect` hidden |
+| Look something up | `memory_recall`, `recall_lessons`, `read_company_memory` | `memory_recall` (person's memories, company lessons, company memory) | the other two hidden; a recall that returns colleagues' company memory counts as outside content |
+| Write a lesson or fact | `update_memory`, `record_lesson`, `write_company_memory` | `update_memory` with `scope` (`me`, `company`, `role:`, `client:`) and `when` for a lesson | the other two hidden; shared notes still go through the same checks and stay main-agent only |
+| Work side by side | `delegate`, five sub-chat tools, `swarm` | `delegate` for one job, `swarm` for several | sub-chat tools hidden; they are named only inside a sub-chat that already exists |
 
-## Found, not collapsed yet (needs a decision or touches other work)
+## Looked at and left as they are
 
-| Job | Overlap | Proposed single way |
+| Job | What there is | Why it stays |
 |---|---|---|
-| Recall | `memory_recall`, `recall_lessons`, `read_company_memory`, memory.md block | one `memory_recall` that searches all three stores |
-| Write a lesson/fact | `update_memory`, `record_lesson`, `write_company_memory` | `update_memory` with a `scope` (me / company) |
-| Recurring work | `schedule_task` (agent), routines, pipelines, goal loops, duties, growth experiments | routines as the one engine; the rest become routine templates |
-| Save a procedure | `record_workflow`, library skills, playbooks (growth), recorded workflows block | `build_tool` for runnable, `record_workflow` for notes only; playbooks fold into library |
-| Parallel agents | `delegate`, `spawn_sub_session` family (5 tools), `swarm` family (4 tools) | `delegate` for one job, `swarm` for many; retire sub-sessions (UI routes and prompt block depend on them) |
-| Send email | `invoke_connector work-email-send`, `run_plugin_action` google-gmail/outlook, `desktop_action` | plugin action for the person's own mailbox, connector only for system mail |
-| Act in an app | `run_plugin_action`, `desktop_action`, `run_cli_adapter`, MCP tools | plugin first, then desktop, then CLI |
+| Repeat something | `schedule_task`, Schedules, pipelines, goals, office and IT duties, idea tests | There is already one way to make something repeat: `schedule_task` (Schedules), and pipelines run on that same timer. A goal runs until done, an idea test runs once, and duties are fixed chores built into Ergon. Merging their stored records would change nothing a person or the agent sees. |
+| Send email | `invoke_connector work-email-send`, app actions, `desktop_action` | The agent is told one way to send from its person's address (`work-email-send`, held for Approve). App actions read mail and calendar. `desktop_action` is only for what no app connection covers. |
+| Save a procedure | `record_workflow`, library skills, company playbook | `build_tool` makes something runnable, `record_workflow` keeps notes, the playbook holds approved test winners. |
+| Import | `import_records` | Already one door. |
+| Built-in office tools | eight (`draft_brief`, `triage_inbox`, ...) | Kept until learned tools replace them in the library. |
+| Settings screens | Simple/More tools mode, preference notes, pinned context | Screen work, not done here. |
 | Connect an app with a web API that is not listed | `connect_app {app, docs}`, then `run_plugin_action` `app-<name>` | one door; `build_tool` and `learn_task` are not used for web-API apps. See `docs/APP-CONNECT.md` |
-| Import | `import_records` (already one door; sources are csv, mail, web, db behind it) | no change |
-| Built-in workflows | eight vertical tools (`draft_brief`, `triage_inbox`, ...) overlap `learn_task` output | keep until `learn_task` tools replace them in the library |
-| Settings screens | Simple/More tools mode, work-preference notes vs pinned context vs memory, delegation audit sliders | frontend is owned by other work; merge preferences and pinned notes into one list |
