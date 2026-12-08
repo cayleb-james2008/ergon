@@ -4,7 +4,33 @@ Newest first. DeepSeek V4.1 Flash throughout.
 
 ## Round 8: the final code (8c90cc6), two data sets
 
-Baseline for the second data set (seed 11, learning off, hand edits only, older build b294a72): 61 habits broken, 0 of 24 tasks clean (by day 18, 7, 10, 5, 9, 12). All 6 quote totals right. No "Cheers" on any of the 17 non-email documents. The learner runs on the final code follow.
+Hand edits only (`--edit-share 1.0`). One run per arm and data set. The seed 11 "off" run used the older build b294a72; the seed 11 learner ran on 8c90cc6.
+
+| Day (habits broken / clean tasks) | seed 11 off | seed 11 learner |
+|---|---|---|
+| 1 | 18 / 0 of 4 | 16 / 0 of 4 |
+| 2 | 7 / 0 of 4 | 7 / 0 of 4 |
+| 3 | 10 / 0 of 4 | 2 / 3 of 4 |
+| 4 | 5 / 0 of 4 | 3 / 2 of 4 |
+| 5 | 9 / 0 of 4 | 4 / 1 of 4 |
+| 6 (holdout) | 12 / 0 of 4 | 2 / 3 of 4 |
+| Total | 61 / 0 of 24 | 34 / 9 of 24 |
+| Wrong quote totals (Total line) | 0 of 6 | 0 of 6 |
+| "Cheers" on non-emails | 0 of 17 | 0 of 17 (sales 0/6, quote 0/6, status 0/5) |
+
+### Seed 11, what was asked
+
+- **Five-bullet habit: not learned.** The saved rule is "In sales summaries, keep the write-up to 8 bullets or fewer." Cause: `Moment::edit` counts any line starting with `*` as a bullet, so bold headings count. That summary went from 7 bullets to 5, and the reader was told 10 to 8. The other three deletion edits gave rules about which content to include, with no number.
+- **Rules that change an amount or say how to calculate: none.** The money rules say "rounding only the figure shown".
+- **Replaced rules lost: none.** Every replaced line has its habit in the new one.
+- **Deletion-only edits: 4, all in the ledger** (13 hand edits, 13 entries), and each saved a rule.
+- **Quotes:** totals are right and the tables are in whole dollars, but the agent adds a footnote giving the cents prices (on days 5 and 6 partly spelled out in words), and on day 6 the shown lines add to $6,302 under a total of $6,303.
+- **Quote dates never learned, because of the test:** all six quotes wrote "10 December 2026" style, and the script's `fix_dates` leaves that form unchanged, so Sam's edit showed the learner nothing. That is 6 of the 34 breaks.
+- **Day 1 email:** the model returned empty replies and no file was saved (5 of the 16 breaks).
+
+### Seed 7
+
+The first try on 8c90cc6 is not a result: the server panicked on day 3 (`src/contracts.rs:379`, a data card with no `format`; already fixed on main in d3f11c4). It is being rerun on 80cdb1c, which has that fix and the same learner code.
 
 ## Round 7: the same test with the learner fixed (b294a72)
 
