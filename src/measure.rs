@@ -3,7 +3,7 @@
 
 use crate::auth::Role;
 use crate::Config;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
@@ -35,7 +35,7 @@ fn rows(cfg: &Config, root: &Path, role: Role, spec: &Value) -> Result<(Vec<Stri
         if !role.can_manage_clients() {
             return Err("forbidden: role cannot read imported company data".into());
         }
-        let source = source.trim().to_ascii_lowercase();
+        let source = crate::import::clean_source(source)?;
         let columns: Vec<String> = crate::import::meta(root, &source)
             .and_then(|m| serde_json::from_value(m["columns"].clone()).ok())
             .ok_or_else(|| format!("no imported data called '{source}'"))?;
@@ -147,6 +147,25 @@ pub fn agrees(reported: &Value, measured: &Measured) -> Result<(), String> {
     Err(format!("Not recorded: you reported {said}, but the data says {} (from {} rows). Ergon records only the data's number; leave yours out.", measured.value, measured.rows))
 }
 
+/// Filters in words, so a person can see which rows a number came from.
+pub fn picked(list: &Value) -> String {
+    let each: Vec<String> = list.as_array().into_iter().flatten().map(|f| {
+        let op = match f["op"].as_str() {
+            Some("ne") => "is not",
+            Some("contains") => "contains",
+            Some("gte") => "is at least",
+            Some("lte") => "is at most",
+            _ => "is",
+        };
+        let value = match &f["value"] {
+            Value::Array(a) => a.iter().map(cell_text).collect::<Vec<_>>().join(" or "),
+            v => cell_text(v),
+        };
+        format!("{} {op} {}", f["col"].as_str().unwrap_or("?"), if value.is_empty() { "blank".to_string() } else { value })
+    }).collect();
+    each.join(" and ")
+}
+
 /// How a number was worked out, in words for the card.
 pub fn in_words(spec: &Value) -> String {
     let what = match (spec["fn"].as_str().unwrap_or("avg"), spec["col"].as_str()) {
@@ -156,14 +175,15 @@ pub fn in_words(spec: &Value) -> String {
     };
     let per = spec["per"].as_str().map(|p| format!(" per {p}")).unwrap_or_default();
     let from = spec["path"].as_str().or(spec["source"].as_str()).unwrap_or("the data");
-    let only: Vec<String> = spec["where"].as_array().into_iter().flatten().map(|f| format!("{} {}", f["col"].as_str().unwrap_or("?"), json!(f["value"]).to_string().trim_matches('"'))).collect();
-    let only = if only.is_empty() { String::new() } else { format!(", only where {}", only.join(" and ")) };
+    let only = picked(&spec["where"]);
+    let only = if only.is_empty() { only } else { format!(", only rows where {only}") };
     format!("{what}{per} in {from}{only}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_messy_export_is_counted_the_way_a_person_would() {
@@ -184,6 +204,7 @@ mod tests {
         assert_eq!(run(&weekly, json!(null)).unwrap().value, 2.5);
         assert!(run(&spec, json!([{"col": "Promo", "value": "poster"}])).unwrap_err().contains("no rows"));
         assert!(run(&spec, json!([{"col": "Campaign", "value": "x"}])).unwrap_err().contains("Columns:"));
+        assert_eq!(in_words(&spec), "the average order total in orders.csv, only rows where Status is completed");
         assert!(agrees(&json!(1000.4), &qr).is_ok() && agrees(&Value::Null, &qr).is_ok());
         assert!(agrees(&json!(1400), &qr).unwrap_err().contains("the data says 1000"));
         let _ = std::fs::remove_dir_all(&dir);

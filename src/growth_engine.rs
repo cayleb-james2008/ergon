@@ -918,6 +918,7 @@ pub fn experiments_for(root_data_dir: &Path, person_id: &str) -> Vec<GrowthExper
         e.goal = shareable_goal(e, &whole);
         e.variants.clear();
         e.deliverables.clear();
+        e.measure = Value::Null;
     }
     all
 }
@@ -1164,7 +1165,7 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
             (Some(l), _) => format!("{l:+.1}%, not chosen"),
             (None, _) => "stopped before it measured anything".to_string(),
         };
-        let rows = e.measure["rows"].as_u64().map(|n| format!(", {n} rows")).unwrap_or_default();
+        let rows = e.measure["rows"].as_u64().map(|n| format!(", {n} {} where {}", if n == 1 { "row" } else { "rows" }, crate::measure::picked(&e.measure["where"]))).unwrap_or_default();
         lines.push(format!("- {}: {result} ({}{rows})", e.hypothesis, money(e.cost_usd)));
     }
     lines.push(format!("Ergon worked the numbers out itself: {how}. Normal is {metric_before}, from {baseline_rows} rows."));

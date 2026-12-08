@@ -514,6 +514,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
                 | "/api/context/forget"
                 | "/api/self-heal/recover"
                 | "/api/growth/experiments"
+                | "/api/growth/experiments/run"
                 | "/api/routines/quick-schedule",
         ) => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/library/apps") => RouteAccess::RequireAdmin,

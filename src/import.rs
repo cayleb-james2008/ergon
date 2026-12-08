@@ -29,7 +29,7 @@ pub(crate) fn dir(root: &Path) -> PathBuf {
     company_dir(root).join("imports")
 }
 
-fn clean_source(raw: &str) -> Result<String, String> {
+pub(crate) fn clean_source(raw: &str) -> Result<String, String> {
     let s = raw.trim().to_ascii_lowercase();
     let ok = !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if ok { Ok(s) } else { Err("source must be 1-40 letters, digits, - or _ (for example quickbooks-2023)".into()) }

@@ -81,6 +81,8 @@ fn serve_model() -> (u16, Model) {
                 let mut stream = stream;
                 let body = read_request(&stream);
                 seen.lock().unwrap().push(body.clone());
+                let measure = json!({"path": "weeks.csv", "fn": "avg", "col": "signups"});
+                let normal = json!([{"col": "idea", "value": "none"}]);
                 // The run's own task is the last mention: an earlier one can be in its notes about past work.
                 let reply = if let Some(at) = body.rfind("Test this idea: ") {
                     // An experiment worker. Which idea is it?
@@ -95,20 +97,26 @@ fn serve_model() -> (u16, Model) {
                     let exp_id: String = body[exp_at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
                     // B oversteps and claims to be the winner: only the person's yes may share anything.
                     let (verdict, promote) = if tag == "IDEA-B" { ("winner", true) } else { ("running", false) };
-                    let report = |after: f64| json!({"tool": "growth_loop", "args": {"action": "record_experiment_result", "experiment_id": exp_id, "metric_after": after, "verdict": verdict, "promote_to_playbook": promote}});
+                    // The worker says which rows are its idea's; Ergon works the number out from them.
+                    let report = || json!({"tool": "growth_loop", "args": {"action": "record_experiment_result", "experiment_id": exp_id, "where": [{"col": "idea", "value": tag}], "verdict": verdict, "promote_to_playbook": promote}});
                     // E and F ask for two looks in a reply that alone passes their share.
                     let looks = json!({"calls": [{"tool": "read_file", "args": {"path": "a.txt"}}, {"tool": "read_file", "args": {"path": "b.txt"}}]});
                     match (measured(&tag), n) {
+                        _ if tag.starts_with("SRC-") && n == 1 => json!({"tool": "growth_loop", "args": {"action": "record_experiment_result", "experiment_id": exp_id, "where": [{"col": "promo", "value": tag}], "verdict": "running"}}),
+                        _ if tag.starts_with("SRC-") => json!({"done": true, "summary": "Measured."}),
                         _ if tag.starts_with("QUICK-") => looks,
-                        (Some(after), 1) if tag == "IDEA-A" => {
+                        (Some(_), 1) if tag == "IDEA-A" => {
                             // The winner reports once the two slower ideas have, so they can be compared.
                             for _ in 0..500 {
                                 if reported.load(Ordering::SeqCst) >= 2 { break }
                                 std::thread::sleep(Duration::from_millis(10));
                             }
-                            report(after)
+                            report()
                         }
-                        (Some(after), 1) => { reported.fetch_add(1, Ordering::SeqCst); report(after) }
+                        // B first claims a better number than the data holds.
+                        (Some(_), 1) if tag == "IDEA-B" => { let mut r = report(); r["args"]["metric_after"] = json!(25); r }
+                        (Some(_), 2) if tag == "IDEA-B" => { reported.fetch_add(1, Ordering::SeqCst); report() }
+                        (Some(_), 1) if tag != "IDEA-B" => { reported.fetch_add(1, Ordering::SeqCst); report() }
                         (Some(_), _) if tag == "IDEA-A" => json!({"done": true, "summary": "Measured."}),
                         // A losing idea keeps working until it is stopped.
                         _ => { std::thread::sleep(Duration::from_millis(100)); json!({"tool": "read_file", "args": {"path": format!("n{n}.txt")}}) }
@@ -117,7 +125,7 @@ fn serve_model() -> (u16, Model) {
                     if body.contains("Tested 2 ideas") {
                         json!({"done": true, "summary": "Neither fit."})
                     } else {
-                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow club visits", "metric_name": "visits", "metric_before": 10, "budget_usd": 0.01, "ideas": ["QUICK-E posters", "QUICK-F flyers"]}})
+                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow club visits", "metric_name": "visits", "measure": measure, "baseline_where": normal, "budget_usd": 0.01, "ideas": ["QUICK-E posters", "QUICK-F flyers"]}})
                     }
                 } else if body.contains("Test these 4 ideas") {
                     // Real models write the whole table down as a "lesson" before anyone has said yes.
@@ -147,7 +155,7 @@ fn serve_model() -> (u16, Model) {
                             json!({"done": true, "summary": "Tested all four."})
                         }
                     } else {
-                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership. Past weeks: IDEA-B shorter signup form gave 10.5, IDEA-C weekly email nudge gave 10.1", "metric_name": "weekly signups", "metric_before": 10, "budget_usd": 0.18, "ideas": IDEAS}})
+                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership. Past weeks: IDEA-B shorter signup form gave 10.5, IDEA-C weekly email nudge gave 10.1", "metric_name": "weekly signups", "measure": measure, "baseline_where": normal, "budget_usd": 0.18, "ideas": IDEAS}})
                     }
                 } else if body.contains("What is being tried here") {
                     if body.contains("list_bottlenecks\\\"") {
@@ -228,6 +236,9 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     std::fs::write(data.join("company/routing_policy.json"), r#"{"daily_cap_usd": 100}"#).unwrap();
 
     switch(&alice);
+    // The weekly counts, messy the way exports are. Normal 10, A 14, B 10.5, C 10.1, nothing for D.
+    let (st, b) = http(app, "POST", "/api/files/upload", Some(&json!({"path": "weeks.csv", "content": "idea,signups\nnone,9\nNone ,11\nIDEA-A,13\nidea-a,15\nIDEA-B,10\nIDEA-B,11\nIDEA-C,10.1\nIDEA-C,n/a\n"}).to_string()));
+    assert!(st < 300, "{st} {b}");
     let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Test these 4 ideas to grow signups", "thread_id": "main"}).to_string()));
     assert_eq!(st, 200, "{b}");
 
@@ -255,6 +266,9 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     assert_eq!(by("IDEA-A")["lift_pct"].as_f64(), Some(40.0));
     assert_eq!(by("IDEA-A")["verdict"], "proposed");
     assert_eq!(by("IDEA-B")["verdict"], "reverted");
+    assert_eq!(by("IDEA-B")["metric_after"].as_f64(), Some(10.5), "the data's number, not the claimed 25");
+    assert!(exps.iter().all(|e| e["metric_before"].as_f64() == Some(10.0)), "{exps:?}");
+    assert!(model.seen.lock().unwrap().iter().any(|r| r.contains("you reported 25, but the data says 10.5")), "the claimed number was not refused");
     let early = std::fs::read_to_string(data.join("company/breakthroughs.json")).unwrap_or_default();
     assert!(!early.contains("IDEA-"), "something reached the company before the yes: {early}");
 
@@ -264,7 +278,7 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     let cards: Vec<&Value> = decisions["decisions"].as_array().unwrap().iter().filter(|d| d["kind"] == "growth_winner").collect();
     assert_eq!(cards.len(), 1, "{decisions}");
     let summary = cards[0]["summary"].as_str().unwrap();
-    for needle in ["Tested 4 ideas", "+40.0%", "stopped early", "of your $0.1800 cap", "Approve"] {
+    for needle in ["Tested 4 ideas", "+40.0%", "stopped early", "2 rows where idea is IDEA-A", "Ergon worked the numbers out itself", "of your $0.1800 cap", "Approve"] {
         assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
     }
     println!("CARD SHOWN TO THE EMPLOYEE:\n{summary}");
@@ -331,5 +345,68 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
         assert!(!std::fs::read_to_string(data.join(f)).unwrap_or_default().contains(SECRET), "{f} leaked");
     }
     assert!(bobs.iter().all(|r| !r.contains(SECRET)), "Bob's agent saw Alice's private note");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_batch_started_over_http_reads_imported_company_data() {
+    std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
+    let root = std::env::temp_dir().join(format!("ergon-growth-http-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let data = root.join("data");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    std::fs::write(data.join("memory.md"), "# Memory\n\n").unwrap();
+    let (model_port, _model) = serve_model();
+    let cfg = Config {
+        data_dir: data.clone(),
+        workspace_dir: data.join("workspace"),
+        memory_path: data.join("memory.md"),
+        model_base_url: format!("http://127.0.0.1:{model_port}/v1"),
+        model_id: "growth-stub".into(),
+        api_key: Some("test-key".into()),
+    };
+    // Orders brought in from another system: normal 100, the coupon 150, the flyer 90.
+    std::fs::write(data.join("workspace/orders.csv"), "promo,total\nnone,$90.00\nNONE,\"$110.00\"\nsrc-a1,150\nSRC-A1 ,150\nSRC-B2,90\nSRC-B2,\n").unwrap();
+    ergon_rs::import::import_records(&cfg, &data, ergon_rs::auth::Role::Admin, "default", &json!({"source": "orders-2026", "file": "orders.csv"})).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = listener.local_addr().unwrap().port();
+    let server_cfg = cfg.clone();
+    std::thread::spawn(move || {
+        let _ = ergon_rs::serve(listener, server_cfg);
+    });
+    std::thread::sleep(Duration::from_millis(200));
+
+    let ask = json!({"goal": "bigger orders", "metric_name": "order value", "ideas": ["SRC-A1 coupon", "SRC-B2 flyer"], "budget_usd": 0.5,
+        "measure": {"source": "orders-2026", "fn": "avg", "col": "total"}, "baseline_where": [{"col": "promo", "value": "none"}]});
+    let refused = |change: (&str, Value), why: &str| {
+        let mut bad = ask.clone();
+        bad[change.0] = change.1;
+        let (st, b) = http(app, "POST", "/api/growth/experiments/run", Some(&bad.to_string()));
+        assert!(st == 400 && b.contains(why), "{st} {b}");
+    };
+    refused(("metric_before", json!(140)), "the data says 100");
+    refused(("measure", Value::Null), "needs \\\"measure\\\"");
+    refused(("measure", json!({"source": "../../auth", "fn": "count"})), "source must be");
+    refused(("ideas", json!(["only one"])), "between 2 and 8");
+    assert!(!data.join("company/growth_experiments.json").exists(), "a refused start left experiments behind");
+
+    let (st, b) = http(app, "POST", "/api/growth/experiments/run", Some(&ask.to_string()));
+    assert_eq!(st, 202, "{b}");
+    let started: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!((started["metric_before"].as_f64(), started["baseline_rows"].as_u64()), (Some(100.0), Some(2)), "{b}");
+    assert_eq!(started["experiment_ids"].as_array().unwrap().len(), 2);
+
+    let card = (0..600)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            let (_, b) = http(app, "GET", "/api/decisions", None);
+            serde_json::from_str::<Value>(&b).unwrap()["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "growth_winner").cloned()
+        })
+        .expect("no card arrived");
+    let summary = card["summary"].as_str().unwrap();
+    for needle in ["best, +50.0%", "-10.0%", "2 rows where promo is SRC-A1", "1 row where promo is SRC-B2"] {
+        assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
