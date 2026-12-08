@@ -1,12 +1,13 @@
 name: real-model
 
-# Six everyday tasks against the real AI: after changes land on main (at most one run every three hours), once a
-# night and by hand. It never runs for pull requests, so a copy of this repo cannot read the key. One run is
-# 11 chat requests to DeepSeek V4.1 Flash, a few cents.
+# Six everyday tasks and every saved mistake (evals/regressions.json, twice each) against the real AI: after changes
+# land on main (at most one run every three hours), once a night and by hand. A saved mistake that fails both tries
+# turns the run red: a fixed mistake is back. It never runs for pull requests, so a copy of this repo cannot read the
+# key. One run is about 33 chat requests to DeepSeek V4.1 Flash, a few cents.
 on:
   push:
     branches: [main]
-    paths: ["src/**", "Cargo.toml", "Cargo.lock", "scripts/model_eval.py", ".github/workflows/real-model.yml"]
+    paths: ["src/**", "Cargo.toml", "Cargo.lock", "scripts/model_eval.py", "evals/regressions.json", ".github/workflows/real-model.yml"]
   schedule:
     - cron: "23 6 * * *"
   workflow_dispatch:
@@ -22,10 +23,10 @@ concurrency:
 
 jobs:
   real-model:
-    name: Everyday tasks on the real AI
+    name: Everyday tasks and saved mistakes on the real AI
     if: github.repository == 'cayleb-james2008/ergon'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       ERGON_NO_OPEN: "1"
     steps:
@@ -73,16 +74,16 @@ jobs:
       - name: Build Ergon
         if: steps.decide.outputs.go == 'true'
         run: cargo build --locked --bin ergon
-      - name: Six everyday tasks on the real AI
+      - name: Six everyday tasks and the saved mistakes on the real AI
         if: steps.decide.outputs.go == 'true'
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --min-pass 0.5 --out eval.json main=target/debug/ergon | tee eval.txt
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --min-pass 0.5 --cases evals/regressions.json --case-reps 2 --cases-strict --out eval.json main=target/debug/ergon | tee eval.txt
       - name: Show the result
         if: always() && steps.decide.outputs.go == 'true'
         run: |
           rm -f "$RUNNER_TEMP/model-key"
-          { echo '```'; tail -n 1 eval.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; tail -n 2 eval.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
