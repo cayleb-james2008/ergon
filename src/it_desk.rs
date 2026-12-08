@@ -20,7 +20,7 @@ use crate::{backup, plugin_cloud, secret_store, Config, PeopleState, Person};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::RwLock;
 
 /// The decision kind these approvals use.
 pub const KIND: &str = "it_change";
@@ -34,8 +34,6 @@ const MAX_COPY_BYTES: u64 = 512 * 1024 * 1024;
 const PROVIDERS: [&str; 2] = ["microsoft", "google"];
 /// Vault entries a person can hold: outside logins, app keys, cloud sign-ins, a personal AI key.
 const VAULT_PREFIXES: [&str; 4] = ["connector:", "plugin:", "plugin_oauth:", "person_model:"];
-
-static LOCK: Mutex<()> = Mutex::new(());
 
 pub struct Ctx<'a> {
     pub root: &'a Config,
@@ -234,14 +232,14 @@ fn save_changes(root: &Config, items: &[Value]) -> Result<(), String> {
 }
 
 fn record(root: &Config, entry: Value) -> Result<(), String> {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(log_path(root));
     let mut items = changes(root);
     items.push(entry);
     save_changes(root, &items)
 }
 
 fn update_record(root: &Config, id: &str, f: impl FnOnce(&mut Value)) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(log_path(root));
     let mut items = changes(root);
     if let Some(e) = items.iter_mut().find(|e| e["id"] == id) {
         f(e);
@@ -256,7 +254,7 @@ fn open_leaver(root: &Config, user_id: &str) -> Option<Value> {
 
 /// Earlier records keep what was needed to bring a leaver back (name, mail entry); erasing the person clears it.
 fn scrub_snapshots(root: &Config, user_id: &str) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(log_path(root));
     let mut items = changes(root);
     for e in items.iter_mut().filter(|e| e["user_id"] == user_id) {
         e["snapshot"] = json!({});

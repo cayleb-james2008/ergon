@@ -122,11 +122,11 @@ fn by_status<'a>(jobs: impl IntoIterator<Item = &'a Value>) -> Value {
 pub fn run(root: &Config, who: &str, args: &Value) -> Result<Value, String> {
     let action = args["action"].as_str().unwrap_or("get");
     if action == "get" {
-        return Ok(view(root, &with_lock(|| load(root))));
+        return Ok(view(root, &with_lock(root, || load(root))));
     }
     if action == "find" {
         let (text, line, status) = (s(args, "text").to_lowercase(), s(args, "line").to_uppercase(), s(args, "status"));
-        let b = with_lock(|| load(root));
+        let b = with_lock(root, || load(root));
         let hits: Vec<&Value> = b["jobs"].as_array().into_iter().flatten().filter(|j| {
             (text.is_empty() || format!("{} {}", s(j, "title"), s(j, "details")).to_lowercase().contains(&text))
                 && (line.is_empty() || s(j, "line") == line)
@@ -151,7 +151,7 @@ pub fn run(root: &Config, who: &str, args: &Value) -> Result<Value, String> {
     if status.is_some_and(|t| !STATUSES.contains(&t)) {
         return Err("status must be open, hold, ready or done".to_string());
     }
-    with_lock(|| {
+    with_lock(root, || {
         let mut b = load(root);
         let jobs = b["jobs"].as_array_mut().ok_or("the board file is damaged")?;
         let at = jobs.iter().position(|j| !s(args, "id").is_empty() && s(j, "id") == s(args, "id"));
@@ -257,7 +257,7 @@ pub fn scan(root: &Config, image: &str) -> Result<Value, String> {
         Err(_) if codes => {}
         Err(e) => return Err(e),
     }
-    let b = with_lock(|| load(root));
+    let b = with_lock(root, || load(root));
     Ok(json!({"ok": true, "read_by": if codes { "barcode" } else { "photo" }, "found": matches(&labels, &db, &b)}))
 }
 
@@ -290,7 +290,7 @@ fn matches(labels: &[Value], db: &[Value], board: &Value) -> Vec<Value> {
 /// Customer and job names on the board and in the company's job records, for the voice word list.
 pub fn names(root: &Config) -> Vec<String> {
     let mut out = Vec::new();
-    for j in with_lock(|| load(root))["jobs"].as_array().into_iter().flatten().chain(records_of(root).iter()) {
+    for j in with_lock(root, || load(root))["jobs"].as_array().into_iter().flatten().chain(records_of(root).iter()) {
         for k in ["customer", "title"] {
             let t = s(j, k).trim();
             // A board title reads "Customer, what it is": the part before the comma is the name people say.

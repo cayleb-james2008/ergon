@@ -13,15 +13,6 @@ const DRILL_EVERY_MS: u64 = 7 * DAY_MS;
 const DRILL_SAMPLE: usize = 49;
 /// Bumped when the drill proves more than before; a green answer from an older drill is not trusted.
 const DRILL_V: u64 = 2;
-/// The data folders being drilled right now: one drill at a time in each.
-static DRILLING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-struct Drilling(PathBuf);
-impl Drop for Drilling {
-    fn drop(&mut self) {
-        DRILLING.lock().unwrap_or_else(|p| p.into_inner()).retain(|d| *d != self.0);
-    }
-}
 
 pub struct Inputs {
     pub data_dir: PathBuf,
@@ -86,13 +77,11 @@ pub fn run_restore_test(data_dir: &Path, now: u64) {
     if (prior["ok"] == true && prior["v"] == DRILL_V && age < DRILL_EVERY_MS) || kept_red {
         return;
     }
-    let _one_at_a_time = {
-        let mut busy = DRILLING.lock().unwrap_or_else(|p| p.into_inner());
-        if busy.iter().any(|d| d == data_dir) {
-            return;
-        }
-        busy.push(data_dir.to_path_buf());
-        Drilling(data_dir.to_path_buf())
+    let drilling = crate::tools::path_lock(&data_dir.join("watch-restore.lock"));
+    let _one_at_a_time = match drilling.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(_) => return,
     };
     let scratch = data_dir.join(format!("watch-restore-{now}"));
     let budget = disk_free(data_dir).map_or(1 << 30, |(free, _)| free / 4);

@@ -40,13 +40,11 @@ const MAX_INTAKE_MANIFEST: usize = 2000;
 const MAX_RESPONSE_PREVIEW: usize = 512;
 
 static CONN_SEQ: AtomicU64 = AtomicU64::new(0);
-static CONNECTORS_LOCK: Mutex<()> = Mutex::new(());
 static WEBHOOK_REPLAY_CACHE: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
 
-fn with_connectors_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = CONNECTORS_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+/// One lock per person, held on their connectors file; it also covers their connector secrets and triggers.
+fn with_connectors_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(connectors_path(person_data_dir));
     f()
 }
 
@@ -1421,11 +1419,11 @@ impl ConnectorSecretsStore {
 /// Collect all raw connector secret values for arming active-run tripwire checks
 /// and redaction lists. Never returned to LLM prompts or HTTP responses.
 pub fn collect_all_secret_values(person_data_dir: &Path) -> Vec<String> {
-    with_connectors_lock(|| ConnectorSecretsStore::load_unlocked(person_data_dir).all_values())
+    with_connectors_lock(person_data_dir, || ConnectorSecretsStore::load_unlocked(person_data_dir).all_values())
 }
 
 pub fn get_connector_secret_map(person_data_dir: &Path) -> BTreeMap<String, String> {
-    with_connectors_lock(|| ConnectorSecretsStore::load_unlocked(person_data_dir).secrets)
+    with_connectors_lock(person_data_dir, || ConnectorSecretsStore::load_unlocked(person_data_dir).secrets)
 }
 
 /// Strictly decrypt and load all named connector secrets, surfacing AEAD
@@ -1433,12 +1431,12 @@ pub fn get_connector_secret_map(person_data_dir: &Path) -> BTreeMap<String, Stri
 pub fn get_connector_secret_map_result(
     person_data_dir: &Path,
 ) -> Result<BTreeMap<String, String>, String> {
-    with_connectors_lock(|| Ok(ConnectorSecretsStore::load_result_unlocked(person_data_dir)?.secrets))
+    with_connectors_lock(person_data_dir, || Ok(ConnectorSecretsStore::load_result_unlocked(person_data_dir)?.secrets))
 }
 
 /// Strictly decrypt and load the full connector secrets store.
 pub fn load_connector_secrets(person_data_dir: &Path) -> Result<ConnectorSecretsStore, String> {
-    with_connectors_lock(|| ConnectorSecretsStore::load_result_unlocked(person_data_dir))
+    with_connectors_lock(person_data_dir, || ConnectorSecretsStore::load_result_unlocked(person_data_dir))
 }
 
 /// Store one or more named secrets in the encrypted connector secret vault.
@@ -1450,7 +1448,7 @@ pub fn store_connector_secrets(
         return Ok(());
     }
     let now_ms = records::now_millis();
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let mut secrets = ConnectorSecretsStore::load_result_unlocked(person_data_dir)?;
         for (k, v) in entries {
             if !is_valid_secret_key(k) {
@@ -1513,7 +1511,7 @@ pub fn redact_with_store(text: &str, secrets: &ConnectorSecretsStore) -> String 
 }
 
 pub fn redact_for_person(person_data_dir: &Path, text: &str) -> String {
-    let secrets = with_connectors_lock(|| ConnectorSecretsStore::load_unlocked(person_data_dir));
+    let secrets = with_connectors_lock(person_data_dir, || ConnectorSecretsStore::load_unlocked(person_data_dir));
     redact_with_store(text, &secrets)
 }
 
@@ -1564,7 +1562,7 @@ fn mint_webhook_secrets(now_ms: u64) -> WebhookSecretEntry {
 }
 
 pub fn list_connectors_json(person_data_dir: &Path, policy: &WorkspacePolicy) -> Value {
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let store = ConnectorsStore::load_unlocked(person_data_dir);
         let secrets = ConnectorSecretsStore::load_unlocked(person_data_dir);
         let triggers: Vec<Value> = store
@@ -1932,7 +1930,7 @@ pub fn create_trigger(
             created_ms: now_ms,
             updated_ms: now_ms,
         };
-        with_connectors_lock(|| {
+        with_connectors_lock(person_data_dir, || {
             let mut store = ConnectorsStore::load_unlocked(person_data_dir);
             let mut secrets = ConnectorSecretsStore::load_result_unlocked(person_data_dir)
                 .map_err(|e| (500, e))?;
@@ -1995,7 +1993,7 @@ pub fn create_trigger(
             created_ms: now_ms,
             updated_ms: now_ms,
         };
-        with_connectors_lock(|| {
+        with_connectors_lock(person_data_dir, || {
             let mut store = ConnectorsStore::load_unlocked(person_data_dir);
             let mut secrets = ConnectorSecretsStore::load_result_unlocked(person_data_dir)
                 .map_err(|e| (500, e))?;
@@ -2054,7 +2052,7 @@ pub fn create_trigger(
             created_ms: now_ms,
             updated_ms: now_ms,
         };
-        with_connectors_lock(|| {
+        with_connectors_lock(person_data_dir, || {
             let mut store = ConnectorsStore::load_unlocked(person_data_dir);
             store.triggers.push(rule.clone());
             store.save_unlocked(person_data_dir).map_err(|e| (500, e))?;
@@ -2069,7 +2067,7 @@ pub fn rotate_webhook_secret(
     person_data_dir: &Path,
     trigger_id: &str,
 ) -> Result<Value, (u16, String)> {
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let mut store = ConnectorsStore::load_unlocked(person_data_dir);
         let Some(trg) = store.triggers.iter_mut().find(|t| t.id == trigger_id) else {
             return Err((404, "trigger not found".to_string()));
@@ -2135,7 +2133,7 @@ fn mail_host(address: &str) -> Option<&'static str> {
 }
 
 fn email_trigger(person_data_dir: &Path) -> Option<TriggerRule> {
-    with_connectors_lock(|| ConnectorsStore::load_unlocked(person_data_dir).triggers)
+    with_connectors_lock(person_data_dir, || ConnectorsStore::load_unlocked(person_data_dir).triggers)
         .into_iter()
         .find(|t| t.name == EMAIL_TRIGGER && t.kind == "imap_poll")
 }
@@ -2221,7 +2219,7 @@ pub fn disconnect_email(person_data_dir: &Path) -> Result<(), String> {
         delete_trigger(person_data_dir, &t.id)?;
     }
     delete_outbound_connector(person_data_dir, EMAIL_SEND_ID)?;
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let mut secrets = ConnectorSecretsStore::load_result_unlocked(person_data_dir)?;
         secrets.secrets.remove(EMAIL_USER_KEY);
         secrets.secrets.remove(EMAIL_PASS_KEY);
@@ -2230,7 +2228,7 @@ pub fn disconnect_email(person_data_dir: &Path) -> Result<(), String> {
 }
 
 pub fn delete_trigger(person_data_dir: &Path, trigger_id: &str) -> Result<bool, String> {
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let mut store = ConnectorsStore::load_unlocked(person_data_dir);
         let before = store.triggers.len();
         store.triggers.retain(|t| t.id != trigger_id);
@@ -2424,7 +2422,7 @@ pub fn upsert_outbound_connector(
     let require_approval = body["require_approval"].as_bool().unwrap_or(true);
     let enabled = body["enabled"].as_bool().unwrap_or(true);
 
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let mut store = ConnectorsStore::load_unlocked(person_data_dir);
         let mut secrets = ConnectorSecretsStore::load_result_unlocked(person_data_dir)
             .map_err(|e| (500, e))?;
@@ -2520,7 +2518,7 @@ pub fn upsert_outbound_connector(
 }
 
 pub fn delete_outbound_connector(person_data_dir: &Path, id: &str) -> Result<bool, String> {
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let mut store = ConnectorsStore::load_unlocked(person_data_dir);
         let before = store.outbound.len();
         store.outbound.retain(|c| c.id != id);
@@ -2663,7 +2661,7 @@ pub fn verify_and_ingest_webhook_with_meta(
     }
 
     let (trigger_id, trigger_name, routine_id, target_kind, wh_secret) =
-        with_connectors_lock(|| {
+        with_connectors_lock(&cfg.data_dir, || {
             let store = ConnectorsStore::load_unlocked(&cfg.data_dir);
             let secrets = ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir)
                 .map_err(|e| (500, e))?;
@@ -2773,7 +2771,7 @@ pub fn verify_and_ingest_webhook_with_meta(
     atomic_write_bytes(&full, &envelope_bytes)
         .map_err(|e| (500, format!("write webhook inbox file: {e}")))?;
 
-    with_connectors_lock(|| {
+    with_connectors_lock(&cfg.data_dir, || {
         let mut store = ConnectorsStore::load_unlocked(&cfg.data_dir);
         if let Some(trg) = store.triggers.iter_mut().find(|t| t.id == trigger_id) {
             trg.trigger_count = trg.trigger_count.saturating_add(1);
@@ -2918,7 +2916,7 @@ pub fn poll_folder_watch_once(
     root_data_dir: &Path,
     poll_state: &mut FolderWatchPollState,
 ) -> Vec<FolderIngestEvent> {
-    let triggers: Vec<TriggerRule> = with_connectors_lock(|| {
+    let triggers: Vec<TriggerRule> = with_connectors_lock(&cfg.data_dir, || {
         ConnectorsStore::load_unlocked(&cfg.data_dir)
             .triggers
             .into_iter()
@@ -2998,7 +2996,7 @@ pub fn poll_folder_watch_once(
             let now_ms = records::now_millis();
             let safe_name = sanitize_intake_filename(&fname);
 
-            let maybe_ingested: Result<Option<String>, String> = with_connectors_lock(|| {
+            let maybe_ingested: Result<Option<String>, String> = with_connectors_lock(&cfg.data_dir, || {
                 let mut store = ConnectorsStore::load_unlocked(&cfg.data_dir);
                 if store.intake_manifest.iter().any(|m| m.sha256 == sha) {
                     return Ok(None);
@@ -3157,7 +3155,7 @@ pub fn force_refresh_oauth_token(
     person_data_dir: &Path,
     connector_id: &str,
 ) -> Result<Option<String>, String> {
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let mut store = ConnectorsStore::load_unlocked(person_data_dir);
         if let Some(c) = store.outbound.iter_mut().find(|c| c.id == connector_id) {
             if let Some(oc) = c.oauth_config.as_mut() {
@@ -3177,7 +3175,7 @@ pub fn ensure_fresh_oauth_token(
     connector_id: &str,
 ) -> Result<Option<String>, String> {
     let now_ms = records::now_millis();
-    let (oauth, refresh_token, client_secret, existing_token) = with_connectors_lock(|| {
+    let (oauth, refresh_token, client_secret, existing_token) = with_connectors_lock(person_data_dir, || {
         let store = ConnectorsStore::load_unlocked(person_data_dir);
         let secrets = ConnectorSecretsStore::load_result_unlocked(person_data_dir)?;
         let Some(conn) = store.outbound.iter().find(|c| c.id == connector_id) else {
@@ -3241,7 +3239,7 @@ pub fn ensure_fresh_oauth_token(
         oauth_extras.push(ex.clone());
     }
     let redact_oauth_err = |msg: String| -> String {
-        let store_snap = with_connectors_lock(|| ConnectorSecretsStore::load_unlocked(person_data_dir));
+        let store_snap = with_connectors_lock(person_data_dir, || ConnectorSecretsStore::load_unlocked(person_data_dir));
         redact_with_store_extra(&msg, &store_snap, &oauth_extras)
     };
 
@@ -3291,7 +3289,7 @@ pub fn ensure_fresh_oauth_token(
         reg_secrets.push(rt.clone());
     }
 
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let mut secrets = ConnectorSecretsStore::load_result_unlocked(person_data_dir)?;
         secrets
             .secrets
@@ -3339,7 +3337,7 @@ fn execute_http_delivery(
     let payload_sha256 = tripwire::sha256_hex(&payload_bytes);
     let now_ms = records::now_millis();
     let del_id = format!("del-{now_ms}-{}", next_seq());
-    let mut secrets = with_connectors_lock(|| ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
+    let mut secrets = with_connectors_lock(&cfg.data_dir, || ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
     let safe_url = redact_with_store(&redact_url_userinfo(&connector.url), &secrets);
 
     if policy.block_outbound_fetch || policy.profile == "air_gapped" {
@@ -3427,7 +3425,7 @@ fn execute_http_delivery(
             record_delivery_log(&cfg.data_dir, &connector.id, log);
             return Err(safe_err);
         }
-        secrets = with_connectors_lock(|| ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
+        secrets = with_connectors_lock(&cfg.data_dir, || ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
     }
 
     // Substitute {{secret:key}} strictly inside Rust host code AFTER tripwire checks.
@@ -3481,7 +3479,7 @@ fn execute_http_delivery(
             && force_refresh_oauth_token(&cfg.data_dir, &connector.id).is_ok()
         {
             if let Ok(fresh_secrets) =
-                with_connectors_lock(|| ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))
+                with_connectors_lock(&cfg.data_dir, || ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))
             {
                 if let Ok(fresh_headers) =
                     substitute_header_secrets(&connector.headers_template, &fresh_secrets)
@@ -4057,7 +4055,7 @@ pub fn execute_smtp_delivery(
     let now_ms = records::now_millis();
     let seq = next_seq();
     let del_id = format!("del-{now_ms}-{seq}");
-    let mut secrets = with_connectors_lock(|| ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
+    let mut secrets = with_connectors_lock(&cfg.data_dir, || ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
     let safe_url = redact_with_store(&redact_url_userinfo(&connector.url), &secrets);
 
     let Some(smtp) = &connector.smtp_config else {
@@ -4177,7 +4175,7 @@ pub fn execute_smtp_delivery(
         if let Err(e) = ensure_fresh_oauth_token(&cfg.data_dir, &connector.id) {
             return Err(record_fail("error", e, &secrets));
         }
-        secrets = with_connectors_lock(|| ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
+        secrets = with_connectors_lock(&cfg.data_dir, || ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
     }
 
     let username = match resolve_smtp_secret(&smtp.username_secret_key, &secrets) {
@@ -4646,7 +4644,7 @@ fn poll_one_imap_trigger(cfg: &Config, trg: &TriggerRule) -> Result<Vec<ImapInge
     validate_plain_loopback_security(&cfg.data_dir, &imap.host, &imap.security, "IMAP")?;
     tripwire::check_egress_host_for(&cfg.data_dir, &imap.host, imap.port, "connector")?;
 
-    let secrets = with_connectors_lock(|| ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
+    let secrets = with_connectors_lock(&cfg.data_dir, || ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
     let username = resolve_smtp_secret(&imap.username_secret_key, &secrets)?;
     let password = resolve_smtp_secret(&imap.password_secret_key, &secrets)?;
     let mut imap_extras: Vec<String> = Vec::new();
@@ -4767,7 +4765,7 @@ fn poll_one_imap_trigger(cfg: &Config, trg: &TriggerRule) -> Result<Vec<ImapInge
                 }
             }
 
-            let already_ingested = with_connectors_lock(|| {
+            let already_ingested = with_connectors_lock(&cfg.data_dir, || {
                 ConnectorsStore::load_unlocked(&cfg.data_dir)
                     .intake_manifest
                     .iter()
@@ -4828,7 +4826,7 @@ fn poll_one_imap_trigger(cfg: &Config, trg: &TriggerRule) -> Result<Vec<ImapInge
                 }
             }
 
-            with_connectors_lock(|| {
+            with_connectors_lock(&cfg.data_dir, || {
                 let mut store = ConnectorsStore::load_unlocked(&cfg.data_dir);
                 store.push_manifest(IntakeManifestEntry {
                     sha256: raw_sha.clone(),
@@ -4885,7 +4883,7 @@ pub fn poll_imap_once(cfg: &Config, poll_state: &mut ImapPollState) -> Vec<ImapI
     if policy.block_outbound_fetch || policy.profile == "air_gapped" {
         return Vec::new();
     }
-    let triggers: Vec<TriggerRule> = with_connectors_lock(|| {
+    let triggers: Vec<TriggerRule> = with_connectors_lock(&cfg.data_dir, || {
         ConnectorsStore::load_unlocked(&cfg.data_dir)
             .triggers
             .into_iter()
@@ -4924,7 +4922,7 @@ pub fn poll_imap_trigger_now(
     if policy.block_outbound_fetch || policy.profile == "air_gapped" {
         return Err("blocked by Air-Gapped workspace policy: IMAP polling is disabled".to_string());
     }
-    let trg = with_connectors_lock(|| {
+    let trg = with_connectors_lock(&cfg.data_dir, || {
         ConnectorsStore::load_unlocked(&cfg.data_dir)
             .triggers
             .into_iter()
@@ -4935,7 +4933,7 @@ pub fn poll_imap_trigger_now(
 }
 
 fn record_delivery_log(person_data_dir: &Path, connector_id: &str, log: DeliveryLog) {
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         let mut store = ConnectorsStore::load_unlocked(person_data_dir);
         if let Some(c) = store.outbound.iter_mut().find(|c| c.id == connector_id) {
             c.last_delivery_ms = Some(log.ts_ms);
@@ -4948,7 +4946,7 @@ fn record_delivery_log(person_data_dir: &Path, connector_id: &str, log: Delivery
 }
 
 fn load_connector(person_data_dir: &Path, connector_id: &str) -> Result<OutboundConnector, String> {
-    with_connectors_lock(|| {
+    with_connectors_lock(person_data_dir, || {
         ConnectorsStore::load_unlocked(person_data_dir)
             .outbound
             .into_iter()
@@ -5030,7 +5028,7 @@ fn invoke_connector_as(
         return Err(format!("connector '{}' is disabled", connector.name));
     }
     let policy = crate::load_workspace_policy(&cfg.data_dir);
-    let secrets = with_connectors_lock(|| ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
+    let secrets = with_connectors_lock(&cfg.data_dir, || ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))?;
     let safe_url = redact_with_store(&connector.url, &secrets);
     let payload_bytes = build_delivery_payload_bytes(payload);
     let payload_sha256 = tripwire::sha256_hex(&payload_bytes);
@@ -5246,7 +5244,7 @@ pub fn test_outbound_connector(
             } else {
                 502
             };
-            let latest = with_connectors_lock(|| {
+            let latest = with_connectors_lock(&cfg.data_dir, || {
                 ConnectorsStore::load_unlocked(&cfg.data_dir)
                     .delivery_log
                     .into_iter()
@@ -5302,7 +5300,7 @@ fn existing_settled_delivery_outcome(data_dir: &Path, decision_id: &str) -> Opti
     if decision_id.is_empty() {
         return None;
     }
-    with_connectors_lock(|| {
+    with_connectors_lock(data_dir, || {
         let store = ConnectorsStore::load_unlocked(data_dir);
         store
             .delivery_log
@@ -5446,11 +5444,10 @@ pub const OUTBOUND_WEBHOOK_EVENTS: [&str; 7] = [
     "quality_bar.accepted",
 ];
 
-static WEBHOOK_SUB_LOCK: Mutex<()> = Mutex::new(());
 static WEBHOOK_DELIVERY_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn with_webhook_sub_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = WEBHOOK_SUB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+fn with_webhook_sub_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(webhook_subscriptions_path(root_data_dir));
     f()
 }
 
@@ -5549,7 +5546,7 @@ fn save_webhook_subs_unlocked(
 }
 
 pub fn list_webhook_subscriptions(root_data_dir: &Path) -> Vec<OutboundWebhookSubscription> {
-    with_webhook_sub_lock(|| load_webhook_subs_unlocked(root_data_dir))
+    with_webhook_sub_lock(root_data_dir, || load_webhook_subs_unlocked(root_data_dir))
 }
 
 pub fn create_webhook_subscription(
@@ -5631,7 +5628,7 @@ pub fn create_webhook_subscription(
         created_ms,
     };
 
-    with_webhook_sub_lock(|| {
+    with_webhook_sub_lock(root_data_dir, || {
         let mut subs = load_webhook_subs_unlocked(root_data_dir);
         subs.push(sub.clone());
         save_webhook_subs_unlocked(root_data_dir, &subs).map_err(|e| (500, e))?;
@@ -5644,7 +5641,7 @@ pub fn delete_webhook_subscription(root_data_dir: &Path, id: &str) -> Result<boo
     if target.is_empty() {
         return Err("subscription id is required".to_string());
     }
-    let removed = with_webhook_sub_lock(|| -> Result<Option<OutboundWebhookSubscription>, String> {
+    let removed = with_webhook_sub_lock(root_data_dir, || -> Result<Option<OutboundWebhookSubscription>, String> {
         let mut subs = load_webhook_subs_unlocked(root_data_dir);
         let Some(pos) = subs.iter().position(|s| s.id == target) else {
             return Ok(None);
@@ -5667,7 +5664,7 @@ pub fn delete_webhook_subscription(root_data_dir: &Path, id: &str) -> Result<boo
 /// Checks Tripwire SSRF egress guards, signs the raw JSON body with HMAC-SHA256
 /// (`X-Ergon-Signature: sha256=<hex>`), and delivers with a bounded 3s timeout.
 pub fn dispatch_event_webhooks(root_data_dir: &Path, event_name: &str, payload: Value) {
-    let subs: Vec<OutboundWebhookSubscription> = with_webhook_sub_lock(|| {
+    let subs: Vec<OutboundWebhookSubscription> = with_webhook_sub_lock(root_data_dir, || {
         load_webhook_subs_unlocked(root_data_dir)
             .into_iter()
             .filter(|s| s.events.iter().any(|e| e == "*" || e == event_name))
