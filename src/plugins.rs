@@ -960,7 +960,7 @@ pub fn execute_plugin_action(
         );
         return Ok((
             format!(
-                "parked for your person's approval (decision {decision_id}): {} · {} requires Approve/Deny before external execution.",
+                "parked for your person's approval (decision {decision_id}): {} · {} waits for their yes on the card here in this chat.",
                 spec.name, act_spec.label
             ),
             resolved_mode,
