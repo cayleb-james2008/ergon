@@ -30,6 +30,7 @@ pub mod backup;
 pub mod baseline;
 pub mod cli_anything;
 pub mod company_db;
+pub mod company_map;
 pub mod connections;
 pub mod connectors;
 pub mod context_synthesis;
@@ -1871,7 +1872,7 @@ fn decision_id_in(text: &str) -> &str {
 }
 
 fn offers_a_decision(tool: &str, result_text: &str) -> bool {
-    tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
+    tool == "flag_decision" || tool == "request_it_change" || tool == "map_company" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
 
 /// A "what/why/how...?" asked of the agent that only looked things up: an answer, not work done for the person.
@@ -2362,6 +2363,7 @@ fn system_prompt_for_session(
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
         admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|provider|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"of\": \"chat|mail|files\", \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user; this is how erasing is done, so file it straight away, the checklist is where your person confirms), set how many days chat, mail copies or files are kept for everyone (retention: of chat|mail|files, days, 0 keeps all), record that data training is off in the AI provider's account, which is how Box Health's privacy check turns green (provider kind, nothing else needed), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- map_company {\"domain\": \"optional: how the company's own mail addresses end, e.g. acme.com\"} — administrators only. Draw the company's first picture from the mail, calendar and company files already brought in (read-only): who works there and what each does, clients and suppliers, tools in use, jobs that come round again. Call it when they ask to set up, map or get to know the company, or once the first mail and calendar are in (import_records, or a saved source of kind outlook or outlook_calendar). One card asks for their yes; nothing is sent or changed before it.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
@@ -2428,7 +2430,7 @@ fn system_prompt_for_session(
          {software_charter}\
          - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
-         - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson (for the company) or update_memory (for this person).\n\
+         - Recall First: Check memory_recall and browse_library before reinventing solutions; save verified discoveries with update_memory (scope \"company\" to help colleagues, otherwise for this person).\n\
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via browse_library (item_id) -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
@@ -2471,7 +2473,7 @@ fn system_prompt_for_session(
         prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     }
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !comp_s.is_empty() {
-        comp_s = "\n\n         [Company shared memory folded — call read_company_memory to inspect]".to_string();
+        comp_s = "\n\n         [Company shared memory folded — look it up with memory_recall]".to_string();
         prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     }
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES {
@@ -3299,6 +3301,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "audit_contract" => "Reviewing contract clauses".to_string(),
         "triage_inbox" => "Triaging incoming items".to_string(),
         "clean_dataset" => "Cleaning and normalizing dataset".to_string(),
+        "growth_loop" => "Working through your ideas".to_string(),
         "compare_documents" => "Comparing document changes".to_string(),
         "draft_brief" => "Drafting brief from sources".to_string(),
         "extract_tables" => "Extracting structured table".to_string(),
@@ -3357,6 +3360,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "suggest_improvement" => "Suggesting an improvement to Ergon".to_string(),
         "publish_website" => "Asking to publish the website".to_string(),
         "request_it_change" => "Preparing a people change for approval".to_string(),
+        "map_company" => "Reading the mail, calendar and files to map the company".to_string(),
         "manage_box" => "Working on the company box".to_string(),
         "add_my_phone" => "Adding your phone to the company network".to_string(),
         "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
@@ -4221,6 +4225,7 @@ fn run_loop(
         };
         let mut args = reply["args"].clone();
         tools::strip_server_keys(&mut args);
+        let tool = tool_registry::route(tool, &mut args);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -4612,7 +4617,7 @@ fn run_loop(
             let mut risk_tier = risk_tier;
             // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
             let mut yes_label = String::new();
-            if tool == "request_it_change" {
+            if tool == "request_it_change" || tool == "map_company" {
                 if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
                     // A change that cannot be undone (an erase) shows the "Big step" mark, as the Today card does.
                     if d["hold"] == true || d["payload"]["hold"] == true {
@@ -5492,7 +5497,7 @@ fn run_agent_inner(
             system.push_str(&format!("\n\n         HELPERS IN THE SHARED LIBRARY, use one as profile when it fits the part: {}", helpers.join("; ")));
         }
         system.push_str(&format!(
-            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan only if the goal needs it (a direct task needs no plan), then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Leave workspace out so helpers write into the person's own files, and use swarm helpers (not spawn_sub_session) for goals. Follow with swarm_wait (it returns when a helper reports, or after a short wait; then read_board) , check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
+            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan only if the goal needs it (a direct task needs no plan), then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Leave workspace out so helpers write into the person's own files, and use swarm helpers for goals. Follow with swarm_wait (it returns when a helper reports, or after a short wait; then read_board) , check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
         ));
     }
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {

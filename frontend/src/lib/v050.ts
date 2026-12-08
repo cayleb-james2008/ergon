@@ -226,6 +226,8 @@ export type SwarmMember = {
   last_post_seq: number;
   current_tool?: string;
   current_target?: string;
+  /** Why its last turn failed; cleared by its next good one. */
+  last_error?: string;
 };
 
 export type SwarmBoardMessage = {
