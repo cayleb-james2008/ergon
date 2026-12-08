@@ -200,7 +200,7 @@ fi
 mkdir -p "$PROXY/offnet" "$PROXY/dynamic"
 cat > "$PROXY/offnet/index.html" <<HTML
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ergon: join the company network</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#f6f7f9;color:#13151a}main{max-width:30rem;margin:8vh auto 0;background:#fff;border:1px solid #e3e5ea;border-radius:14px;padding:22px}h1{font-size:20px;font-weight:500;margin:0 0 6px}p,li{color:#4f5668;margin:6px 0}code{background:#eef0f4;border-radius:6px;padding:1px 6px;color:#13151a}</style></head>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#f6f7f9;color:#13151a}main{max-width:30rem;margin:8vh auto 0;background:#fff;border:1px solid #e3e5ea;border-radius:14px;padding:22px}h1{font-size:20px;font-weight:500;margin:0 0 6px}p,li{color:#4f5668;margin:6px 0}code{background:#eef0f4;border-radius:6px;padding:1px 6px;color:#13151a;overflow-wrap:anywhere}</style></head>
 <body><main><h1>This phone is not on the company network yet</h1>
 <p>Ergon is private to your company, so a phone has to join the company network first. It takes a minute, once.</p>
 <ol><li>Install the <b>Tailscale</b> app on this phone.</li>
@@ -208,13 +208,17 @@ cat > "$PROXY/offnet/index.html" <<HTML
 <li>Ask your administrator to approve the phone (or, on your computer, ask Ergon: &ldquo;add my phone&rdquo;).</li>
 <li>Scan the code again.</li></ol></main></body></html>
 HTML
-OFFNET_MW="" OFFNET_MW_YML="" OFFNET_SVC_YML=""
+OFFNET_MW="" OFFNET_REJECT="" OFFNET_MW_YML="" OFFNET_SVC_YML=""
 docker rm -f ergon-offnet >/dev/null 2>&1 || true
 if docker run -d --name ergon-offnet --restart unless-stopped --network coolify -v "$PROXY/offnet:/www:ro" busybox:stable httpd -f -p 80 -h /www >/dev/null 2>&1; then
+  # The refusal is sent as 418 so only it is replaced by the page (Ergon's own 403 answers pass through), then shown as 403.
   OFFNET_MW="offnet-page, "
+  OFFNET_REJECT='        rejectStatusCode: 418'
   OFFNET_MW_YML='    offnet-page:
       errors:
-        status: ["403"]
+        status: ["418"]
+        statusRewrites:
+          "418": 403
         service: offnet
         query: "/"'
   OFFNET_SVC_YML='  services:
@@ -230,6 +234,7 @@ http:
     tailnet-ips:
       ipAllowList:
         sourceRange: ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+$OFFNET_REJECT
     tailnet-only:
       chain:
         middlewares: [${OFFNET_MW}tailnet-ips]
