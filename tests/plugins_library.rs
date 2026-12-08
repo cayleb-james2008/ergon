@@ -382,3 +382,15 @@ fn a_reply_draft_says_where_it_is_and_keeps_earlier_drafts() {
     // No words, no draft: it used to save a placeholder and call it done.
     assert!(draft(json!({"to": "pat@example.com", "body_file": "reply.md"})).is_err());
 }
+
+/// Seen on the demo laptop: three sends queued through Gmail at an Outlook company, none of which
+/// could ever go out. A yes that cannot send anything is not asked for.
+#[test]
+fn the_agent_is_not_handed_a_yes_that_could_send_nothing() {
+    let t = PluginTestDir::new("no-dead-yes");
+    let args = json!({"plugin_id": "google-gmail", "action": "send_mail", "args": {"to": "pat@example.com", "subject": "Hi", "body": "x"}});
+    let ctx = ergon_rs::ToolCtx { library: Default::default(), root_data_dir: t.cfg.data_dir.clone(), person_id: "default".into() };
+    let why = ergon_rs::execute_tool_full(&t.cfg, &ctx, "run_plugin_action", &args).unwrap_err();
+    assert!(why.contains("nothing was queued") && why.contains("draft_reply"), "{why}");
+    assert!(ergon_rs::records::load_decisions(&t.cfg.data_dir).is_empty());
+}

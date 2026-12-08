@@ -1093,8 +1093,23 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     for e in sig.iter().filter(|e| s(e, "kind") == "update_held" && e["ts"].as_u64().unwrap_or(0) >= week) {
         lines.push(format!("Held back before installing: {}.", s(e, "note").trim_end_matches('.')));
     }
-    for (k, n) in friction.iter().take(5) {
+    // What people reported reads as filed; what the machine noticed about itself is counted in plain words, never as tool names.
+    for (k, n) in friction.iter().filter(|(k, _)| k.starts_with("friction") || k.starts_with("bug")).take(5) {
         lines.push(format!("Still rough: {k} ({n} times)."));
+    }
+    let count_of = |kinds: &[&str]| friction.iter().filter(|(k, _)| k.split(':').next().is_some_and(|kind| kinds.contains(&kind))).map(|(_, n)| n).sum::<usize>();
+    let noticed: Vec<String> = [
+        (count_of(&["error"]), "step failed", "steps failed"),
+        (count_of(&["garbled"]), "AI answer had to be asked for again", "AI answers had to be asked for again"),
+        (count_of(&["retry", "abandoned"]), "request was stopped or asked again", "requests were stopped or asked again"),
+        (count_of(&["slow"]), "step was slow", "steps were slow"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+    .collect();
+    if !noticed.is_empty() {
+        lines.push(format!("Along the way: {}.", noticed.join(", ")));
     }
     lines.extend(writers::line(root));
     let (made, passed, kept) = crate::self_improve::fixer_record(&root.data_dir);

@@ -270,6 +270,19 @@ await reset();
       return { pass: counts.every((c) => c >= 1), detail: JSON.stringify(counts) };
     });
 
+    await step("New chat puts the cursor in the message box, and an empty one is not made twice", async () => {
+      const named = p.getByRole("button", { name: "New chat", exact: true });
+      await named.last().click();
+      await p.waitForFunction(() => document.activeElement?.id === "composer-input", null, { timeout: 5000 }).catch(() => {});
+      const at = await p.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
+      const rows = await named.count();
+      await named.last().click();
+      await p.waitForTimeout(1500);
+      const again = await named.count();
+      await p.getByRole("button", { name: /^Main chat/ }).first().click().catch(() => {});
+      return { pass: at === "composer-input" && again === rows, detail: `cursor in ${at}, chats ${rows} then ${again}` };
+    });
+
     await step("share form refuses an unreviewed workflow, then posts and confirms", async () => {
       await p.getByRole("button", { name: "Share with team", exact: true }).first().click();
       await p.waitForTimeout(400);

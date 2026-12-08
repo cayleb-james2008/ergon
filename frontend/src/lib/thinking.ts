@@ -19,3 +19,14 @@ export function thinkingLine(raw: string): string {
   }
   return "";
 }
+
+/** Steps that say the same thing in a row become the newest of them, with how many there were. */
+export function collapseRepeats<T extends { text: string }>(steps: T[]): (T & { times: number })[] {
+  const out: (T & { times: number })[] = [];
+  for (const step of steps) {
+    const last = out[out.length - 1];
+    if (last && last.text === step.text) out[out.length - 1] = { ...step, times: last.times + 1 };
+    else out.push({ ...step, times: 1 });
+  }
+  return out;
+}

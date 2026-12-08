@@ -1645,6 +1645,20 @@ impl Store {
         );
     }
 
+    /// "Stopped." goes with the request that was stopped, even when the next one is already in the chat
+    /// by the time the run (started at `began_ms`) notices.
+    pub fn note_stopped(&mut self, thread_id: &str, began_ms: u64) {
+        self.push(thread_id, "step", "Stopped.");
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            if let Some(next) = t.messages.iter().position(|m| m.role == "user" && m.ts_ms > began_ms) {
+                if let Some(note) = t.messages.pop() {
+                    t.messages.insert(next, note);
+                    self.save();
+                }
+            }
+        }
+    }
+
     /// Record words the person typed or said themself.
     pub fn push_typed(&mut self, thread_id: &str, content: &str) {
         self.push(thread_id, "user", content);
@@ -1791,7 +1805,7 @@ impl Store {
         let Some(t) = self.threads.iter().find(|t| t.id == thread_id) else {
             return Vec::new();
         };
-        let stopped = |i: usize| t.messages.get(i + 1).is_some_and(|n| n.role == "step" && n.content == "Stopped.");
+        let stopped = |i: usize| t.messages[i + 1..].iter().take_while(|n| n.role == "step").any(|n| n.content == "Stopped.");
         let turns: Vec<(&ChatMessage, bool)> = t
             .messages
             .iter()
@@ -2399,7 +2413,7 @@ fn system_prompt_for_session(
     } else if !connectors::mail_send_enabled() {
         "\nSending from Ergon is switched off for this company, so nothing can go out from here: call an email you write a draft for them to send from their own mail, and never ask for a yes to send it."
     } else {
-        "\nWhen they ask you to reply, send or tell someone by email, call use_app {\"app\": \"email\", \"action\": \"send_mail\", \"args\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}} with the whole message: it goes from their own mailbox, whichever kind this company has, and is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
+        "\nWhen they ask you to reply, send or tell someone by email, call use_app {\"app\": \"email\", \"action\": \"send_mail\", \"args\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}} with the whole message: it goes from their own mailbox, whichever kind this company has, and is held until they press \"Yes, go ahead\" on the card here in this chat, so tell them the card here is waiting for their yes. Only draft without sending when they ask for a draft. On a summary card, waiting or sent goes only in \"status\", which updates after their answer, never in \"summary\"."
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
@@ -4666,6 +4680,12 @@ fn run_loop(
                     }
                 }
             }
+            // A new tool's result is a note to the agent; the person reads what the offer on Today says.
+            if tool == "build_tool" {
+                if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    question = format!("{}\n{}", d["summary"].as_str().unwrap_or(""), d["detail"].as_str().unwrap_or(""));
+                }
+            }
             // Plain rows for a web app are told apart by their own values and answered together (see `approval_groups`).
             let held = (tool == "invoke_connector")
                 .then(|| records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())))
@@ -4947,16 +4967,34 @@ fn run_loop(
         }
     }
     improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[last_tool.as_str()]);
-    Err(format!(
-        "I worked on this for {} steps without finishing. What I have so far is saved. Ask me to carry on, or give me one part of it at a time.",
-        if *budget >= total_budget_cap { total_budget_cap } else { step_cap }
-    ))
+    Err(out_of_steps(if *budget >= total_budget_cap { total_budget_cap } else { step_cap }, &ledger.written))
+}
+
+/// " Saved so far: a.md, b.csv." so a run that ends early says where its work is, or nothing.
+fn saved_so_far(written: &[String]) -> String {
+    if written.is_empty() { String::new() } else { format!(" Saved so far: {}.", written.join(", ")) }
+}
+
+fn out_of_steps(steps: usize, written: &[String]) -> String {
+    let saved = saved_so_far(written);
+    let saved = if saved.is_empty() { " What I have so far is saved." } else { &saved };
+    format!("I worked on this for {steps} steps without finishing.{saved} Ask me to carry on, or give me one part of it at a time.")
+}
+
+#[cfg(test)]
+mod out_of_steps_tests {
+    #[test]
+    fn the_step_limit_message_names_what_was_saved() {
+        let said = super::out_of_steps(48, &["drafts.md".into(), "list.csv".into()]);
+        assert!(said.contains("48 steps without finishing. Saved so far: drafts.md, list.csv."), "{said}");
+        assert!(super::out_of_steps(8, &[]).contains("without finishing. What I have so far is saved."));
+    }
 }
 
 /// What the person reads when a run is ended for repeating itself: what was tried, what came back, and a question.
 fn stuck_reply(tool: &str, args: &Value, ok: bool, result_text: &str, times: usize, written: &[String]) -> String {
     let step = build_friendly_thought_text(tool, args, None);
-    let saved = if written.is_empty() { String::new() } else { format!(" Saved so far: {}.", written.join(", ")) };
+    let saved = saved_so_far(written);
     if ok {
         return format!("{STUCK_PREFIX} {step} gave the same answer {times} times.{saved} Can you tell me where else to look, or should I check again later?");
     }
@@ -6380,6 +6418,22 @@ mod v010_hardening_tests {
         for (role, text) in [("user", "make a warehouse plan"), ("step", "Stopped."), ("user", "what is 12 times 14")] {
             store.push(tid, role, text);
         }
+        let h = store.history_json(tid);
+        assert!(h[0]["content"].as_str().unwrap().contains("pressed Stop"), "{h:?}");
+        assert_eq!(h[1]["content"], "what is 12 times 14");
+    }
+
+    #[test]
+    fn a_late_stop_note_still_belongs_to_the_stopped_request() {
+        let mut store = Store::default();
+        let tid = store.create_thread();
+        let tid = tid.as_str();
+        store.push(tid, "user", "make a warehouse plan");
+        store.push(tid, "step", "Tool: read_file");
+        let began = records::now_millis();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        store.push(tid, "user", "what is 12 times 14");
+        store.note_stopped(tid, began);
         let h = store.history_json(tid);
         assert!(h[0]["content"].as_str().unwrap().contains("pressed Stop"), "{h:?}");
         assert_eq!(h[1]["content"], "what is 12 times 14");

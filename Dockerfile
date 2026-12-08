@@ -1,12 +1,21 @@
 # syntax=docker/dockerfile:1
 
+# The screens are built from frontend/ here, as the release workflow does: a release is tagged before assets/ on main
+# is rebuilt, so the committed copy can be one change behind the code.
+FROM node:22-bookworm-slim AS screens
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend ./
+RUN npm run build
+
 FROM rust:1-bookworm AS builder
 WORKDIR /src
 
-# Copy manifests and source (committed assets/ + catalog/ embed directly at compile time).
+# Copy manifests and source (the screens and catalog/ embed directly at compile time).
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
-COPY assets ./assets
+COPY --from=screens /src/assets ./assets
 COPY catalog ./catalog
 
 RUN cargo build --release --locked --bin ergon && strip /src/target/release/ergon
