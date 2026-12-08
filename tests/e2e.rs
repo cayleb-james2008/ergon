@@ -4144,12 +4144,15 @@ fn stop_ends_a_run_that_is_waiting_on_a_busy_model() {
     let root = test_root("stop_busy");
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let model_port = listener.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = asked.clone();
     std::thread::spawn(move || {
         use std::io::{Read, Write};
         for conn in listener.incoming().flatten() {
             let mut conn = conn;
             let mut buf = [0u8; 8192];
             let _ = conn.read(&mut buf);
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _ = conn.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy");
             // Take the rest of the request before closing: closing with part of it unread resets the connection, and the
             // run then ends as "could not reach the AI" at once instead of waiting on the busy model (as it did in CI).
@@ -4165,10 +4168,23 @@ fn stop_ends_a_run_that_is_waiting_on_a_busy_model() {
         let r = http(port, "POST", "/api/chat", Some(&json!({"thread_id": "", "message": "sort my files"}).to_string()));
         (r, t0.elapsed())
     });
-    std::thread::sleep(std::time::Duration::from_millis(2500));
-    let (st, _) = http(port, "POST", "/api/runs/active/cancel", Some("{}"));
-    assert_eq!(st, 200);
-    let ((st, body), took) = asker.join().unwrap();
+    // Press Stop once the run is registered (a loaded runner can be slow to start it), then time the end from there.
+    let mut pressed = None;
+    for _ in 0..300 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Only once the busy model has answered, so Stop lands in the wait.
+        if asked.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            continue;
+        }
+        let (st, _) = http(port, "POST", "/api/runs/active/cancel", Some("{}"));
+        if st == 200 {
+            pressed = Some(std::time::Instant::now());
+            break;
+        }
+    }
+    let pressed = pressed.expect("the run never started");
+    let ((st, body), _) = asker.join().unwrap();
+    let took = pressed.elapsed();
     assert_eq!(st, 200, "{body}");
     assert!(body.contains("\"cancelled\":true"), "{body}");
     assert!(took < std::time::Duration::from_secs(8), "took {took:?}");
