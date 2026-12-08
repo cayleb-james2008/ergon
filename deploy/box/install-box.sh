@@ -12,16 +12,18 @@
 #   --ref REF                      git tag/branch Coolify builds Ergon from (default: newest release)
 #   --cert F --key K [--ca CA]     your own wildcard certificate for *.<base> instead of Let's Encrypt (tests)
 #   --ca CA                        on its own: also trust this authority for the certificate service (tests)
+#   --refresh                      only re-apply the proxy rules and the off-network page (run daily by the box itself)
 set -euo pipefail
 { # Read to the end before running anything, so a cut-off download never runs half a script.
 
-BASE_ARG="" REF_ARG="" CERT="" KEY="" CA=""
+BASE_ARG="" REF_ARG="" CERT="" KEY="" CA="" REFRESH=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --ref|--cert|--key|--ca)
       [ $# -ge 2 ] || { echo "error: $1 needs a value" >&2; exit 2; }
       case "$1" in --ref) REF_ARG="$2" ;; --cert) CERT="$(realpath "$2")" ;; --key) KEY="$(realpath "$2")" ;; *) CA="$(realpath "$2")" ;; esac
       shift 2 ;;
+    --refresh) REFRESH=1; shift ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) BASE_ARG="$1"; shift ;;
   esac
@@ -45,8 +47,10 @@ rand() { head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c "$1"; }
 
 step "Preparing"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-apt-get update -qq
-apt-get install -y -qq curl jq openssl iptables ca-certificates >/dev/null
+if [ -z "$REFRESH" ]; then
+  apt-get update -qq
+  apt-get install -y -qq curl jq openssl iptables ca-certificates >/dev/null
+fi
 mkdir -p "$DIR/headscale"; chmod 700 "$DIR"
 if [ -f "$CONF" ]; then NEW=""; else NEW=1; fi
 touch "$CONF"; chmod 600 "$CONF"
@@ -79,6 +83,7 @@ if [ -n "$CA" ]; then
   update-ca-certificates >/dev/null
 fi
 
+core_setup() {
 # ---- 1. Coolify -------------------------------------------------------------------------------
 step "Coolify"
 if ! docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx coolify; then
@@ -180,7 +185,14 @@ hs_name() { docker ps --format '{{.Names}} {{.Image}}' | sed -n 's|^\(.*\) heads
 wait_for 300 "Headscale" bash -c 'n=$(docker ps --format "{{.Names}} {{.Image}}" | sed -n "s|^\(.*\) headscale/headscale:v0.29.7\$|\1|p" | head -1); [ -n "$n" ] && docker exec "$n" headscale users list'
 HS=$(hs_name)
 hs() { docker exec "$HS" headscale "$@"; }
+}
 
+# True when the proxy that is running really refuses addresses outside the private network.
+rules_live() {
+  docker inspect coolify-proxy --format '{{.Config.Cmd}}' | grep -q 'https.http.middlewares=tailnet-only' &&
+    [ "$(curl -sk -o /dev/null -m 10 -w '%{http_code}' --resolve "$COOLIFY_HOST:443:127.0.0.1" "https://$COOLIFY_HOST/")" = 403 ]
+}
+proxy_setup() {
 # ---- 4. Proxy: private network only, Headscale public -----------------------------------------
 step "Proxy rules"
 PROXY=/data/coolify/proxy
@@ -195,13 +207,51 @@ else
   TLS_CERTS=""
   HS_TLS='{ certResolver: letsencrypt, options: http1 }'
 fi
+# A phone that has not joined the private network is told so in plain words (still a 403), not a bare "Forbidden".
+# The page is a tiny static server; if it cannot start, the plain 403 stays and nothing else changes.
+mkdir -p "$PROXY/offnet" "$PROXY/dynamic"
+cat > "$PROXY/offnet/index.html" <<HTML
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ergon: join the company network</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#f6f7f9;color:#13151a}main{max-width:30rem;margin:8vh auto 0;background:#fff;border:1px solid #e3e5ea;border-radius:14px;padding:22px}h1{font-size:20px;font-weight:500;margin:0 0 6px}p,li{color:#4f5668;margin:6px 0}code{background:#eef0f4;border-radius:6px;padding:1px 6px;color:#13151a;overflow-wrap:anywhere}</style></head>
+<body><main><h1>This phone is not on the company network yet</h1>
+<p>Ergon is private to your company, so a phone has to join the company network first. It takes a minute, once.</p>
+<ol><li>Install the <b>Tailscale</b> app on this phone.</li>
+<li>In its settings, choose the alternate server <code>https://$HS_HOST</code>.</li>
+<li>Ask your administrator to approve the phone (or, on your computer, ask Ergon: &ldquo;add my phone&rdquo;).</li>
+<li>Scan the code again.</li></ol></main></body></html>
+HTML
+OFFNET_MW="" OFFNET_REJECT="" OFFNET_MW_YML="" OFFNET_SVC_YML=""
+docker rm -f ergon-offnet >/dev/null 2>&1 || true
+if docker run -d --name ergon-offnet --restart unless-stopped --network coolify -v "$PROXY/offnet:/www:ro" busybox:stable httpd -f -p 80 -h /www >/dev/null 2>&1; then
+  # The refusal is sent as 418 so only it is replaced by the page (Ergon's own 403 answers pass through), then shown as 403.
+  OFFNET_MW="offnet-page, "
+  OFFNET_REJECT='        rejectStatusCode: 418'
+  OFFNET_MW_YML='    offnet-page:
+      errors:
+        status: ["418"]
+        statusRewrites:
+          "418": 403
+        service: offnet
+        query: "/"'
+  OFFNET_SVC_YML='  services:
+    offnet:
+      loadBalancer:
+        servers:
+          - url: "http://ergon-offnet:80"'
+fi
 # Headscale speaks plain HTTP/1.1 behind the TCP router, so only that is offered (no HTTP/2).
 cat > "$PROXY/dynamic/ergon-box.yaml" <<YML
 http:
   middlewares:
-    tailnet-only:
+    tailnet-ips:
       ipAllowList:
         sourceRange: ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+$OFFNET_REJECT
+    tailnet-only:
+      chain:
+        middlewares: [${OFFNET_MW}tailnet-ips]
+$OFFNET_MW_YML
+$OFFNET_SVC_YML
 tcp:
   routers:
     headscale:
@@ -235,17 +285,44 @@ $n=str_replace("      - \x27--entrypoints.https.address=:443\x27\n","      - \x2
 if ($n !== $c) { \App\Actions\Proxy\SaveProxyConfiguration::run($server,$n); \App\Actions\Proxy\StartProxy::run($server,false,true,true); }' >/dev/null
   wait_for 60 "the proxy" bash -c '[ "$(docker inspect -f "{{.State.Health.Status}}" coolify-proxy)" = healthy ]'
 }
-# True when the proxy that is running really refuses addresses outside the private network.
-rules_live() {
-  docker inspect coolify-proxy --format '{{.Config.Cmd}}' | grep -q 'https.http.middlewares=tailnet-only' &&
-    [ "$(curl -sk -o /dev/null -m 10 -w '%{http_code}' --resolve "$COOLIFY_HOST:443:127.0.0.1" "https://$COOLIFY_HOST/")" = 403 ]
-}
 # Coolify's own first proxy start can still be finishing and overwrite the change, so check and repeat.
 for try in 1 2 3 4; do
   proxy_rules; sleep 10
   rules_live && break
   [ "$try" != 4 ] || die "could not add the private-network rule to Coolify's proxy"
 done
+}
+
+# ---- --refresh: only re-apply the proxy rules and the off-network page, with a way back ---------
+# Run by ergon-box-refresh.timer with the newest release's installer, so a box picks up changes to this part
+# without anyone running the whole installer again. If the result does not check out, the old files go back.
+refresh_main() {
+  [ -f "$CONF" ] && [ -n "${COOLIFY_TOKEN:-}" ] || die "this is not an installed box"
+  tinker() { docker exec coolify php artisan tinker --execute="$1" 2>&1; }
+  hs_name() { docker ps --format '{{.Names}} {{.Image}}' | sed -n 's|^\(.*\) headscale/headscale:v0.29.7$|\1|p' | head -1; }
+  HS=$(hs_name); [ -n "$HS" ] || die "Headscale is not running"
+  PROXY=/data/coolify/proxy
+  keep=$(mktemp -d)
+  [ ! -d "$PROXY/dynamic" ] || cp -a "$PROXY/dynamic" "$keep/dynamic"
+  [ ! -d "$PROXY/offnet" ] || cp -a "$PROXY/offnet" "$keep/offnet"
+  had=$(docker ps -a -q -f name='^ergon-offnet$')
+  healthy() { rules_live && [ "$(curl -sk -o /dev/null -m 10 -w '%{http_code}' --resolve "$HS_HOST:443:127.0.0.1" "https://$HS_HOST/health")" = 200 ]; }
+  if ( proxy_setup ) && healthy; then
+    echo "refresh: proxy rules and off-network page are current"
+  else
+    echo "refresh: the check failed, putting the previous files back" >&2
+    [ ! -d "$keep/dynamic" ] || cp -a "$keep/dynamic/." "$PROXY/dynamic/"
+    [ ! -d "$keep/offnet" ] || cp -a "$keep/offnet/." "$PROXY/offnet/"
+    docker rm -f ergon-offnet >/dev/null 2>&1 || true
+    [ -z "$had" ] || docker run -d --name ergon-offnet --restart unless-stopped --network coolify -v "$PROXY/offnet:/www:ro" busybox:stable httpd -f -p 80 -h /www >/dev/null 2>&1 || true
+    rm -rf "$keep"; exit 1
+  fi
+  rm -rf "$keep"
+}
+
+if [ -n "$REFRESH" ]; then refresh_main; exit 0; fi
+core_setup
+proxy_setup
 
 # ---- Headscale users, API key, first policy -----------------------------------------------------
 step "Private network accounts"
@@ -312,6 +389,39 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now ergon-box-dns.timer >/dev/null 2>&1
 "$DIR/sync-dns.sh"
+
+# Daily: the newest release's installer re-applies the proxy rules and the off-network page (--refresh), and puts the
+# old files back if the result does not check out. Only a release tag is ever fetched.
+cat > "$DIR/refresh.sh" <<SH
+#!/usr/bin/env bash
+set -euo pipefail
+ref=\$(git ls-remote --tags --sort=-v:refname $REPO 'v*' 2>/dev/null | sed -n 's|.*refs/tags/\(v[0-9.]*\)\$|\1|p' | head -1)
+[ -n "\$ref" ] || exit 0
+tmp=\$(mktemp); trap 'rm -f "\$tmp"' EXIT
+curl -fsSL --max-time 60 "https://raw.githubusercontent.com/cayleb-james2008/ergon/\$ref/deploy/box/install-box.sh" -o "\$tmp"
+bash -n "\$tmp" && grep -q -- '--refresh' "\$tmp" || exit 0
+bash "\$tmp" --refresh
+SH
+chmod 700 "$DIR/refresh.sh"
+cat > /etc/systemd/system/ergon-box-refresh.service <<UNIT
+[Unit]
+Description=Ergon box: re-apply the proxy rules and the off-network page
+[Service]
+Type=oneshot
+ExecStart=$DIR/refresh.sh
+UNIT
+cat > /etc/systemd/system/ergon-box-refresh.timer <<UNIT
+[Unit]
+Description=Ergon box: proxy rules and off-network page, daily
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1d
+RandomizedDelaySec=1h
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now ergon-box-refresh.timer >/dev/null 2>&1
 
 # ---- 3b. Ergon -----------------------------------------------------------------------------------
 step "Ergon (first build takes several minutes)"

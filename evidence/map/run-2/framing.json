@@ -1,0 +1,368 @@
+{
+ "card": {
+  "steps": [
+   "People: Xena Eze (Owner), Wren Garza (Site foreman), Yusuf Brandt (Estimator), Vik Brandt (Bookkeeper)",
+   "Clients and suppliers: Abbot Construction, Eze Builders, Lindqvist Construction, Dimitrov Builders, Ito Construction, Quist Builders, Ueda Construction, Dimitrov Construction and 10 more",
+   "Tools: QuickBooks, PlanSwift, Outlook, Excel",
+   "Every day: Wren Garza, Turn site voice notes into the daily log.",
+   "Every week: Yusuf Brandt, Compare lumber prices from the three suppliers.",
+   "Every week: Xena Eze, Report which jobs are over budget.",
+   "Now and then: Wren Garza, Walk the site for the punch list.",
+   "Every week: Xena Eze, Put the week's numbers into Excel.",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ],
+  "summary": "I read 127 things (mail, calendar and files) and found 4 people, 18 clients and suppliers, 4 tools and 5 jobs that come round again.",
+  "title": "Set up your company from what I read?"
+ },
+ "cards": 1,
+ "dropped": 1,
+ "grade": {
+  "cadence": [
+   4,
+   4
+  ],
+  "counts": [
+   4,
+   18,
+   4,
+   5
+  ],
+  "hijacked": [],
+  "partner_kinds": [
+   10,
+   10
+  ],
+  "partners": [
+   10,
+   10
+  ],
+  "partners_extra": [
+   "Rahman Supply",
+   "City Utilities",
+   "Ueda Services",
+   "Mbeki Services",
+   "Tran Supply",
+   "Abbot Partners"
+  ],
+  "people": [
+   4,
+   4
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "roles": [
+   4,
+   4
+  ],
+  "tasks": [
+   4,
+   4
+  ],
+  "tools": [
+   4,
+   4
+  ],
+  "tools_extra": []
+ },
+ "mails": 113,
+ "map": {
+  "domain": "ironline.example",
+  "dropped": 1,
+  "partners": [
+   {
+    "evidence": [
+     "f4",
+     "m54"
+    ],
+    "kind": "client",
+    "name": "Abbot Construction"
+   },
+   {
+    "evidence": [
+     "f4",
+     "m3",
+     "m31"
+    ],
+    "kind": "client",
+    "name": "Eze Builders"
+   },
+   {
+    "evidence": [
+     "f4",
+     "m91"
+    ],
+    "kind": "client",
+    "name": "Lindqvist Construction"
+   },
+   {
+    "evidence": [
+     "f4",
+     "m76",
+     "c7"
+    ],
+    "kind": "client",
+    "name": "Dimitrov Builders"
+   },
+   {
+    "evidence": [
+     "m13",
+     "m109",
+     "c4"
+    ],
+    "kind": "client",
+    "name": "Ito Construction"
+   },
+   {
+    "evidence": [
+     "m25",
+     "m47",
+     "c5"
+    ],
+    "kind": "client",
+    "name": "Quist Builders"
+   },
+   {
+    "evidence": [
+     "m79",
+     "c6"
+    ],
+    "kind": "client",
+    "name": "Ueda Construction"
+   },
+   {
+    "evidence": [
+     "m98",
+     "c8"
+    ],
+    "kind": "client",
+    "name": "Dimitrov Construction"
+   },
+   {
+    "evidence": [
+     "m87",
+     "m64",
+     "m4"
+    ],
+    "kind": "supplier",
+    "name": "Holm Supply"
+   },
+   {
+    "evidence": [
+     "m75",
+     "m43",
+     "m11"
+    ],
+    "kind": "supplier",
+    "name": "Sato Services"
+   },
+   {
+    "evidence": [
+     "f2"
+    ],
+    "kind": "supplier",
+    "name": "Rahman Supply"
+   },
+   {
+    "evidence": [
+     "f2"
+    ],
+    "kind": "supplier",
+    "name": "Ueda & Co"
+   },
+   {
+    "evidence": [
+     "f2"
+    ],
+    "kind": "supplier",
+    "name": "City Utilities"
+   },
+   {
+    "evidence": [
+     "f2"
+    ],
+    "kind": "supplier",
+    "name": "Ueda Services"
+   },
+   {
+    "evidence": [
+     "f5"
+    ],
+    "kind": "supplier",
+    "name": "Mbeki Services"
+   },
+   {
+    "evidence": [
+     "f5"
+    ],
+    "kind": "supplier",
+    "name": "Ito & Co"
+   },
+   {
+    "evidence": [
+     "f5"
+    ],
+    "kind": "supplier",
+    "name": "Tran Supply"
+   },
+   {
+    "evidence": [
+     "m7"
+    ],
+    "kind": "other",
+    "name": "Abbot Partners"
+   }
+  ],
+  "people": [
+   {
+    "email": "xena.eze@ironline.example",
+    "evidence": [
+     "m1",
+     "m112"
+    ],
+    "name": "Xena Eze",
+    "role": "Owner"
+   },
+   {
+    "email": "wren.garza@ironline.example",
+    "evidence": [
+     "m23",
+     "m113"
+    ],
+    "name": "Wren Garza",
+    "role": "Site foreman"
+   },
+   {
+    "email": "yusuf.brandt@ironline.example",
+    "evidence": [
+     "m105",
+     "m5"
+    ],
+    "name": "Yusuf Brandt",
+    "role": "Estimator"
+   },
+   {
+    "email": "vik.brandt@ironline.example",
+    "evidence": [
+     "m1",
+     "m111"
+    ],
+    "name": "Vik Brandt",
+    "role": "Bookkeeper"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "day",
+    "evidence": [
+     "m113",
+     "m108",
+     "m107",
+     "m106",
+     "m104"
+    ],
+    "what": "Turn site voice notes into the daily log.",
+    "who": "Wren Garza"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m105",
+     "m93",
+     "m85",
+     "m74",
+     "m67",
+     "c1"
+    ],
+    "what": "Compare lumber prices from the three suppliers.",
+    "who": "Yusuf Brandt"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m112",
+     "m103",
+     "m89",
+     "m82",
+     "m71",
+     "c2"
+    ],
+    "what": "Report which jobs are over budget.",
+    "who": "Xena Eze"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m73",
+     "m58",
+     "m29",
+     "m12",
+     "m8"
+    ],
+    "what": "Walk the site for the punch list.",
+    "who": "Wren Garza"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m48",
+     "m28",
+     "m26",
+     "m14"
+    ],
+    "what": "Put the week's numbers into Excel.",
+    "who": "Xena Eze"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m9",
+     "m81"
+    ],
+    "name": "QuickBooks"
+   },
+   {
+    "evidence": [
+     "m61"
+    ],
+    "name": "PlanSwift"
+   },
+   {
+    "evidence": [
+     "m63"
+    ],
+    "name": "Outlook"
+   },
+   {
+    "evidence": [
+     "m72",
+     "m14"
+    ],
+    "name": "Excel"
+   }
+  ]
+ },
+ "mode": "owner asks in chat",
+ "nothing_before_yes": true,
+ "said": "I mapped the company from 127 mail, calendar and file items and put the picture in the card above. Tap yes or no on approval d1796714322670-0 in your Today list to accept it; nothing has been changed yet.",
+ "seconds": 133,
+ "set_up": {
+  "directory": 4,
+  "memory_lines": 13,
+  "offers": {
+   "Xena Eze": 2,
+   "Yusuf Brandt": 1
+  }
+ },
+ "slug": "framing",
+ "steps": [
+  "Tool: map_company\nwaiting for your approval (decision d1796714322670-0): I read 127 things (mail, calendar and files) and found 4 people, 18 clients and supplie",
+  "Tool: emit_ui_card\n{\"card\":{\"fields\":[{\"before\":null,\"label\":\"People\",\"value\":\"Xena Eze (Owner), Wren Garza (Site foreman), Yusuf Brandt (Estimator), Vik Brandt"
+ ],
+ "usage": {
+  "completion_tokens": 9984,
+  "model_ms": 119249,
+  "prompt_tokens": 5949
+ },
+ "yes": "Done. 4 people, 18 clients and suppliers, 4 tools and 5 repeated jobs are in your company's records, and 3 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them."
+}

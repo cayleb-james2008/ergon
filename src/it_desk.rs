@@ -1,5 +1,6 @@
-//! The IT desk's people and data changes: joiner, leaver, restore, and the data-governance three (export one
-//! person's data, erase it for good, set how long chat, mail copies or files are kept).
+//! The IT desk's people, data and PC changes: joiner, leaver, restore, the data-governance three (export one
+//! person's data, erase it for good, set how long chat, mail copies or files are kept), and patch (install the updates
+//! waiting on company PCs).
 //!
 //! An administrator's agent asks for a change. Ergon freezes a
 //! plain checklist of exactly what will happen and parks it as one approval. Approving runs
@@ -311,9 +312,15 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             }
             Ok(json!({"kind": "provider", "url": url, "requested_by": requester}))
         }
+        "patch" => {
+            let people: Vec<(String, String)> = ctx.people.read().unwrap_or_else(|p| p.into_inner()).people.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+            let pcs = crate::pc_inventory::resolve(&ctx.root.data_dir, &text(input, "pc"), &people)?;
+            let when = if text(input, "when") == "now" { "now" } else { "tonight" };
+            Ok(json!({"kind": "patch", "pcs": pcs, "when": when, "requested_by": requester}))
+        }
         "sign_in" => crate::company_sign_in::canonical(requester, input),
         "update" => Ok(json!({"kind": "update", "requested_by": requester})),
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, provider, update or sign_in, not '{other}'")),
+        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, provider, patch, update or sign_in, not '{other}'")),
     }
 }
 
@@ -329,6 +336,7 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         "export" => plan_export(ctx, p),
         "erase" => plan_erase(ctx, p),
         "retention" => plan_retention(ctx, p),
+        "patch" => patch_plan(ctx.root, p),
         "provider" => plan_provider(ctx, p),
         "sign_in" => {
             let s = crate::company_sign_in::plan(ctx.auth, p)?;
@@ -559,7 +567,7 @@ fn plan_erase(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     steps.push(Step { id: "account", text: format!("Delete {name}'s account, so the email address can be used again"), later: false });
     let held = backups_holding(ctx.root, &person.id);
     if held > 0 {
-        steps.push(Step { id: "backups", text: format!("Take {name}'s files, name and email address out of the {held} earlier backup{} that hold them. The backups stay, so every restore point is kept", plural(held)), later: false });
+        steps.push(Step { id: "backups", text: format!("Take {name}'s files, name and email address out of the {held} earlier backup{} that {} them. The backups stay, so every restore point is kept", plural(held), if held == 1 { "holds" } else { "hold" }), later: false });
     }
     if backup::load_backup_config(&ctx.root.data_dir).offsite.kind == "s3" {
         steps.push(Step { id: "offsite", text: format!("Backups in your S3 bucket are out of Ergon's reach: delete the ones that hold {name}'s data there, or set the bucket to expire old backups"), later: true });
@@ -609,6 +617,22 @@ fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let mut steps = vec![Step { id: "rule", text: rule, later: false }, Step { id: "memory", text: later.to_string(), later: true }];
     steps.extend(backups_step(ctx, &format!("the old {noun}")));
     Ok(Plan { title: format!("Delete old {what}?"), summary: format!("Keep {what} for {}, then delete it", span(days)), yes: format!("Delete old {what}"), hold: true, steps })
+}
+
+fn patch_plan(root: &Config, p: &Value) -> Result<Plan, String> {
+    let o = crate::pc_inventory::describe(&root.data_dir, p)?;
+    Ok(Plan { title: o.title, summary: o.summary, yes: o.yes, hold: false, steps: o.steps.into_iter().map(|(id, text, later)| Step { id, text, later }).collect() })
+}
+
+/// The IT desk's own offer to install what is waiting on the PCs that are behind: one card, unless it is already waiting or was just turned down.
+/// Returns the card's summary when one was posted.
+pub fn propose_patch(root: &Config, dir: &Path, payload: &Value, now: u64) -> Option<String> {
+    let plan = patch_plan(root, payload).ok()?;
+    if crate::pc_inventory::already_offered(&records::load_decisions(dir), &payload["pcs"], now) {
+        return None;
+    }
+    records::add_decision_with(dir, KIND, &plan.summary, None, "", json!({"payload": payload, "steps": plan.steps_json(), "title": plan.title, "yes": plan.yes, "hold": plan.hold}));
+    Some(plan.summary)
 }
 
 /// "Update Ergon": the newest version is tried on a copy of the company's recent work, then installed or held back.
@@ -747,6 +771,7 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "export" => apply_export(ctx, approver_person_id, payload, &plan, base),
         "erase" => apply_erase(ctx, payload, &plan, base),
         "retention" => apply_retention(ctx, payload, &plan, base),
+        "patch" => apply_patch(ctx, payload, &plan, base),
         "provider" => apply_provider(ctx, approver_person_id, payload, &plan, base),
         "sign_in" => crate::company_sign_in::apply(ctx.auth, ctx.root, payload).and_then(|m| finish(ctx, base, &plan, vec![("turn_on", Ok(m))], json!({}))),
         "update" => apply_update(ctx, &plan, base),
@@ -1091,6 +1116,11 @@ fn apply_retention(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<St
         if days == 0 { format!("{} is kept again", of.word()) } else { format!("{} older than {} is deleted from now on, within the hour and then once an hour", of.word(), span(days)) }
     });
     finish(ctx, entry, plan, vec![("rule", rule)], json!({"of": of.word(), "days": days}))
+}
+
+fn apply_patch(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    let queued = crate::pc_inventory::queue(&ctx.root.data_dir, p, &text(&entry, "decided_by"));
+    finish(ctx, entry, plan, vec![("updates", queued)], json!({"when": p["when"], "pcs": p["pcs"]}))
 }
 
 pub fn status(ctx: &Ctx) -> Value {
