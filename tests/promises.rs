@@ -214,7 +214,7 @@ fn a_promise_that_slips_tells_the_managers_once_and_not_the_person() {
     let told = cards(&w.admin_dir);
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0]["title"], "A promise to Ray Okafor may have slipped");
-    assert!(told[0]["summary"].as_str().unwrap().starts_with("Dana told Ray Okafor") && told[0]["summary"].as_str().unwrap().contains("Thursday 2026-12-10"));
+    assert!(told[0]["summary"].as_str().unwrap().starts_with("Dana told Ray Okafor") && told[0]["summary"].as_str().unwrap().contains("It was due Thursday 10 December"));
     assert_eq!(cards(&w.dana_dir).len(), 1, "Dana is not told again");
     run(&w, 4, 0, &mut pings);
     run(&w, 5, 0, &mut pings);

@@ -1,10 +1,10 @@
-name: proof-trial
+name: proof-promises
 on:
   push:
     branches: [claude/project-thread-h7zajc]
     paths: [".proof/**"]
 concurrency:
-  group: proof-trial
+  group: proof-promises
   cancel-in-progress: false
 permissions:
   contents: read

@@ -10,3 +10,4 @@ for i in 1 2 3; do
   cargo test --locked --test promises -- --ignored --nocapture 2>&1 | grep -v "^warning\|^ *Compiling\|^ *Finished\|^ *Running" | tail -80
 done
 rm -f "$RUNNER_TEMP/model-key"
+# stamp 2

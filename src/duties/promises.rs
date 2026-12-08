@@ -38,6 +38,13 @@ fn date_of(days: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// "Thursday 10 December", for a person to read.
+fn plain(days: i64) -> String {
+    let (_, month, day) = civil_from_days(days);
+    let name = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][month as usize - 1];
+    format!("{} {day} {name}", weekday(days))
+}
+
 fn weekday(days: i64) -> &'static str {
     ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"][days.rem_euclid(7) as usize]
 }
@@ -319,10 +326,10 @@ fn nudge(ctx: &Ctx, today: i64, notify: &mut impl FnMut(&str, &str, &str)) -> us
         let said = Some(s(it, "words")).filter(|w| !w.is_empty()).unwrap_or(s(it, "what"));
         let sent_day = local_day(it["sent_ms"].as_u64().unwrap_or(0));
         let summary = format!(
-            "You told {} on {}: \u{201c}{said}\u{201d}.{}",
+            "You told {} on {}: \u{201c}{said}\u{201d}{}",
             s(it, "who"),
             weekday(sent_day),
-            if it["dated"] == false { " They were given no date, so this is checked three days after you sent it." } else { "" }
+            if it["dated"] == false { ". They were given no date, so this is checked three days after you sent it." } else { "" }
         );
         let note = draft(ctx.root, p, it, due, today);
         let id = records::add_decision_with(&ctx.root.person_config(p).data_dir, "promise", &summary, None, "", json!({"title": title, "detail": note, "yes": "Done", "no": "Not needed", "promise": s(it, "id")}));
@@ -343,7 +350,8 @@ fn missed(ctx: &Ctx, today: i64, now: u64, notify: &mut impl FnMut(&str, &str, &
         let name = everyone.iter().find(|p| p.id == s(it, "person")).map_or("Someone", |p| first(&p.name));
         let due = days_of(s(it, "due")).unwrap_or(today);
         let title = format!("A promise to {} may have slipped", s(it, "who"));
-        let summary = format!("{name} told {} \u{201c}{}\u{201d}. It was due {} {} and there is no sign it was kept.", s(it, "who"), Some(s(it, "words")).filter(|w| !w.is_empty()).unwrap_or(s(it, "what")), weekday(due), s(it, "due"));
+        let said = Some(s(it, "words")).filter(|w| !w.is_empty()).unwrap_or(s(it, "what"));
+        let summary = format!("{name} told {}: \u{201c}{said}\u{201d} It was due {} and there is no sign it was kept.", s(it, "who"), plain(due));
         for (pid, dir) in managers.iter().filter(|m| m.0 != s(it, "person")) {
             records::add_decision_with(dir, "promise", &summary, None, "", json!({"title": title, "yes": "Got it", "no": "Not now", "promise": s(it, "id")}));
             notify(pid, &title, &summary);
@@ -389,6 +397,7 @@ mod tests {
         assert_eq!(weekday(monday), "Monday");
         assert_eq!(date_of(monday + 4), "2026-12-11");
         assert_eq!(weekday(monday + 4), "Friday");
+        assert_eq!(plain(monday + 3), "Thursday 10 December");
         assert!(days_of("soon").is_none() && days_of("2026-13-01").is_none());
         assert_eq!(sent_ms("2026-12-08T07:21:09Z").unwrap(), days_of("2026-12-08").unwrap() as u64 * DAY_MS + (7 * 3600 + 21 * 60 + 9) * 1000);
         assert_eq!(sent_ms("2026-12-08T07:21:09.1234567Z"), sent_ms("2026-12-08T07:21:09Z"));
