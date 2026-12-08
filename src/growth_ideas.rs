@@ -25,6 +25,8 @@ const MIN_ROWS: usize = 20;
 const MIN_TRY_ROWS: usize = 5;
 const MAX_TABLES: usize = 6;
 const MAX_COLUMNS: usize = 14;
+/// A column with more different values than this is not a list of choices, so its values are not shown.
+const MAX_CHOICES: usize = 15;
 // shortcut: a table over this many rows is not looked at; sample it instead if a company's records are bigger.
 const MAX_TABLE_ROWS: u64 = 200_000;
 /// What one idea test may spend, in dollars.
@@ -97,7 +99,8 @@ fn profile(name: &str, cells: &[&str]) -> Value {
         let e = seen.entry(c.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()).or_insert_with(|| (c.chars().take(40).collect(), 0));
         e.1 += 1;
     }
-    if seen.len() > 60 {
+    // Categories are shown, people and one-off texts are not: a column of many different values may be names.
+    if seen.len() > MAX_CHOICES {
         return json!({"column": name, "kind": "text", "distinct": seen.len()});
     }
     let mut top: Vec<(String, usize)> = seen.values().cloned().collect();
@@ -381,6 +384,9 @@ mod tests {
         assert_eq!(p["top"][0]["value"], "call", "{p}");
         assert_eq!(p["top"][0]["rows"], 16, "calls spelled two ways are one");
         assert_eq!(profile("Customer phone", &cells)["kind"], "personal, values not shown");
+        let who: Vec<String> = (0..30u8).map(|n| format!("Mr {}{}", (b'a' + n / 6) as char, (b'a' + n % 6) as char)).collect();
+        let p = profile("customer", &who.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!((p["kind"].as_str(), p["distinct"].as_u64(), p.get("top")), (Some("text"), Some(30), None), "{p}");
     }
 
     #[test]
