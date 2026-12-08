@@ -234,14 +234,17 @@ export function Today({
         )}
         {d.draft && <DraftEditor key={d.draft} id={d.id} text={d.draft} onSaved={load} />}
         {d.steps && d.steps.length > 0 && (
-          <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
-            {d.steps.map((step) => (
-              <li key={step.id} className="flex gap-2">
-                <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Then" : "•"}</span>
-                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
-              </li>
-            ))}
-          </ul>
+          <details className="mt-3 text-sm text-ink-2">
+            <summary className="cursor-pointer">{d.kind === "it_finding" ? "What we found" : "What will happen"}</summary>
+            <ul className="mt-2 flex flex-col gap-1.5" aria-label="What will happen">
+              {d.steps.map((step) => (
+                <li key={step.id} className="flex gap-2">
+                  <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Then" : "•"}</span>
+                  <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </ApprovalCard>
     );

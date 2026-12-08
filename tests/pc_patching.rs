@@ -57,7 +57,7 @@ impl Company {
     }
 
     fn it(&self) -> it_desk::Ctx<'_> {
-        it_desk::Ctx { root: &self.cfg, auth: &self.auth, people: &self.people, library: &self.library }
+        it_desk::Ctx { root: &self.cfg, auth: &self.auth, people: &self.people, library: &self.library, updater: None, tell: None }
     }
 
     /// One tick of the IT desk's duties, as the box's watch thread does every few minutes.
