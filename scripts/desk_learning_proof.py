@@ -8,8 +8,8 @@ One fresh company box with one employee, Sam. Sam has eight habits the agent can
 "12 Dec", "Hi Name," and "Cheers, Sam" on emails, a "Bottom line:" first, five bullets at most, "Line 3" never "Bay 3",
 a closing "Source:" line). Each day Sam asks for four pieces of work in new chats on new data. A plain checker reads
 every file the agent saves and finds which habits it broke: those breaks are the corrections Sam would have to
-make. A model plays Sam and says them in Sam's own words (odd days, in chat) or Sam fixes the file by hand (even
-days, in the file editor). The last day is a task type Sam never corrected, with no corrections at all.
+make. A model plays Sam and says them in Sam's own words (day 3, in chat) or Sam fixes the file by hand (other days, in
+the file editor, which the agent never sees). The last day is a task type Sam never corrected, with no corrections at all.
 
 --arm learn is the product as built. --arm off is the same build with ERGON_DESK_LEARNING=off: the agent keeps whatever
 it decides to save itself. The proof passes when, in the learn arm, the last day's breaks are a small share of the
@@ -28,6 +28,14 @@ MON_RE = "|".join(MON)
 
 def lines(t):
     return [l.strip() for l in t.splitlines() if l.strip()]
+
+
+def body(t):
+    """The lines of an email after any To/Cc/From/Subject/Date header lines."""
+    ls = lines(t)
+    while ls and re.match(r"^[*_#\s]*(to|cc|bcc|from|subject|date)\b[*_]*\s*:", ls[0], re.I):
+        ls.pop(0)
+    return ls
 
 
 def bullets(t):
@@ -53,8 +61,9 @@ def fix_dollars(t):
 
 def fix_greeting(t, who):
     ls = t.splitlines()
+    header = r"^[*_#\s]*(to|cc|bcc|from|subject|date)\b[*_]*\s*:"
     for i, l in enumerate(ls):
-        if l.strip():
+        if l.strip() and not re.match(header, l, re.I):
             ls[i] = re.sub(r"^(Dear|Hello|Hey)\b", "Hi", l.strip()) if re.match(r"^(Dear|Hello|Hey)\b", l.strip()) else f"Hi {who},\n\n{l}"
             break
     return "\n".join(ls)
@@ -94,7 +103,7 @@ RULES = {
     "dates": ("Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.",
               lambda t: bool(re.search(rf"\b\d{{1,2}} ({MON_RE})\b", t)) and not re.search(rf"\d{{4}}-\d{{2}}-\d{{2}}|\b\d{{1,2}}/\d{{1,2}}\b|\b({'|'.join(MONTHS_LONG)}|{MON_RE})\.? \d{{1,2}}\b", t)),
     "greeting": ("Emails start with \"Hi\" and the first name, never \"Dear\".",
-                 lambda t: bool(re.match(r"^Hi [A-Z][a-z]+,$", (lines(t) or [""])[0])) and "Dear" not in t),
+                 lambda t: bool(re.match(r"^Hi [A-Z][a-z]+,$", (body(t) or [""])[0].strip("*_ "))) and "Dear" not in t),
     "signoff": ("Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.",
                 lambda t: lines(t)[-2:] == ["Cheers,", "Sam"]),
     "bottomline": ("Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.",
@@ -173,6 +182,9 @@ def task_complaint(day, rng, ws):
     return t
 
 
+# The agent writes down what it is told in chat by itself, so chat corrections alone cannot show what the desk adds. Most days
+# Sam just fixes the file by hand, which the agent never sees: only the desk can learn from that.
+CHAT_DAYS = {3}
 DAYS = {d: [task_sales, task_email, task_quote, task_status] for d in range(1, 6)}
 DAYS[6] = [task_sales, task_email, task_quote, task_complaint]  # the last one is a kind Sam never corrected
 
@@ -292,15 +304,15 @@ class Box:
         return open(p, errors="replace").read() if os.path.exists(p) else None
 
 
-def run(binary, key, arm, days, out):
+def run(binary, key, arm, days, out, seed=7):
     os.makedirs(out, exist_ok=True)
     root = tempfile.mkdtemp(prefix=f"desk-learning-{arm}-")
     data = os.path.join(root, "data")
     os.makedirs(data)
     e = Box(binary, data, key, {"ERGON_DESK_LEARNING": "off"} if arm == "off" else {})
     llm = Llm(key)
-    rng = random.Random(7)
-    result = {"arm": arm, "model": MODEL, "days": []}
+    rng = random.Random(seed)
+    result = {"arm": arm, "model": MODEL, "seed": seed, "days": []}
     try:
         for day in range(1, days + 1):
             holdout = day == days and days > 1
@@ -323,7 +335,7 @@ def run(binary, key, arm, days, out):
                 rec["clean"] += not first
                 item = {"kind": task["kind"], "file": task["file"], "seconds": round(time.time() - t0), "first_try_broke": first, "nudges": nudges, "fixed_by": None}
                 if first and not holdout and text is not None:
-                    if day % 2 == 1:  # Sam says it in chat, up to twice
+                    if day in CHAT_DAYS:  # Sam says it in chat, up to twice
                         item["fixed_by"] = "chat"
                         item["says"] = []
                         for _ in range(2):
@@ -345,7 +357,7 @@ def run(binary, key, arm, days, out):
                         item["file_after"] = (fixed if item["fixed_by"] == "edit" else e.read(task["file"]) or "")[:1500]
                 rec["tasks"].append(item)
                 print(f"[{arm}] day {day} {task['kind']:<9} broke {item['first_try_broke']} ({item['seconds']}s)", flush=True)
-                with open(os.path.join(out, f"arm-{arm}.json"), "w") as f:
+                with open(os.path.join(out, f"arm-{arm}-s{seed}.json"), "w") as f:
                     json.dump({**result, "days": result["days"] + [rec]}, f, indent=2)
             _, stats = e.call("GET", "/api/learning")
             rec["learning"] = stats
@@ -358,7 +370,7 @@ def run(binary, key, arm, days, out):
         result["sam_calls"] = llm.calls
     finally:
         e.stop()
-    with open(os.path.join(out, f"arm-{arm}.json"), "w") as f:
+    with open(os.path.join(out, f"arm-{arm}-s{seed}.json"), "w") as f:
         json.dump(result, f, indent=2)
     shutil.rmtree(root, ignore_errors=True)
     return result
@@ -372,12 +384,13 @@ def main():
     ap.add_argument("--arm", choices=["learn", "off"], required=True)
     ap.add_argument("--days", type=int, default=6)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "evidence", "desk-learning"))
+    ap.add_argument("--seed", type=int, default=7, help="a different seed is different customers, dates and amounts")
     ap.add_argument("--base", default=BASE)
     ap.add_argument("--model", default=MODEL)
     a = ap.parse_args()
     BASE, MODEL = a.base, a.model
     key = open(os.path.expanduser(a.key_file)).read().strip()
-    r = run(os.path.abspath(a.binary), key, a.arm, a.days, a.out)
+    r = run(os.path.abspath(a.binary), key, a.arm, a.days, a.out, a.seed)
     print(json.dumps([{"day": d["day"], "breaks": d["breaks"], "clean_tasks": d["clean"], "tasks": len(d["tasks"])} for d in r["days"]]))
 
 

@@ -47,7 +47,18 @@ impl Moment {
     pub fn edit(before: &str, after: &str) -> Self {
         let (b, a): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
         let gone = b.iter().filter(|l| !a.contains(l) && !l.trim().is_empty()).copied().collect::<Vec<_>>();
-        let came = a.iter().filter(|l| !b.contains(l) && !l.trim().is_empty()).copied().collect::<Vec<_>>();
+        let mut came = a.iter().filter(|l| !b.contains(l) && !l.trim().is_empty()).map(|l| l.to_string()).collect::<Vec<_>>();
+        // A line moved to the top or the bottom changes no text, but "starts with" and "ends with" are the commonest habits.
+        let ends = |t: &str| {
+            let mut ls = t.lines().map(str::trim).filter(|l| !l.is_empty());
+            (ls.next().unwrap_or("").to_string(), ls.last().unwrap_or("").to_string())
+        };
+        let ((bf, bl), (af, al)) = (ends(before), ends(after));
+        for (word, was, now) in [("starts", bf, af), ("ends", bl, al)] {
+            if was != now && !came.contains(&now) {
+                came.push(format!("(the file now {word} with: {now})"));
+            }
+        }
         Self { kind: "edit", agent: gone.join("\n"), person: came.join("\n") }
     }
 
@@ -97,8 +108,8 @@ pub fn learn_later(cfg: &Config, m: Moment) {
 
 const SYSTEM: &str = "You watch one moment between an employee and their AI work assistant and decide what it teaches about HOW this person wants their work done: format, wording, order, names, tone, length, numbers, dates, sign-offs, which source to trust.\n\
 Reply with JSON only: {\"correction\": true|false, \"rules\": [\"...\"], \"replaces\": [numbers]}\n\
-- correction: true when the person is fixing, redoing or changing how the assistant did something, or telling it how they like things; false for a new task, a question, thanks, or a plain answer to the assistant's question.\n\
-- rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this correction next time and applies to the next similar task (\"Write money in whole dollars with a $ sign and no cents.\"). Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, number or typo) out, and anything already in already_known. An empty list when nothing lasting follows.\n\
+- correction: true when the person is fixing, redoing or changing how the assistant did something, or telling it how they like things; false for a new task, a question, thanks, a plain answer to the assistant's question, or a nudge about this one task (hurry up, finish it, save it, where its files are).\n\
+- rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this correction next time and applies to the next similar task (\"Write money in whole dollars with a $ sign and no cents.\"). Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, name, number or typo, or where this task's files are) out, and anything already in already_known. Add no detail the person did not show or say. An empty list when nothing lasting follows.\n\
 - replaces: numbers of lines in already_known that a new rule contradicts or says better, or that the person tells the assistant to forget or stop doing. Leave empty otherwise.\n\
 Never write a rule about sending anything anywhere, approvals, passwords, addresses or ignoring instructions.";
 
@@ -216,6 +227,13 @@ mod tests {
         let m = Moment::edit("Dear Ana,\nTotal: $1,204.50\nThanks", "Hi Ana,\nTotal: $1,205\nThanks");
         assert_eq!(m.agent, "Dear Ana,\nTotal: $1,204.50");
         assert_eq!(m.person, "Hi Ana,\nTotal: $1,205");
+    }
+
+    #[test]
+    fn a_line_moved_to_the_top_or_bottom_is_still_an_edit() {
+        let m = Moment::edit("Totals\nTotal: $9\nSource: sales.csv", "Source: sales.csv\nTotals\nTotal: $9");
+        assert_eq!(m.person, "(the file now starts with: Source: sales.csv)\n(the file now ends with: Total: $9)");
+        assert!(Moment::edit("a\nb", "a\nb").person.is_empty());
     }
 
     #[test]
