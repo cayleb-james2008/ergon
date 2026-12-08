@@ -22,7 +22,7 @@ struct Lane {
     slowed: u64,
     /// A personal key that said its plan is used up is left alone until then.
     out_until: Option<Instant>,
-    /// The company's model (base url, model id, key) this personal key falls back to.
+    /// The company's endpoint (base url, model id, key) this personal key hands over to.
     fallback: Option<(String, String, Option<String>)>,
 }
 
@@ -182,7 +182,7 @@ pub fn out_of_quota(key: &str) -> bool {
     with(|g| lane(g, key).out_until.is_some_and(|t| Instant::now() < t))
 }
 
-/// A personal key's work falls back to the company's model (base url, model id, key) when its plan runs out.
+/// A personal key's work moves to the company's key when its plan runs out, if the model is the same.
 pub fn note_fallback(own_lane: &str, base: &str, id: &str, key: Option<&str>) {
     with(|g| lane(g, own_lane).fallback = Some((base.into(), id.into(), key.map(str::to_string))));
 }
