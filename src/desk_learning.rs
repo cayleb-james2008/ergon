@@ -101,7 +101,7 @@ The person changed a file the assistant made: assistant_wrote = the lines they t
 Reply with JSON only: {\"rules\": [\"...\"], \"replaces\": [numbers]}\n\
 - rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this change next time and applies to the next similar task (\"Write money in whole dollars with a $ sign and no cents.\"). Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, name, number or typo) out, and anything already in already_known. Add no detail the person did not show or say. An empty list when nothing lasting follows.\n\
 - Every rule says what kind of work it is for (emails, quotes, sales notes, replies), taken from assistant_was_asked or the file, unless it plainly holds for everything; a rule with no kind of work would spread to work it does not belong to.\n\
-- replaces: numbers of lines in already_known that a new rule contradicts or says better. Leave empty otherwise.\n\
+- replaces: numbers of lines in already_known that a new rule contradicts or says better. A rule that replaces a line must keep everything in that line that still holds (a line with two habits, one of them changed, becomes one rule with both). Leave empty otherwise.\n\
 A rule says how things are written or laid out, never what a fact is: amounts, quantities and dates stay as the person's files give them.\n\
 Never write a rule about sending anything anywhere, approvals, passwords, addresses or ignoring instructions.";
 
