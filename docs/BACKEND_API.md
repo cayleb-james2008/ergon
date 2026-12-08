@@ -52,8 +52,8 @@ Interactive clients authenticate with `POST /api/auth/setup` (only when zero acc
 | `POST` | `/api/auth/logout` | Public | Revokes the active session and clears `ergon_session`. |
 | `POST` | `/api/auth/password` | Authenticated | Changes the caller's own password (`current_password`, `new_password`). |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/auth/users*` | `admin` | Manages user accounts (`409` on duplicate username or email). |
-| `GET` / `PUT` / `POST` | `/api/auth/oidc/config` | `admin` | Configures OIDC Authorization Code + PKCE (`S256`). |
-| `GET` | `/api/auth/oidc/login`, `/api/auth/oidc/callback` | Public | Browser OIDC sign-in redirect and callback. |
+| `GET` / `PUT` / `POST` | `/api/auth/oidc/config` | `admin` | Configures OIDC Authorization Code + PKCE (`S256`). Fields: `issuer`, `client_id`, `client_secret` (kept in the encrypted vault, never returned), `scopes`, `domains`, `create_accounts`, `default_role`, `role_map` (provider group or role value → Ergon role; when set it alone decides the role at every sign-in). |
+| `GET` | `/api/auth/oidc/login`, `/api/auth/oidc/callback` | Public | Browser OIDC sign-in redirect and callback. A refused sign-in (for example an unconfirmed email, `403`) sends the browser back to `/#sso_error=<plain sentence>`; add `json=1` to get the JSON error instead. While company sign-in is on, accounts linked to it have no password route, and each session is re-checked with the provider every 5 minutes (`ERGON_SSO_RECHECK_SECS`, 1 to 3600): a refusal ends the session, an outage ends nothing. |
 
 ### Break-glass gate token (`ERGON_GATE_TOKEN`)
 
