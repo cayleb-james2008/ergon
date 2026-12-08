@@ -1,0 +1,22 @@
+{
+  "model": "scripted stand-in",
+  "reps": 1,
+  "passed": 1,
+  "results": [
+    {
+      "rep": 1,
+      "steps": {
+        "the agent gives the setup steps (return address and what to send back)": true,
+        "one approval card is waiting": true,
+        "the card holds the right provider, client, roles and account rule": true,
+        "the secret is not on the card": true,
+        "nothing is on until the yes": true,
+        "one yes turns it on": true,
+        "the saved settings are the ones asked for": true,
+        "alice signs in through Keycloak's own pages and is the administrator": true,
+        "olivia signs in and gets the office role": true
+      },
+      "seconds": 6
+    }
+  ]
+}

@@ -269,17 +269,22 @@ fn is_allowed_in_app_url(raw_url: &str, app_origin: &str) -> bool {
     same_app_origin(raw, app_origin)
 }
 
-/// Connecting Microsoft or Google happens in this window, because the answer
-/// must come back to the session signed in here. From the provider's sign-in
-/// page the company's own sign-in pages may follow, until the app is back.
+/// Connecting Microsoft or Google, or signing in with the company's account, happens in this window, because
+/// the answer must come back to the session signed in here. From the provider's sign-in page the company's
+/// own sign-in pages may follow, until the app is back.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn stays_in_window(raw_url: &str, app_origin: &str, signing_in: &mut bool) -> bool {
     if is_allowed_in_app_url(raw_url, app_origin) {
-        *signing_in &= !same_app_origin(raw_url, app_origin);
+        if same_app_origin(raw_url, app_origin) {
+            // The company sign-in starts at the app's own address, then goes on to whichever provider it names.
+            *signing_in = url::Url::parse(raw_url.trim()).is_ok_and(|u| u.path() == "/api/auth/oidc/login");
+        }
         return true;
     }
     let Ok(url) = url::Url::parse(raw_url.trim()) else { return false };
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+    // A provider on this same computer (a test setup) may speak plain http; nothing else may.
+    let plain_ok = *signing_in && url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1"));
+    if !(url.scheme() == "https" || plain_ok) || !url.username().is_empty() || url.password().is_some() {
         return false;
     }
     *signing_in |= matches!(url.host_str(), Some("login.microsoftonline.com" | "accounts.google.com"));
@@ -615,5 +620,23 @@ mod tests {
         assert!(!stays_in_window("http://sso.company.example/login", app, &mut on));
         assert!(stays_in_window("https://hub.example/api/plugins/oauth/callback?code=1", app, &mut on));
         assert!(!stays_in_window("https://sso.company.example/login", app, &mut on));
+    }
+
+    #[test]
+    fn company_sign_in_goes_to_any_provider_and_back() {
+        let app = "https://hub.example";
+        let mut on = false;
+        assert!(!stays_in_window("https://id.acme.example/auth", app, &mut on));
+        assert!(stays_in_window("https://hub.example/api/auth/oidc/login?next=%2F", app, &mut on));
+        assert!(stays_in_window("https://id.acme.example/auth", app, &mut on));
+        assert!(!stays_in_window("http://id.acme.example/auth", app, &mut on));
+        assert!(stays_in_window("https://hub.example/api/auth/oidc/callback?code=1", app, &mut on));
+        assert!(!stays_in_window("https://id.acme.example/auth", app, &mut on));
+        // A provider on this computer may use plain http, but only during a company sign-in.
+        let local = "http://127.0.0.1:8788";
+        let mut on = false;
+        assert!(!stays_in_window("http://127.0.0.1:8081/realms/acme/auth", local, &mut on));
+        assert!(stays_in_window("http://127.0.0.1:8788/api/auth/oidc/login", local, &mut on));
+        assert!(stays_in_window("http://127.0.0.1:8081/realms/acme/auth", local, &mut on));
     }
 }

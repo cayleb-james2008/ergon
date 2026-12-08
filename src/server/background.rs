@@ -1205,3 +1205,21 @@ pub(super) fn start_retention_thread(state: &Arc<AppState>) {
         }
     });
 }
+
+/// Every few minutes, ask the company sign-in provider whether the people signed in through it may still be in.
+/// Someone turned off or removed there loses their Ergon session at the next check. Does nothing without company sign-in.
+pub(super) fn start_sign_in_check_thread(state: &Arc<AppState>) {
+    let weak = Arc::downgrade(state);
+    let secs = std::env::var("ERGON_SSO_RECHECK_SECS").ok().and_then(|s| s.trim().parse::<u64>().ok()).map_or(300, |n| n.clamp(1, 3600));
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+        let Some(st) = weak.upgrade() else { break };
+        if shutdown_requested() {
+            break;
+        }
+        let ended = st.auth.recheck_sso_sessions();
+        if ended > 0 {
+            eprintln!("ergon: company sign-in provider refused {ended} session(s); signed out");
+        }
+    });
+}

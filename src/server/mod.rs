@@ -756,6 +756,8 @@ pub(super) fn serve_inner(
     }
     // A privacy promise, so it does not depend on the scheduler being on.
     start_retention_thread(&state);
+    // So does a leaver losing access: it must not wait for the scheduler either.
+    start_sign_in_check_thread(&state);
     if state.scheduler_enabled {
         start_scheduler_thread(&state);
         start_folder_watch_thread(&state);
