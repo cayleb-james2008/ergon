@@ -2798,6 +2798,13 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
             }
             (ui_cards::plain_args(&call), None)
         }
+        // The one line the change is about, then the checklist the person will say yes to, not the note the agent was handed back.
+        ("request_it_change", _) => {
+            let (head, steps) = result_text.split_once("Checklist they see:\n").unwrap_or((result_text, ""));
+            let asked = head.split_once("): ").map_or(head, |(_, rest)| rest);
+            let list: Vec<String> = steps.lines().map(|l| l.trim_start_matches("- ")).map(|l| l.strip_prefix("Later: ").map_or_else(|| format!("• {l}"), |r| format!("Then: {r}"))).collect();
+            (asked.split(". Nothing has changed yet").next().unwrap_or(asked).to_string(), Some(list.join("\n")).filter(|l| !l.is_empty()))
+        }
         // The agent's own words for what it wants a yes on, not the note it was handed back.
         ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
         _ => {
@@ -7768,6 +7775,14 @@ mod answer_source_tests {
         let (question, extra) = plain_ask("run_plugin_action", &args, "parked for your person's approval (decision d1-1): x");
         assert_eq!(question, "To: pat@demo.example\nSubject: Delivery\n\nHello,\nSee you Friday.");
         assert_eq!(extra, None);
+    }
+
+    #[test]
+    fn a_people_change_card_shows_the_one_line_and_the_checklist_not_the_note_the_agent_got() {
+        let note = "waiting for your approval (decision d9-1): Erase Sam Torres's data and account. Nothing has changed yet; your person taps yes or no on their Today list. Checklist they see:\n- Delete everything Ergon holds for Sam Torres: 2 files\n- Later: Files already copied to a colleague stay";
+        let (question, extra) = plain_ask("request_it_change", &json!({"kind": "erase"}), note);
+        assert_eq!(question, "Erase Sam Torres's data and account");
+        assert_eq!(extra.as_deref(), Some("• Delete everything Ergon holds for Sam Torres: 2 files\nThen: Files already copied to a colleague stay"));
     }
 
     #[test]
