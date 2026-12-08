@@ -95,17 +95,28 @@ pub fn expire(root: &Path, cutoff_ms: u64, dry: bool) -> usize {
     old.len()
 }
 
-/// Visible roles from an optional list; unknown role names are refused so a typo never hides a file from everyone.
+/// Who may see a file, from the agent's or the screen's words: "everyone" (or "all"), one role, or a list of roles. An unknown
+/// role or any other shape is refused, so a typo or a wrong format never opens a file to everyone.
 fn parse_roles(v: &Value) -> Result<Vec<String>, String> {
+    let names: Vec<&str> = match v {
+        Value::String(s) if matches!(s.trim().to_ascii_lowercase().as_str(), "everyone" | "all") => return Ok(vec![]),
+        Value::String(s) => vec![s.as_str()],
+        Value::Array(a) => a.iter().map(|r| r.as_str().unwrap_or("")).collect(),
+        _ => return Err(format!("roles must be \"everyone\" or a list of roles (use {})", Role::ALL.join(", "))),
+    };
     let mut out = vec![];
-    for r in v.as_array().into_iter().flatten() {
-        let name = r.as_str().unwrap_or("").trim().to_ascii_lowercase();
+    for r in names {
+        let name = r.trim().to_ascii_lowercase();
+        if matches!(name.as_str(), "everyone" | "all") {
+            return Ok(vec![]);
+        }
         Role::parse_strict(&name).ok_or_else(|| format!("unknown role \"{name}\" (use one of {})", Role::ALL.join(", ")))?;
         if !out.contains(&name) {
             out.push(name);
         }
     }
-    Ok(out)
+    // Every role listed is everyone: one plain setting, not six names on the screen.
+    Ok(if Role::ALL.iter().all(|r| out.iter().any(|o| o == r)) { vec![] } else { out })
 }
 
 /// Copies the file's current bytes into the versions folder; the copy's name (its key) when that worked.
@@ -153,7 +164,11 @@ fn row(path: &str, e: &Value) -> Value {
 pub fn list(root: &Path, role: Role, person: &str, q: &str) -> Vec<Value> {
     let q = q.trim().to_lowercase();
     lock_file!(index_path(root));
-    let mut rows: Vec<Value> = load(root).iter().filter(|(p, e)| can_see(e, role, person) && (p.to_lowercase().contains(&q) || e["category"].as_str().is_some_and(|c| c.to_lowercase().contains(&q)))).map(|(p, e)| row(p, e)).collect();
+    let mut rows: Vec<Value> = load(root).iter().filter(|(p, e)| can_see(e, role, person) && (p.to_lowercase().contains(&q) || e["category"].as_str().is_some_and(|c| c.to_lowercase().contains(&q)))).map(|(p, e)| {
+        let mut r = row(p, e);
+        r["mine"] = json!(e["author"] == person);
+        r
+    }).collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r["mtime_ms"].as_u64().unwrap_or(0)));
     rows
 }
@@ -171,6 +186,7 @@ pub fn read(root: &Path, role: Role, person: &str, path: &str) -> Result<(Value,
 /// author or an admin may change who can see it.
 pub fn write(root: &Path, role: Role, person: &str, path: &str, bytes: &[u8], roles: Option<&Value>) -> Result<Value, String> {
     let path = clean_path(path)?;
+    let roles = roles.filter(|v| !v.is_null());
     if bytes.len() > MAX_BYTES {
         return Err("files over 25 MB cannot be saved to the company files".into());
     }
@@ -208,6 +224,22 @@ pub fn write(root: &Path, role: Role, person: &str, path: &str, bytes: &[u8], ro
         }
     }
     idx.insert(path.clone(), e.clone());
+    save(root, &idx)?;
+    Ok(row(&path, &e))
+}
+
+/// Change who may see a file (its roles) without touching its content. Author or admin only.
+pub fn share(root: &Path, role: Role, person: &str, path: &str, roles: &Value) -> Result<Value, String> {
+    let path = clean_path(path)?;
+    let roles = parse_roles(roles)?;
+    lock_file!(index_path(root));
+    let mut idx = load(root);
+    let e = idx.get_mut(&path).filter(|e| can_see(e, role, person)).ok_or("no such company file")?;
+    if !can_own(e, role, person) {
+        return Err("only the person who saved this file, or an admin, can change who sees it".into());
+    }
+    e["roles"] = json!(roles);
+    let e = e.clone();
     save(root, &idx)?;
     Ok(row(&path, &e))
 }
@@ -397,17 +429,41 @@ pub fn listing(root: &Path, role: Role, person: &str, q: &str, category: &str) -
     json!({ "files": files, "tables": tables, "categories": crate::filing::CATEGORIES })
 }
 
+/// Who sees a file, in plain words for the agent to quote.
+fn visible_to(roles: &Value) -> String {
+    match roles_of(&json!({ "roles": roles })) {
+        r if r.is_empty() => "everyone".into(),
+        r => format!("only {} (and the person who saved it, and admins)", r.join(", ")),
+    }
+}
+
+/// Whom a new file is for. When the agent names nobody, the file stays with its saver and admins until their person has been
+/// asked and said (`share`), so a private file never reaches everyone by the agent's default. A file already there keeps its roles.
+fn audience(root: &Path, path: &str, args: &Value) -> Result<(Option<Value>, bool), String> {
+    if args.get("roles").is_some_and(|v| !v.is_null()) || load(root).contains_key(&clean_path(path)?) {
+        return Ok((args.get("roles").cloned(), false));
+    }
+    Ok((Some(json!(["admin"])), true))
+}
+
 /// A file saved with a `category` the person asked for goes straight under it, as their own pick (so Ergon never re-files
 /// it). A made-up or placeholder name is ignored: the file is saved and Ergon files it.
-fn under_asked_category(root: &Path, role: Role, person: &str, args: &Value, saved: Value) -> Result<String, String> {
+fn under_asked_category(root: &Path, role: Role, person: &str, args: &Value, saved: Value, asked: bool) -> Result<String, String> {
     let saved = match args["category"].as_str().and_then(crate::filing::pick) {
         Some(c) => categorize(root, role, person, saved["path"].as_str().unwrap_or(""), Some(c))?,
         None => saved,
     };
-    Ok(json!({ "saved": saved }).to_string())
+    let mut out = json!({ "saved": saved, "visible_to": visible_to(&saved["roles"]) });
+    if asked {
+        out["next"] = json!(format!(
+            "Nothing is shared yet. If your person's request already said who should see it, call company_files share now with exactly that and ask nothing. If not, ask once for all files saved this way: request_checkpoint with input_mode \"choice\", prompt \"Who should see {}?\" and choices [\"Everyone\", \"Only <one to three roles in plain words>\"] (admin, pm = project managers, ae = account execs, office, installer, member); then company_files share with their answer.",
+            saved["name"].as_str().unwrap_or("this file")
+        ));
+    }
+    Ok(out.to_string())
 }
 
-/// Agent tool `company_files`: list | read | write | save | get | delete | restore | categorize.
+/// Agent tool `company_files`: list | read | write | save | get | share | delete | restore | categorize.
 pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &Value) -> Result<String, String> {
     let path = args["path"].as_str().unwrap_or("");
     match args["action"].as_str().unwrap_or("list") {
@@ -428,7 +484,8 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
         "write" => {
             let content = args["content"].as_str().ok_or("write needs args.content (use action \"save\" to file a workspace file)")?;
             crate::growth_engine::may_share(root, &cfg.data_dir, person, &format!("{path}\n{content}"))?;
-            let saved = write(root, role, person, path, content.as_bytes(), args.get("roles")).and_then(|r| under_asked_category(root, role, person, args, r));
+            let (roles, asked) = audience(root, path, args)?;
+            let saved = write(root, role, person, path, content.as_bytes(), roles.as_ref()).and_then(|r| under_asked_category(root, role, person, args, r, asked));
             crate::filing::kick(cfg, root);
             saved
         }
@@ -438,7 +495,8 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             let dest = if path.is_empty() { file.as_str() } else { path };
             let words = words_in(&cfg.workspace_dir.join(&file), &file, &bytes);
             crate::growth_engine::may_share(root, &cfg.data_dir, person, &format!("{dest}\n{words}"))?;
-            let saved = write(root, role, person, dest, &bytes, args.get("roles")).and_then(|r| under_asked_category(root, role, person, args, r));
+            let (roles, asked) = audience(root, dest, args)?;
+            let saved = write(root, role, person, dest, &bytes, roles.as_ref()).and_then(|r| under_asked_category(root, role, person, args, r, asked));
             crate::filing::kick(cfg, root);
             saved
         }
@@ -448,6 +506,11 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             let dest = crate::tools::sandbox_path_resolving(&cfg.workspace_dir, args["as"].as_str().unwrap_or(name), false)?;
             crate::tools::atomic_write_bytes(&dest, &bytes).map_err(|e| e.to_string())?;
             Ok(json!({ "copied_to": dest.strip_prefix(&cfg.workspace_dir).unwrap_or(&dest).to_string_lossy() }).to_string())
+        }
+        "share" => {
+            let shared = share(root, role, person, path, args.get("roles").ok_or("share needs args.roles: \"everyone\" or a list like [\"office\", \"pm\"]")?);
+            crate::filing::kick(cfg, root); // a file open to everyone may now be read for its category
+            shared.map(|r| json!({ "visible_to": visible_to(&r["roles"]), "shared": r }).to_string())
         }
         "delete" => delete(root, role, person, path).map(|_| json!({ "deleted": path, "can_restore_for_30_days": true }).to_string()),
         "restore" => {
@@ -464,7 +527,7 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             crate::filing::kick(cfg, root);
             filed.map(|r| json!({ "filed": r }).to_string())
         }
-        other => Err(format!("unknown action \"{other}\": use list, read, write, save, get, delete, restore or categorize")),
+        other => Err(format!("unknown action \"{other}\": use list, read, write, save, get, share, delete, restore or categorize")),
     }
 }
 

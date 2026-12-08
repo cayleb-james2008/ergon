@@ -26,6 +26,7 @@ pub mod trust;
 pub mod app_relay;
 pub mod app_route;
 mod asked;
+pub mod approval_groups;
 pub mod audit_bundle;
 pub mod auth;
 pub mod backup;
@@ -90,6 +91,7 @@ pub mod plugin_registry;
 pub mod plugins;
 pub mod preset;
 pub mod tool_registry;
+pub mod tool_vet;
 pub mod private_evals;
 pub mod phone;
 pub mod proactive_offers;
@@ -151,6 +153,7 @@ pub mod update;
 pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
+pub mod voice_phonon_pack;
 pub mod voice_vocab;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
@@ -3311,12 +3314,14 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
+        "find_tool" => "Looking for a free tool that does this".to_string(),
         "import_records" => "Importing older company data".to_string(),
         "tally_imported" => "Adding up imported data".to_string(),
         "date_math" => "Checking the dates".to_string(),
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
             Some("categorize") => "Filing a company file".to_string(),
+            Some("share") => "Choosing who sees a company file".to_string(),
             Some("delete") => "Removing a company file".to_string(),
             Some("restore") => "Putting a company file back".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
@@ -4615,6 +4620,15 @@ fn run_loop(
                     }
                 }
             }
+            // Plain rows for a web app are told apart by their own values and answered together (see `approval_groups`).
+            let held = (tool == "invoke_connector")
+                .then(|| records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())))
+                .flatten();
+            let group = held.as_ref().and_then(approval_groups::key);
+            if let (Some(_), Some(d)) = (&group, &held) {
+                question = d["summary"].as_str().unwrap_or(&question).to_string();
+                detail = None;
+            }
             let mut card = ui_cards::permission_gate_card(
                 &decision_id,
                 if tool == "run_plugin_action" && args["action"] == "send_mail" { "send_mail" } else { &tool },
@@ -4624,8 +4638,9 @@ fn run_loop(
                 risk_tier,
                 detail.or(diff_preview),
             );
-            if let contracts::UiCard::PermissionGateCard { yes, .. } = &mut card {
+            if let contracts::UiCard::PermissionGateCard { yes, group: g, .. } = &mut card {
                 *yes = yes_label;
+                *g = group.unwrap_or_default();
             }
             let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
             if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
