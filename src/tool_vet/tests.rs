@@ -193,3 +193,13 @@ fn a_new_version_is_checked_from_scratch_before_it_is_offered_and_a_bad_one_neve
     assert!(notified.borrow().iter().any(|t| t.contains("turned away")));
     assert!(entry(&sh.co.root.data_dir, "csv-tools-mcp").unwrap()["waiting"].is_null());
 }
+
+#[test]
+fn a_package_that_only_points_at_its_licence_file_uses_the_code_pages_reading() {
+    let Some(w) = World::start() else { return };
+    let (sh, src) = (shop("seelicence"), w.sources());
+    let said = run(&sh.ana, &sh.co, "ana", true, &json!({"add": "see-licence-mcp"}), &src).unwrap();
+    assert!(said.contains("passed every check"), "{said}");
+    assert!(steps(&cards(&sh.ana)[0]).contains("Licence: MIT"), "{}", steps(&cards(&sh.ana)[0]));
+}
+

@@ -202,9 +202,13 @@ fn card_steps(c: &Checked, name: &str, update_from: Option<&str>) -> Vec<Value> 
         lines.push(format!("Weigh this: {}.", c.verdict.cautions.join("; ")));
     }
     if !c.actions.is_empty() {
-        lines.push(format!("It can: {}.", c.actions.iter().take(6).map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")));
+        let more = c.actions.len().saturating_sub(6);
+        lines.push(format!("It can: {}{}.", c.actions.iter().take(6).map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "), if more > 0 { format!(" and {more} more") } else { String::new() }));
     }
-    lines.push(format!("It runs as a program on your company's server and can reach the internet while it works. Yes adds it for every agent in the company; you can take it out any time by telling your agent: undo {name}."));
+    lines.push(match update_from {
+        Some(_) => format!("Yes moves every agent in the company to the new version. To go back to the old one, tell your agent: undo {name}."),
+        None => format!("It runs as a program on your company's server and can reach the internet while it works. Yes adds it for every agent in the company; you can take it out any time by telling your agent: undo {name}."),
+    });
     lines.iter().enumerate().map(|(i, t)| json!({"id": format!("t{i}"), "text": t, "later": false})).collect()
 }
 

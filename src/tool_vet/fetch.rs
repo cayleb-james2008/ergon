@@ -2,7 +2,7 @@
 //! the public advisory database to check what it installs. Every address can be pointed at a stand-in
 //! (tests and proofs); every request goes through Ergon's own egress guard.
 
-use super::checks::{Advisory, Facts, Repo};
+use super::checks::{licence_ok, Advisory, Facts, Repo};
 use crate::tripwire;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -238,6 +238,12 @@ pub fn look(dir: &Path, src: &Sources, now: u64, package: &str, version: Option<
     let listed = declared_licence(&manifest);
     if !listed.is_empty() && f.licence != listed {
         f.licence = listed;
+    }
+    // "SEE LICENSE IN LICENSE" names nothing; the code page's own reading of that file does.
+    if f.licence.to_ascii_lowercase().contains("see license") {
+        if let Some(r) = f.repo_licence.as_deref().filter(|r| licence_ok(r)) {
+            f.licence = r.to_string();
+        }
     }
     let bin = match &manifest["bin"] {
         Value::String(s) => Some(s.clone()),

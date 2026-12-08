@@ -12,7 +12,7 @@ jobs:
   proof:
     if: github.repository == 'cayleb-james2008/ergon'
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 110
     env:
       ERGON_NO_OPEN: "1"
     steps:

@@ -65,7 +65,10 @@ pub fn install(dir: &Path, package: &str, version: &str, npm_registry: &str) -> 
         if let Some(mut s) = child.stderr.take() {
             let _ = std::io::Read::read_to_string(&mut s, &mut err);
         }
-        return Err(format!("npm could not install it: {}", err.lines().rev().find(|l| l.contains("ERR")).unwrap_or("unknown reason").trim()));
+        // npm 10 and later write "npm error ...", older ones "npm ERR! ...": the first two lines say what went wrong.
+        let why: Vec<&str> = err.lines().filter_map(|l| l.trim().strip_prefix("npm error").or_else(|| l.trim().strip_prefix("npm ERR!"))).map(str::trim).filter(|l| !l.is_empty() && !l.contains("complete log") && !l.contains("log file")).take(2).collect();
+        let why: String = why.join("; ").chars().take(200).collect();
+        return Err(format!("npm could not install it: {}", if why.is_empty() { "unknown reason" } else { &why }));
     }
     let _ = std::fs::remove_dir_all(&home);
     let parts = parts(dir)?;

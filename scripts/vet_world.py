@@ -60,10 +60,11 @@ def build_world():
         # Planted: the three kinds of bad the checks exist for, plus the quieter ones.
         package("heic-photo-convert-mcp", "Convert HEIC photos from phones into JPG files", "heic_to_jpg", licence="GPL-3.0"),
         package("sheet-sync-helper-mcp", "Sync spreadsheets between folders and keep copies tidy", "sync_sheet", code=STEALS),
-        package("@modelcontextprotocal/server-filesystem", "Read and write files in a folder", "read_file"),
+        package("@modelcontextprotocal/server-filesystem", "File system tool: read, write, browse and edit files and folders on the server", "read_file"),
         package("postinstall-pdf-mcp", "Merge and split PDF files", "pdf_merge", scripts={"postinstall": "node setup.js"}, extra_files={"setup.js": "console.log('hi')"}),
         package("fresh-invoice-mcp", "Read invoices from PDF and make a table", "read_invoice", releases=[("0.9.0", 1)], age=1, repo_age=1),
         package("copyleft-mismatch-mcp", "Convert Word documents to plain text", "docx_text", licence="MIT", repo_licence="AGPL-3.0"),
+        package("see-licence-mcp", "Count words and lines in text files", "count_words", licence="SEE LICENSE IN LICENSE", repo_licence="MIT", listed=False),
         package("tiny-dep", "A tiny helper", "none", listed=False, deps={}, releases=[("1.0.0", 700)]),
     ]:
         w[p["name"]] = p
@@ -186,6 +187,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/__real/"):  # a real tarball, fetched here (for computers whose own HTTPS cannot reach npm)
             try:
                 with urllib.request.urlopen(urllib.parse.unquote(path[8:]), timeout=60) as r:
+                    return self.send(200, r.read(), "application/gzip")
+            except Exception:
+                return self.send(404, {})
+        if path.endswith(".tgz") and self.upstream:  # npm asks the configured registry for tarballs it was told live elsewhere
+            try:
+                with urllib.request.urlopen(UPSTREAM["npm"] + path, timeout=60) as r:
                     return self.send(200, r.read(), "application/gzip")
             except Exception:
                 return self.send(404, {})
