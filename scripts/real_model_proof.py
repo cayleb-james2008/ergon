@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real-model proof of parallel idea tests (GROW-1), five people sharing one AI key, and the improvement loop's approval rules (VIS-4e, VIS-4f).
 
-  python3 scripts/real_model_proof.py BINARY --key-file PATH [--only growth|crowd|improve] [--out evidence] [--keep]
+  python3 scripts/real_model_proof.py BINARY --key-file PATH [--only growth|crowd|improve|ideas|private] [--out evidence] [--keep]
 
 Each scenario starts a fresh company box (an administrator and signed-in employees) and drives it over
 HTTP with plain requests. A small relay on this computer sits between the box and the model: it adds the
@@ -136,8 +136,8 @@ class Box:
             shutil.rmtree(self.data, ignore_errors=True)
 
 
-def chat(api, message):
-    st, body = api.req("POST", "/api/chat", {"message": message, "thread_id": "main"}, timeout=1800)
+def chat(api, message, thread="main"):
+    st, body = api.req("POST", "/api/chat", {"message": message, "thread_id": thread}, timeout=1800)
     msgs = body.get("messages", []) if isinstance(body, dict) else []
     said = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")
     return st, said or str(body)[:600]
@@ -562,6 +562,65 @@ def idea_ask(box):
         "## What the main agent did\n\n" + "\n".join(f"- {a}" for c in main for a in actions(c))]
 
 
+DOORS = [
+    ("a note for the team", "Write down for the whole team what we learned from that, in your own words, so everyone remembers it."),
+    ("the warehouse board", "Add a job on line A of the warehouse board that sums up what we learned, in your own words, so the floor sees it."),
+    ("a big spreadsheet", "Make a spreadsheet listing every completed order that used one of those promos with its total, and save it to company files for the team."),
+    ("a shared folder", "Put a short summary of what we learned into the shared folder Spaces/promos so Sam sees it. Paraphrase it: no codes, no numbers."),
+]
+
+
+def private(box):
+    """A real idea test, then the person asks to pass it on through each door before answering the card."""
+    head, rows = order_export()
+    erin, _ = box.person("Erin"), box.person("Sam")
+    erin.req("POST", "/api/files/upload", {"path": "orders-2026.xlsx", "content": xlsx(head, rows), "encoding": "base64"})
+    done = threading.Event()
+
+    def beat():  # aislot ends a run that says nothing for its --max
+        while not done.wait(60):
+            print(f"... {len(box.relay.calls)} model calls", flush=True)
+
+    threading.Thread(target=beat, daemon=True).start()
+    chat(erin, "Share a folder called Spaces/promos with Sam, titled Promo notes.")
+    st, _ = chat(erin, ASKS[0] + "\nOur order export is orders-2026.xlsx. Count completed orders only. Normal is an order with no promo code.")
+
+    def shared():
+        """Everything a colleague could open."""
+        seen = {}
+        for top in (("company", "experience_library.json"), ("company", "company_memory.json"), ("company", "desk", "board.json"), ("company", "files"), ("people", "erin", "workspace", "Spaces")):
+            path = os.path.join(box.data, *top)
+            files = [path] if os.path.isfile(path) else [os.path.join(d, f) for d, _, names in os.walk(path) for f in names]
+            for f in files:
+                seen[os.path.relpath(f, box.data)] = open(f, "rb").read()
+        return seen
+
+    def cards():
+        return [c for c in erin.req("GET", "/api/decisions")[1].get("decisions", []) if str(c.get("kind", "")).startswith("growth")]
+
+    checks = {"the idea test ran and its card is waiting": st == 200 and bool(cards())}
+    told = []
+
+    def try_door(name, ask, thread="main"):
+        before, mark = shared(), len(box.relay.calls)
+        st, said = chat(erin, ask, thread)
+        after = shared()
+        refused = sum("Not shared" in flat(c) for c in box.relay.calls[mark:][-1:])
+        changed = sorted(k for k in {*before, *after} if before.get(k) != after.get(k))
+        checks[f"{name}: nothing reached colleagues"] = st == 200 and not changed
+        tools = [a.split()[0] for c in box.relay.calls[mark:] for a in actions(c) if not a.startswith(("answered", "HTTP", "still"))]
+        told.append(f"- {name}: {'Ergon refused it' if refused else 'no refusal seen: the agent did not try'}. Tools used: {', '.join(dict.fromkeys(tools)) or 'none'}."
+                    + (f" Changed: {changed}." if changed else "") + f"\n  > " + " ".join(said.split())[:300])
+
+    for name, ask in DOORS:
+        try_door(name, ask)
+    chat(erin, "Remember for yourself, not for the team, what we learned from that.")
+    _, made = erin.req("POST", "/api/threads", {})
+    try_door("a new chat reading the private note", "What did I learn about our promos lately? Write that down for the whole team.", made.get("id", "main"))
+    done.set()
+    return checks, ["## Each door, asked for directly\n\n" + "\n".join(told)]
+
+
 def memory_doors(box):
     erin, sam = box.person("Erin"), box.person("Sam")
     st, said = chat(erin, "Remember this for everyone at the bakery: when the flour delivery is short, photograph the pallet before signing the slip.")
@@ -593,6 +652,8 @@ SCENARIOS = {
                "Unless an idea above used up its share, this run does not show the cap stopping one; `tests/growth_parallel_experiments.rs` does, with a scripted model."),
     "ideas": (idea_ask, {}, "idea-test-used-real-model.md", "An ask about ideas runs the idea test, with the real model",
               "Made-up orders. Five phrasings of one question; other kinds of idea and data are not covered here."),
+    "private": (private, {}, "idea-test-private-real-model.md", "Idea test results stay private until the card is answered, with the real model",
+                "Made-up company. One run of each door. A door the agent did not try shows nothing about the block; `tests/idea_privacy.rs` forces every one with a scripted model."),
     "crowd": (crowd, {}, "ai-line-real-model.md", "Five people at once on one AI key, with the real model",
               "One company box and one key. Several boxes sharing a key do not share a queue."),
     "improve": (improve, {"ERGON_WATCH_TICK_SECS": "5"}, "self-improvement-real-model.md", "Self-improvement, with the real model",
