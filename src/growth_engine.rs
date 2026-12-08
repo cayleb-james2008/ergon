@@ -1097,7 +1097,9 @@ pub fn wants_idea_test(task: &str) -> bool {
     let low = task.to_lowercase();
     let words: std::collections::HashSet<&str> = low.split(|c: char| !c.is_alphanumeric()).collect();
     let any = |list: &[&str]| list.iter().any(|w| words.contains(w));
-    let asks = any(&["test", "try", "trial", "compare", "experiment"]) || (any(&["which"]) && any(&["works", "work", "best", "better", "raises", "lifts", "wins"]));
+    let asks = any(&["test", "try", "trial", "compare", "experiment"])
+        || (any(&["which"]) && any(&["works", "work", "best", "better", "raises", "lifts", "wins"]))
+        || ["against each other", "head to head", "side by side", "versus"].iter().any(|p| low.contains(p));
     let listed = low.lines().filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_digit())).count() >= 2;
     let several = listed
         || any(&["ideas", "promos", "promotions", "offers", "campaigns", "discounts", "incentives", "experiments", "variants"])
@@ -1411,6 +1413,7 @@ mod sharing_tests {
             "Compare these promos against our orders and tell me which one works",
             "Which works best for more repeat orders, free delivery or 10% off?",
             "Try a free cookie or a QR code to get more sign-ups",
+            "We've been running a few things. Check how they're doing against each other:\n1) free shipping\n2) a bundle",
         ] {
             assert!(wants_idea_test(ask), "{ask}");
         }
