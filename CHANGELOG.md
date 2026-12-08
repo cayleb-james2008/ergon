@@ -17,6 +17,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Fixed
 
+- **A computer on an older Ergon says so**: picking a folder on it now asks you to update Ergon there, instead of showing an internal error.
 - **An approval to run something on your computer reads in one line**: the command itself waits behind "Show exactly what will run" instead of filling the card.
 - **The Website app shows the website**, with its styling, pictures and page links. On a company server, people without a website of their own see the company's. With sign-in on, the preview shows the pages without running their scripts.
 - **No asking for a yes that cannot work**: when email is not connected, sending is switched off, or the sign-in has no permission to send, your agent says so instead of putting up an approval.

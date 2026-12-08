@@ -1155,6 +1155,15 @@ fn is_mutating_rpc_method(method: &str) -> bool {
     }
 }
 
+/// A computer on an older Ergon refuses a newer request by its internal name; the person gets what to do instead.
+fn plain_node_error(message: &str) -> String {
+    if message.starts_with("unsupported node RPC method") {
+        "Ergon on that computer is an older version that cannot do this yet. Update Ergon there, then try again.".to_string()
+    } else {
+        message.to_string()
+    }
+}
+
 pub fn rpc_call_from_control(
     node_id: &str,
     method: &str,
@@ -1302,7 +1311,7 @@ fn rpc_call_internal(
                     .as_str()
                     .or_else(|| err.as_str())
                     .unwrap_or("remote RPC error");
-                Err(emsg.to_string())
+                Err(plain_node_error(emsg))
             } else {
                 Ok(resp.get("result").cloned().unwrap_or(Value::Null))
             }
@@ -2578,5 +2587,14 @@ mod tests {
         .is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod older_computer_tests {
+    #[test]
+    fn an_older_computer_says_to_update_it() {
+        assert!(super::plain_node_error("unsupported node RPC method 'fs.dirs'").contains("Update Ergon there"));
+        assert_eq!(super::plain_node_error("access denied"), "access denied");
     }
 }
