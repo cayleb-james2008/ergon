@@ -1,0 +1,920 @@
+{
+ "note": "Invented company memories for measuring recall. Questions are worded differently from the memories on purpose. now = 2026-12-09T12:00:00Z.",
+ "now_ms": 1796817600000,
+ "memories": [
+  {
+   "id": "m01",
+   "kind": "world",
+   "content": "Estimates over $25,000 need the owner's sign-off before they are sent to the customer.",
+   "entities": [],
+   "days_ago": 40
+  },
+  {
+   "id": "m02",
+   "kind": "world",
+   "content": "Northwind Legal pays invoices late, usually around day 45, so reminders go out on day 30.",
+   "entities": [
+    "Northwind Legal"
+   ],
+   "days_ago": 35
+  },
+  {
+   "id": "m03",
+   "kind": "experience",
+   "content": "Ruth Kim prices change requests; she wants the manufacturer's updated drawings attached to every one.",
+   "entities": [
+    "Ruth Kim"
+   ],
+   "days_ago": 20
+  },
+  {
+   "id": "m04",
+   "kind": "world",
+   "content": "Production line C is down for maintenance every second Thursday morning.",
+   "entities": [
+    "Line C"
+   ],
+   "days_ago": 60
+  },
+  {
+   "id": "m05",
+   "kind": "opinion",
+   "content": "Theo prefers short answers with the total first and the breakdown underneath.",
+   "entities": [
+    "Theo"
+   ],
+   "days_ago": 14
+  },
+  {
+   "id": "m06",
+   "kind": "world",
+   "content": "The weekly brief goes to the account executives on Monday at 7 am.",
+   "entities": [],
+   "days_ago": 50
+  },
+  {
+   "id": "m07",
+   "kind": "experience",
+   "content": "The Kessler audit found three unlabelled pallets and a missing receiving log for line F.",
+   "entities": [
+    "Kessler",
+    "Line F"
+   ],
+   "days_ago": 9
+  },
+  {
+   "id": "m08",
+   "kind": "world",
+   "content": "Cedar Row's building permit expires on the first of March; the renewal form is filed with the city office.",
+   "entities": [
+    "Cedar Row"
+   ],
+   "days_ago": 30
+  },
+  {
+   "id": "m09",
+   "kind": "world",
+   "content": "Our steel supplier, Hartwell Metals, needs seven working days notice for custom lengths.",
+   "entities": [
+    "Hartwell Metals"
+   ],
+   "days_ago": 45
+  },
+  {
+   "id": "m10",
+   "kind": "opinion",
+   "content": "Customers respond faster to quotes sent before noon.",
+   "entities": [],
+   "days_ago": 25
+  },
+  {
+   "id": "m11",
+   "kind": "world",
+   "content": "Backups run nightly at 2 am and a copy is sent offsite every Sunday.",
+   "entities": [],
+   "days_ago": 70
+  },
+  {
+   "id": "m12",
+   "kind": "experience",
+   "content": "Sam's laptop was replaced after the screen cracked; the old one was wiped and recycled.",
+   "entities": [
+    "Sam"
+   ],
+   "days_ago": 12
+  },
+  {
+   "id": "m13",
+   "kind": "world",
+   "content": "The shared drive is for finished documents only; drafts stay in the personal folder.",
+   "entities": [],
+   "days_ago": 33
+  },
+  {
+   "id": "m14",
+   "kind": "world",
+   "content": "Delivery trucks can only unload at dock 2 after 9 am because of the neighbour's noise complaint.",
+   "entities": [],
+   "days_ago": 55
+  },
+  {
+   "id": "m15",
+   "kind": "experience",
+   "content": "Tuesday's call with Marta Ortiz settled the revised delivery date for the Brookfield order: now the 18th.",
+   "entities": [
+    "Marta Ortiz",
+    "Brookfield"
+   ],
+   "days_ago": 1
+  },
+  {
+   "id": "m16",
+   "kind": "world",
+   "content": "Overtime above ten hours a week needs the floor manager's approval.",
+   "entities": [],
+   "days_ago": 80
+  },
+  {
+   "id": "m17",
+   "kind": "opinion",
+   "content": "The estimating team finds the old price list spreadsheet confusing; they want one price book.",
+   "entities": [],
+   "days_ago": 18
+  },
+  {
+   "id": "m18",
+   "kind": "world",
+   "content": "Safety glasses are required beyond the yellow line in the warehouse.",
+   "entities": [],
+   "days_ago": 90
+  },
+  {
+   "id": "m19",
+   "kind": "experience",
+   "content": "A forklift battery failed last month; the spare charger lives in the cage by dock 1.",
+   "entities": [],
+   "days_ago": 28
+  },
+  {
+   "id": "m20",
+   "kind": "world",
+   "content": "Brookfield's account contact is Nadia Faroe; invoices go to accounts@brookfield.example.",
+   "entities": [
+    "Brookfield",
+    "Nadia Faroe"
+   ],
+   "days_ago": 26
+  },
+  {
+   "id": "m21",
+   "kind": "world",
+   "content": "Change requests from the website land in the shared inbox and should be answered within four business hours.",
+   "entities": [],
+   "days_ago": 22
+  },
+  {
+   "id": "m22",
+   "kind": "world",
+   "content": "Lunch delivery orders for the team are placed by Priya every Friday.",
+   "entities": [
+    "Priya"
+   ],
+   "days_ago": 40
+  },
+  {
+   "id": "m23",
+   "kind": "experience",
+   "content": "The printer on the second floor jams when it is loaded with recycled paper; use the white stock.",
+   "entities": [],
+   "days_ago": 15
+  },
+  {
+   "id": "m24",
+   "kind": "world",
+   "content": "Annual fire drill is in October; the floor wardens are Luis and Hana.",
+   "entities": [
+    "Luis",
+    "Hana"
+   ],
+   "days_ago": 120
+  },
+  {
+   "id": "m25",
+   "kind": "opinion",
+   "content": "Hana thinks the Monday brief is too long and wants only the exceptions.",
+   "entities": [
+    "Hana"
+   ],
+   "days_ago": 10
+  },
+  {
+   "id": "m26",
+   "kind": "world",
+   "content": "Credit card payments above $5,000 are declined by policy; customers are asked to use bank transfer.",
+   "entities": [],
+   "days_ago": 65
+  },
+  {
+   "id": "m27",
+   "kind": "world",
+   "content": "The company vehicles are serviced every six months at Dunmore Garage.",
+   "entities": [
+    "Dunmore Garage"
+   ],
+   "days_ago": 85
+  },
+  {
+   "id": "m28",
+   "kind": "experience",
+   "content": "Yesterday the carrier lost the Vega order; a replacement shipment went out the same day.",
+   "entities": [
+    "Vega"
+   ],
+   "days_ago": 1
+  },
+  {
+   "id": "m29",
+   "kind": "world",
+   "content": "New hires get a laptop, a badge, and a two-hour walkthrough with their buddy on day one.",
+   "entities": [],
+   "days_ago": 75
+  },
+  {
+   "id": "m30",
+   "kind": "world",
+   "content": "Rejected estimates are kept for two years in case the customer comes back.",
+   "entities": [],
+   "days_ago": 95
+  },
+  {
+   "id": "m31",
+   "kind": "world",
+   "content": "The warehouse board shows production lines A to S; blue cards are waiting for materials.",
+   "entities": [],
+   "days_ago": 30
+  },
+  {
+   "id": "m32",
+   "kind": "opinion",
+   "content": "Partial deliveries annoy Northwind; they would rather wait for the complete order.",
+   "entities": [
+    "Northwind Legal"
+   ],
+   "days_ago": 38
+  },
+  {
+   "id": "m33",
+   "kind": "experience",
+   "content": "Last week's power cut reset the label printers; the settings were restored from the saved profile.",
+   "entities": [],
+   "days_ago": 5
+  },
+  {
+   "id": "m34",
+   "kind": "world",
+   "content": "VPN access is switched off for anyone who has not signed in for 30 days.",
+   "entities": [],
+   "days_ago": 58
+  },
+  {
+   "id": "m35",
+   "kind": "world",
+   "content": "Quarterly tax filings are prepared by the outside accountant, Bell & Moore, two weeks before the deadline.",
+   "entities": [
+    "Bell & Moore"
+   ],
+   "days_ago": 100
+  },
+  {
+   "id": "m36",
+   "kind": "world",
+   "content": "Customer complaints are logged in the ticket system and reviewed every Wednesday.",
+   "entities": [],
+   "days_ago": 48
+  },
+  {
+   "id": "m37",
+   "kind": "experience",
+   "content": "We switched the office internet to the new fibre line on the 3rd; the old router is kept as a spare.",
+   "entities": [],
+   "days_ago": 17
+  },
+  {
+   "id": "m38",
+   "kind": "opinion",
+   "content": "Luis likes to get approvals by text message rather than by email.",
+   "entities": [
+    "Luis"
+   ],
+   "days_ago": 29
+  },
+  {
+   "id": "m39",
+   "kind": "world",
+   "content": "Samples for the Cedar Row mock-up are stored on shelf B4.",
+   "entities": [
+    "Cedar Row"
+   ],
+   "days_ago": 19
+  },
+  {
+   "id": "m40",
+   "kind": "world",
+   "content": "The company holiday party is booked at the Harbour Room for the second Saturday of December.",
+   "entities": [],
+   "days_ago": 42
+  },
+  {
+   "id": "m41",
+   "kind": "world",
+   "content": "Quotes are valid for thirty days; after that the prices are checked again.",
+   "entities": [],
+   "days_ago": 52
+  },
+  {
+   "id": "m42",
+   "kind": "experience",
+   "content": "Two of the new estimators asked for training on reading the manufacturer's spec sheets.",
+   "entities": [],
+   "days_ago": 8
+  },
+  {
+   "id": "m43",
+   "kind": "world",
+   "content": "Parking for visitors is on the north side; staff park behind the building.",
+   "entities": [],
+   "days_ago": 110
+  },
+  {
+   "id": "m44",
+   "kind": "world",
+   "content": "The alarm code changes every quarter and is shared in person only.",
+   "entities": [],
+   "days_ago": 72
+  },
+  {
+   "id": "m45",
+   "kind": "world",
+   "content": "Weekend deliveries cost 20% extra and need the owner's agreement.",
+   "entities": [],
+   "days_ago": 34
+  },
+  {
+   "id": "m46",
+   "kind": "opinion",
+   "content": "Ruth would like change request prices sent as a single page, not a thread of emails.",
+   "entities": [
+    "Ruth Kim"
+   ],
+   "days_ago": 11
+  },
+  {
+   "id": "m47",
+   "kind": "experience",
+   "content": "The Vega order was a rush job: they asked for delivery in four days instead of the usual ten.",
+   "entities": [
+    "Vega"
+   ],
+   "days_ago": 3
+  },
+  {
+   "id": "m48",
+   "kind": "world",
+   "content": "Aluminium trim comes in 12-foot lengths from Hartwell and is cut to size on line K.",
+   "entities": [
+    "Hartwell Metals",
+    "Line K"
+   ],
+   "days_ago": 66
+  },
+  {
+   "id": "m49",
+   "kind": "world",
+   "content": "The coffee machine is descaled on the last Friday of each month by facilities.",
+   "entities": [],
+   "days_ago": 125
+  },
+  {
+   "id": "m50",
+   "kind": "world",
+   "content": "If a customer disputes an invoice, billing holds reminders until the question is answered.",
+   "entities": [],
+   "days_ago": 44
+  }
+ ],
+ "questions": [
+  {
+   "q": "Who has to approve a big quote before it goes out?",
+   "gold": [
+    "m01"
+   ],
+   "expect": [
+    "owner"
+   ]
+  },
+  {
+   "q": "When should we chase Northwind for payment?",
+   "gold": [
+    "m02"
+   ],
+   "expect": [
+    "day 30",
+    "30"
+   ]
+  },
+  {
+   "q": "What does Ruth need attached when she works out a price for a modified order?",
+   "gold": [
+    "m03"
+   ],
+   "expect": [
+    "drawing"
+   ]
+  },
+  {
+   "q": "Is any production line unavailable on a regular schedule?",
+   "gold": [
+    "m04"
+   ],
+   "expect": [
+    "thursday"
+   ]
+  },
+  {
+   "q": "How does Theo like his answers laid out?",
+   "gold": [
+    "m05"
+   ],
+   "expect": [
+    "total"
+   ]
+  },
+  {
+   "q": "What time do account executives receive their summary each week?",
+   "gold": [
+    "m06"
+   ],
+   "expect": [
+    "monday",
+    "7 am",
+    "7am"
+   ]
+  },
+  {
+   "q": "What did the Kessler review find?",
+   "gold": [
+    "m07"
+   ],
+   "expect": [
+    "pallet",
+    "receiving log"
+   ]
+  },
+  {
+   "q": "Where do I file the paperwork to extend Cedar Row's licence to build?",
+   "gold": [
+    "m08"
+   ],
+   "expect": [
+    "city",
+    "march"
+   ]
+  },
+  {
+   "q": "How far ahead do I have to tell the metal supplier about non-standard sizes?",
+   "gold": [
+    "m09"
+   ],
+   "expect": [
+    "seven",
+    "7 working",
+    "7 days"
+   ]
+  },
+  {
+   "q": "What is the best time of day to send a proposal?",
+   "gold": [
+    "m10"
+   ],
+   "expect": [
+    "noon"
+   ]
+  },
+  {
+   "q": "How often is our data copied somewhere safe?",
+   "gold": [
+    "m11"
+   ],
+   "expect": [
+    "2 am",
+    "nightly",
+    "sunday"
+   ]
+  },
+  {
+   "q": "What happened to Sam's old computer?",
+   "gold": [
+    "m12"
+   ],
+   "expect": [
+    "wiped",
+    "recycled"
+   ]
+  },
+  {
+   "q": "Where should half-finished documents live?",
+   "gold": [
+    "m13"
+   ],
+   "expect": [
+    "personal folder",
+    "drafts"
+   ]
+  },
+  {
+   "q": "Why can't trucks drop off before nine?",
+   "gold": [
+    "m14"
+   ],
+   "expect": [
+    "neighbour",
+    "noise",
+    "neighbor"
+   ]
+  },
+  {
+   "q": "What did we agree with Marta about Brookfield's shipment?",
+   "gold": [
+    "m15"
+   ],
+   "expect": [
+    "18"
+   ]
+  },
+  {
+   "q": "Who signs off on staff working extra hours?",
+   "gold": [
+    "m16"
+   ],
+   "expect": [
+    "floor manager"
+   ]
+  },
+  {
+   "q": "What do the estimators think of how our prices are kept?",
+   "gold": [
+    "m17"
+   ],
+   "expect": [
+    "price book"
+   ]
+  },
+  {
+   "q": "Where do I find the spare power pack for the lift truck?",
+   "gold": [
+    "m19"
+   ],
+   "expect": [
+    "cage",
+    "dock 1"
+   ]
+  },
+  {
+   "q": "Who do I send Brookfield's bills to?",
+   "gold": [
+    "m20"
+   ],
+   "expect": [
+    "accounts@brookfield"
+   ]
+  },
+  {
+   "q": "How quickly must we reply to a request that comes through the website form?",
+   "gold": [
+    "m21"
+   ],
+   "expect": [
+    "four",
+    "4 business",
+    "4 hours"
+   ]
+  },
+  {
+   "q": "Who orders food for the team on Fridays?",
+   "gold": [
+    "m22"
+   ],
+   "expect": [
+    "priya"
+   ]
+  },
+  {
+   "q": "Why does the second floor copier keep jamming?",
+   "gold": [
+    "m23"
+   ],
+   "expect": [
+    "white",
+    "recycled"
+   ]
+  },
+  {
+   "q": "Who are the safety wardens?",
+   "gold": [
+    "m24"
+   ],
+   "expect": [
+    "luis",
+    "hana"
+   ]
+  },
+  {
+   "q": "What does Hana want changed about the Monday email?",
+   "gold": [
+    "m25"
+   ],
+   "expect": [
+    "exceptions"
+   ]
+  },
+  {
+   "q": "What happens when a customer wants to pay a large amount by card?",
+   "gold": [
+    "m26"
+   ],
+   "expect": [
+    "bank transfer",
+    "declined"
+   ]
+  },
+  {
+   "q": "How often do the vans get a check-up?",
+   "gold": [
+    "m27"
+   ],
+   "expect": [
+    "six months",
+    "dunmore"
+   ]
+  },
+  {
+   "q": "What was the story with the missing Vega shipment?",
+   "gold": [
+    "m28"
+   ],
+   "expect": [
+    "replacement",
+    "lost"
+   ]
+  },
+  {
+   "q": "What do new starters receive on their first day?",
+   "gold": [
+    "m29"
+   ],
+   "expect": [
+    "laptop",
+    "badge"
+   ]
+  },
+  {
+   "q": "How long do we keep estimates that the customer turned down?",
+   "gold": [
+    "m30"
+   ],
+   "expect": [
+    "two years",
+    "2 years"
+   ]
+  },
+  {
+   "q": "What do the blue cards on the board mean?",
+   "gold": [
+    "m31"
+   ],
+   "expect": [
+    "materials"
+   ]
+  },
+  {
+   "q": "Does Northwind like to receive orders in pieces?",
+   "gold": [
+    "m32"
+   ],
+   "expect": [
+    "complete",
+    "rather wait"
+   ]
+  },
+  {
+   "q": "What got reset when the electricity went out?",
+   "gold": [
+    "m33"
+   ],
+   "expect": [
+    "label printer"
+   ]
+  },
+  {
+   "q": "When is someone's remote access cut off for being inactive?",
+   "gold": [
+    "m34"
+   ],
+   "expect": [
+    "30 days",
+    "thirty days"
+   ]
+  },
+  {
+   "q": "Who handles our tax returns?",
+   "gold": [
+    "m35"
+   ],
+   "expect": [
+    "bell",
+    "accountant"
+   ]
+  },
+  {
+   "q": "When do we go through the issues customers have raised?",
+   "gold": [
+    "m36"
+   ],
+   "expect": [
+    "wednesday"
+   ]
+  },
+  {
+   "q": "What happened with the internet connection?",
+   "gold": [
+    "m37"
+   ],
+   "expect": [
+    "fibre",
+    "fiber"
+   ]
+  },
+  {
+   "q": "How does Luis prefer to be asked for approval?",
+   "gold": [
+    "m38"
+   ],
+   "expect": [
+    "text message",
+    "text"
+   ]
+  },
+  {
+   "q": "Where are the Cedar Row sample pieces kept?",
+   "gold": [
+    "m39"
+   ],
+   "expect": [
+    "b4"
+   ]
+  },
+  {
+   "q": "Where is the end-of-year celebration being held?",
+   "gold": [
+    "m40"
+   ],
+   "expect": [
+    "harbour"
+   ]
+  },
+  {
+   "q": "How long can a customer rely on the price in a quote?",
+   "gold": [
+    "m41"
+   ],
+   "expect": [
+    "thirty",
+    "30"
+   ]
+  },
+  {
+   "q": "What did the new estimators ask for help with?",
+   "gold": [
+    "m42"
+   ],
+   "expect": [
+    "spec sheet",
+    "training"
+   ]
+  },
+  {
+   "q": "Where do guests leave their cars?",
+   "gold": [
+    "m43"
+   ],
+   "expect": [
+    "north",
+    "behind"
+   ]
+  },
+  {
+   "q": "How often is the door code changed?",
+   "gold": [
+    "m44"
+   ],
+   "expect": [
+    "quarter"
+   ]
+  },
+  {
+   "q": "What is the surcharge for Saturday shipping?",
+   "gold": [
+    "m45"
+   ],
+   "expect": [
+    "20%",
+    "20 percent"
+   ]
+  },
+  {
+   "q": "How should Ruth's price answers be formatted?",
+   "gold": [
+    "m46"
+   ],
+   "expect": [
+    "single page",
+    "one page"
+   ]
+  },
+  {
+   "q": "Why was the Vega order unusual?",
+   "gold": [
+    "m47"
+   ],
+   "expect": [
+    "rush",
+    "four days"
+   ]
+  },
+  {
+   "q": "How long do the aluminium trim pieces come in?",
+   "gold": [
+    "m48"
+   ],
+   "expect": [
+    "12-foot",
+    "12 foot",
+    "twelve"
+   ]
+  },
+  {
+   "q": "When does the coffee maker get cleaned?",
+   "gold": [
+    "m49"
+   ],
+   "expect": [
+    "last friday"
+   ]
+  },
+  {
+   "q": "What do we do about reminders while an invoice is being contested?",
+   "gold": [
+    "m50"
+   ],
+   "expect": [
+    "hold",
+    "held",
+    "paused"
+   ]
+  }
+ ],
+ "timed": [
+  {
+   "q": "What went wrong yesterday?",
+   "gold": [
+    "m28"
+   ]
+  },
+  {
+   "q": "What happened to the label printers last week?",
+   "gold": [
+    "m33"
+   ]
+  },
+  {
+   "q": "What did Marta and I agree on this week?",
+   "gold": [
+    "m15"
+   ]
+  }
+ ],
+ "unrelated": [
+  "What is the capital of Australia?",
+  "Who won the football match on Saturday?",
+  "How do I bake sourdough bread?",
+  "What is the airspeed velocity of an unladen swallow?",
+  "Explain how photosynthesis works.",
+  "Recommend a good science fiction novel.",
+  "What's the weather like in Lisbon?",
+  "How many moons does Jupiter have?",
+  "Translate good morning into Japanese.",
+  "What is the best way to learn the guitar?",
+  "Who painted the ceiling of the Sistine Chapel?",
+  "What is the boiling point of nitrogen?"
+ ]
+}

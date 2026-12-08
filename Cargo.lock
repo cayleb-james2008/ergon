@@ -528,7 +528,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "ergon-rs"
-version = "0.51.9"
+version = "0.51.10"
 dependencies = [
  "futures-util",
  "libc",
@@ -549,6 +549,7 @@ dependencies = [
  "tokio",
  "tokio-postgres-rustls",
  "tokio-util",
+ "unicode-normalization",
  "ureq",
  "webpki-roots 0.26.11",
  "windows",

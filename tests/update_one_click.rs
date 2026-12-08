@@ -14,9 +14,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// A newer version as long as this build's own, because the real program is patched in place.
+fn next() -> String {
+    format!("99.1{}.0", "0".repeat(VERSION.len().saturating_sub(6)))
+}
 /// Tests here run side by side: each gets its own copy of the program and its own port.
 static NEXT_ID: AtomicU16 = AtomicU16::new(0);
-const NEXT: &str = "99.0.0";
 
 /// The real program without debug info (a test build is larger than an update may be).
 fn real_build() -> PathBuf {
@@ -28,9 +31,10 @@ fn real_build() -> PathBuf {
 
 /// The real program with its version text replaced, so it is a genuine newer build of itself.
 fn newer_build(real: &Path) -> Vec<u8> {
-    assert_eq!(VERSION.len(), NEXT.len(), "patching needs same-length versions; adjust NEXT");
+    let next = next();
+    assert_eq!(VERSION.len(), next.len(), "patching needs same-length versions");
     let mut b = std::fs::read(real).unwrap();
-    let (from, to) = (VERSION.as_bytes(), NEXT.as_bytes());
+    let (from, to) = (VERSION.as_bytes(), next.as_bytes());
     let mut i = 0;
     while i + from.len() <= b.len() {
         if &b[i..i + from.len()] == from {
@@ -56,7 +60,7 @@ fn release_server(payload: Vec<u8>) -> u16 {
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
             let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
             let (ct, body): (&str, Vec<u8>) = if path.ends_with("/releases/latest") {
-                let rel = json!({"tag_name": format!("v{NEXT}"), "body": "Fixes", "html_url": "https://github.com/x/y/releases/tag/v99",
+                let rel = json!({"tag_name": format!("v{}", next()), "body": "Fixes", "html_url": "https://github.com/x/y/releases/tag/v99",
                     "assets": [{"name": name, "browser_download_url": format!("http://127.0.0.1:{port}/dl/bin"), "size": payload.len()},
                                {"name": "SHA256SUMS", "browser_download_url": format!("http://127.0.0.1:{port}/dl/sums")}]});
                 ("application/json", rel.to_string().into_bytes())
@@ -180,20 +184,20 @@ fn one_click_update_swaps_restarts_into_the_new_build_confirms_it_and_a_failing_
     // The admin sees that an update is available...
     let (st, seen) = call(b.port, "POST", "/api/update/check");
     assert_eq!(st, 200, "{seen}");
-    assert_eq!((seen["available"].clone(), seen["latest"].clone()), (json!(true), json!(NEXT)), "{seen}");
+    assert_eq!((seen["available"].clone(), seen["latest"].clone()), (json!(true), json!(next())), "{seen}");
     // ...and clicks once.
     let (st, done) = call(b.port, "POST", "/api/update/install");
     assert_eq!(st, 200, "{done}");
-    assert_eq!(done["installed"], json!(NEXT));
+    assert_eq!(done["installed"], json!(next()));
     assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), new, "the file was swapped");
     assert_eq!(std::fs::read(b.dir.join("ergon.prev")).unwrap(), original, "the old build is kept beside it");
-    assert_eq!(b.record()["trial"]["version"], json!(NEXT));
+    assert_eq!(b.record()["trial"]["version"], json!(next()));
     // Still serving the old build until the restart.
     assert_eq!(call(b.port, "GET", "/api/update").0, 200);
 
     // The restart starts the new build in the same process; it answers and confirms itself.
     assert_eq!(call(b.port, "POST", "/api/update/restart").1["restarting"], json!(true));
-    assert!(wait_for(60, || call(b.port, "GET", "/api/update").1["current"] == json!(NEXT)), "new build never answered:\n{}", b.log());
+    assert!(wait_for(60, || call(b.port, "GET", "/api/update").1["current"] == json!(next())), "new build never answered:\n{}", b.log());
     assert!(wait_for(90, || b.record()["trial"].is_null()), "never confirmed: {}\n{}", b.record(), b.log());
     assert_eq!(b.record()["undone"], Value::Null);
     drop(first);
@@ -212,7 +216,7 @@ fn one_click_update_swaps_restarts_into_the_new_build_confirms_it_and_a_failing_
     let _back = b2.start(&[]);
     assert!(wait_for(60, || std::fs::read(b2.dir.join("ergon")).map(|f| f == original).unwrap_or(false)), "never swapped back:\n{}", b2.log());
     assert!(wait_for(60, || call(b2.port, "GET", "/api/update").0 == 200), "the old build does not serve:\n{}", b2.log());
-    assert_eq!(b2.record()["undone"], json!(NEXT), "{}", b2.record());
+    assert_eq!(b2.record()["undone"], json!(next()), "{}", b2.record());
     let _ = std::fs::remove_file(&real);
     let _ = std::fs::remove_dir_all(&b.dir);
     let _ = std::fs::remove_dir_all(&b2.dir);
@@ -286,7 +290,7 @@ fn totals_model(mode: u8) -> (u16, Arc<AtomicU8>) {
 
 /// The program as a new version: the real one, with `setup` run first (shell lines) and the same arguments after.
 fn wrapped(real: &Path, setup: &str) -> Vec<u8> {
-    format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo ergon {NEXT}; exit 0; fi\n{setup}\nexec {} \"$@\"\n", real.display()).into_bytes()
+    format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo ergon {}; exit 0; fi\n{setup}\nexec {} \"$@\"\n", next(), real.display()).into_bytes()
 }
 
 /// A box with an admin and an employee who have each done two tasks with the good AI. Returns the admin's session.
@@ -324,16 +328,16 @@ fn a_new_version_that_makes_recent_work_worse_is_held_back_and_a_clean_one_is_in
     let (st, held) = call_as(b.port, "POST", "/api/update/install", "{}", Some(&admin));
     assert_eq!(st, 409, "{held}\n{}", b.log());
     let line = held["error"].as_str().unwrap().to_string();
-    assert!(line.starts_with("4 of 4 recent tasks got worse: ") && line.ends_with(&format!("Version {NEXT} was not installed.")), "{line}");
+    assert!(line.starts_with("4 of 4 recent tasks got worse: ") && line.ends_with(&format!("Version {} was not installed.", next())), "{line}");
     assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "nothing was swapped");
     assert!(!b.dir.join("ergon.new").exists() && !b.dir.join("data/update-check").exists(), "nothing is left behind");
     let (_, page) = call_as(b.port, "GET", "/api/update", "{}", Some(&admin));
     assert_eq!((page["held"]["line"].as_str(), page["checking"].is_null(), page["can_apply"].clone()), (Some(line.as_str()), true, json!(true)), "{page}");
     // The weekly page and the team hear of it with counts and reasons, never a task.
     let (_, report) = call_as(b.port, "GET", "/api/improve/report", "{}", Some(&admin));
-    assert!(report["text"].as_str().unwrap().contains("Held back before installing: version 99.0.0 was not installed because 4 of 4 recent tasks got worse (different figures 4)"), "{report}");
+    assert!(report["text"].as_str().unwrap().contains(&format!("Held back before installing: version {} was not installed because 4 of 4 recent tasks got worse (different figures 4)", next())), "{report}");
     let (_, tickets) = call_as(b.port, "GET", "/api/support/tickets", "{}", Some(&admin));
-    assert!(tickets.to_string().contains("Version 99.0.0 made 4 of 4 recent tasks worse") && !tickets.to_string().contains("Acme"), "{tickets}");
+    assert!(tickets.to_string().contains(&format!("Version {} made 4 of 4 recent tasks worse", next())) && !tickets.to_string().contains("Acme"), "{tickets}");
 
     // An administrator can still choose it, by asking in plain words (the agent files this same request): a checklist
     // that says why it was held waits for a yes, and nothing is swapped before it.
@@ -344,7 +348,7 @@ fn a_new_version_that_makes_recent_work_worse_is_held_back_and_a_clean_one_is_in
     let id = asked["decision_id"].as_str().unwrap();
     let (st, done) = call_as(b.port, "POST", &format!("/api/decisions/{id}/approve"), "{}", Some(&admin));
     assert_eq!(st, 200, "{done}");
-    assert!(done.to_string().contains(&format!("Installed version {NEXT}")), "{done}");
+    assert!(done.to_string().contains(&format!("Installed version {}", next())), "{done}");
     assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "swapped");
     assert!(call_as(b.port, "GET", "/api/update", "{}", Some(&admin)).1["held"].is_null());
     let (_, again) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
@@ -360,7 +364,7 @@ fn a_new_version_that_makes_recent_work_worse_is_held_back_and_a_clean_one_is_in
     assert_eq!(call_as(c.port, "POST", "/api/update/check", "{}", Some(&admin)).1["available"], json!(true));
     let (st, done) = call_as(c.port, "POST", "/api/update/install", "{}", Some(&admin));
     assert_eq!(st, 200, "{done}\n{}", c.log());
-    assert_eq!((done["installed"].clone(), done["tried"].as_str()), (json!(NEXT), Some("Tried on 4 of your recent tasks: none got worse.")), "{done}");
+    assert_eq!((done["installed"].clone(), done["tried"].as_str()), (json!(next()), Some("Tried on 4 of your recent tasks: none got worse.")), "{done}");
     assert_eq!(std::fs::read(c.dir.join("ergon")).unwrap(), clean);
     let _ = std::fs::remove_file(&real);
     let _ = std::fs::remove_dir_all(&b.dir);
@@ -397,7 +401,7 @@ fn an_admin_can_just_ask_to_update_ergon_and_the_new_version_is_tried_before_it_
     let t = Instant::now();
     let (st, done) = call_as(b.port, "POST", &format!("/api/decisions/{id}/approve"), "{}", Some(&admin));
     assert_eq!(st, 200, "{done}");
-    assert!(done.to_string().contains("Trying version 99.0.0") && t.elapsed() < Duration::from_secs(20), "the yes comes back at once: {done}");
+    assert!(done.to_string().contains(&format!("Trying version {}", next())) && t.elapsed() < Duration::from_secs(20), "the yes comes back at once: {done}");
     // The try runs on its own; when it is clean the new version is in place and the page says what it was tried on.
     assert!(wait_for(120, || std::fs::read(b.dir.join("ergon")).unwrap() != original), "never installed:\n{}", b.log());
     let (_, page) = call_as(b.port, "GET", "/api/update", "{}", Some(&admin));
@@ -420,12 +424,12 @@ fn a_version_that_gets_the_same_answers_in_far_more_steps_is_held_back_and_a_bit
     let original = std::fs::read(b.dir.join("ergon")).unwrap();
     let (st, held) = call_as(b.port, "POST", "/api/update/install", "{}", Some(&admin));
     assert_eq!(st, 409, "{held}\n{}", b.log());
-    assert_eq!(held["error"], format!("Tried on 4 of your recent tasks: the answers held up, but the new version needed about 3.0× as many steps as the one you run now on the same tasks. Version {NEXT} was not installed."));
+    assert_eq!(held["error"], format!("Tried on 4 of your recent tasks: the answers held up, but the new version needed about 3.0× as many steps as the one you run now on the same tasks. Version {} was not installed.", next()));
     assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "nothing was swapped");
     let (_, report) = call_as(b.port, "GET", "/api/improve/report", "{}", Some(&admin));
-    assert!(report["text"].as_str().unwrap().contains("Held back before installing: version 99.0.0 was not installed because it needed about 3.0× as many steps as the running version on the same 4 recent tasks"), "{report}");
+    assert!(report["text"].as_str().unwrap().contains(&format!("Held back before installing: version {} was not installed because it needed about 3.0× as many steps as the running version on the same 4 recent tasks", next())), "{report}");
     let (_, tickets) = call_as(b.port, "GET", "/api/support/tickets", "{}", Some(&admin));
-    assert!(tickets.to_string().contains("Version 99.0.0 costs clearly more than the running version") && !tickets.to_string().contains("Acme"), "{tickets}");
+    assert!(tickets.to_string().contains(&format!("Version {} costs clearly more than the running version", next())) && !tickets.to_string().contains("Acme"), "{tickets}");
 
     // One step more on every task is within the noise of a real AI: it installs, and the page still shows the numbers.
     let (more, _) = totals_model(A_BIT_MORE);
@@ -457,7 +461,7 @@ fn asking_for_the_update_in_a_chat_is_answered_in_that_chat_when_the_try_is_over
     assert_eq!(st, 200, "{approved}");
     // The try takes a few minutes in real life; the person who asked hears how it went right where they asked.
     let told = |text: &str| call_as(b.port, "GET", "/api/threads/main", "{}", Some(&admin)).1.to_string().contains(text);
-    assert!(wait_for(120, || told("tried version 99.0.0 on a copy of your recent work and none of it got worse")), "no answer in the chat:\n{}", b.log());
+    assert!(wait_for(120, || told(&format!("tried version {} on a copy of your recent work and none of it got worse", next()))), "no answer in the chat:\n{}", b.log());
     // The running build is started on a copy to compare what the tasks cost; that must not remove the staged file.
     assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "installed");
     let _ = std::fs::remove_file(&real);
@@ -485,7 +489,7 @@ fn a_one_pc_install_with_no_accounts_can_ask_for_the_update_too() {
     assert_eq!(st, 200, "{approved}");
     assert!(approved["outcome"].as_str().unwrap().starts_with("Started."), "nothing is done yet, so it does not say so: {approved}");
     let told = |text: &str| call_as(b.port, "GET", "/api/threads/main", "{}", None).1.to_string().contains(text);
-    assert!(wait_for(120, || told("tried version 99.0.0 on a copy of your recent work and none of it got worse, so it is installed. It starts when Ergon is next restarted")), "no answer in the chat:\n{}", b.log());
+    assert!(wait_for(120, || told(&format!("tried version {} on a copy of your recent work and none of it got worse, so it is installed. It starts when Ergon is next restarted", next()))), "no answer in the chat:\n{}", b.log());
     assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "installed");
     let _ = std::fs::remove_file(&real);
     let _ = std::fs::remove_dir_all(&b.dir);
@@ -524,7 +528,7 @@ fn a_version_is_held_when_the_ai_is_down_or_when_it_cannot_start_on_a_copy() {
     let (st, held) = call_as(b.port, "POST", "/api/update/install", "{}", Some(&admin));
     assert_eq!(st, 409, "{held}");
     let line = held["error"].as_str().unwrap();
-    assert!(line.starts_with(&format!("Version {NEXT} was not installed: it could not be tried on your recent work (none of your recent tasks could be run on a copy, so the AI may not be reachable)")), "{line}");
+    assert!(line.starts_with(&format!("Version {} was not installed: it could not be tried on your recent work (none of your recent tasks could be run on a copy, so the AI may not be reachable)", next())), "{line}");
     assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original);
     // When the AI is back, the same click tries again and installs.
     mode.store(GOOD, Ordering::SeqCst);

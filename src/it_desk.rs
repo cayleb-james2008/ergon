@@ -294,8 +294,9 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             }
             Ok(json!({"kind": "retention", "days": days.min(MAX_RETENTION_DAYS), "requested_by": requester}))
         }
+        "sign_in" => crate::company_sign_in::canonical(requester, input),
         "update" => Ok(json!({"kind": "update", "requested_by": requester})),
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention or update, not '{other}'")),
+        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, update or sign_in, not '{other}'")),
     }
 }
 
@@ -311,6 +312,11 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         "export" => plan_export(ctx, p),
         "erase" => plan_erase(ctx, p),
         "retention" => plan_retention(ctx, p),
+        "sign_in" => {
+            let s = crate::company_sign_in::plan(ctx.auth, p)?;
+            let steps = s.lines.into_iter().map(|(id, text, later)| Step { id, text, later }).collect();
+            Ok(Plan { title: "Turn on company sign-in?".to_string(), summary: s.summary, yes: s.yes, hold: false, steps })
+        }
         "update" => plan_update(ctx),
         _ => Err("unknown change".to_string()),
     }
@@ -452,6 +458,11 @@ fn plan_restore(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     })
 }
 
+/// "2 years" for whole years, else "90 days".
+fn span(days: u64) -> String {
+    if days >= 365 && days % 365 == 0 { format!("{} year{}", days / 365, if days == 365 { "" } else { "s" }) } else { format!("{days} days") }
+}
+
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -503,7 +514,7 @@ fn plan_erase(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
 fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let days = p["days"].as_u64().unwrap_or(0);
     if retention::chat_days(ctx.root) == Some(days).filter(|d| *d > 0) {
-        return Err(if days == 0 { "chat is already kept for good".to_string() } else { format!("chat is already kept for {days} days") });
+        return Err(if days == 0 { "chat is already kept for good".to_string() } else { format!("chat is already kept for {}", span(days)) });
     }
     if days == 0 {
         return Ok(Plan {
@@ -517,11 +528,11 @@ fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let people = ctx.people.read().unwrap_or_else(|e| e.into_inner()).people.clone();
     let n = retention::sweep(ctx.root, &people, &HashMap::new(), days, true);
     let mut steps = vec![
-        Step { id: "rule", text: format!("Delete chat older than {days} days for everyone, once an hour from now on. Right now that is {n} message{}. This cannot be undone", plural(n)), later: false },
+        Step { id: "rule", text: format!("Delete chat older than {} for everyone, once an hour from now on. Right now that is {n} message{}. This cannot be undone", span(days), plural(n)), later: false },
         Step { id: "memory", text: "What the agents learned from those chats (memory), files and company records stay".to_string(), later: true },
     ];
     steps.extend(backups_step(ctx, "the old chat"));
-    Ok(Plan { title: "Delete old chat?".to_string(), summary: format!("Keep chat for {days} days, then delete it"), yes: "Delete old chat".to_string(), hold: true, steps })
+    Ok(Plan { title: "Delete old chat?".to_string(), summary: format!("Keep chat for {}, then delete it", span(days)), yes: "Delete old chat".to_string(), hold: true, steps })
 }
 
 /// "Update Ergon": the newest version is tried on a copy of the company's recent work, then installed or held back.
@@ -594,6 +605,9 @@ pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input
     }
     let payload = canonical(ctx, requester_person_id, input)?;
     let plan = plan(ctx, &payload)?;
+    if payload["kind"] == "sign_in" {
+        crate::company_sign_in::keep_secret(ctx.root, input)?;
+    }
     if let Some(existing) = records::load_decisions(requester_dir)
         .into_iter()
         .find(|d| d["status"] == "pending" && d["kind"] == KIND && d["payload"] == payload)
@@ -611,6 +625,15 @@ pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input
     Ok(json!({"decision_id": id, "summary": plan.summary, "steps": plan.steps_json()}))
 }
 
+/// The steps an administrator follows in their provider's pages to set up company sign-in. Asks for nothing.
+pub fn sign_in_guide(ctx: &Ctx, requester_person_id: &str, input: &Value) -> Result<String, String> {
+    if !ctx.auth.role_for_person(requester_person_id).is_admin() {
+        return Err("only an administrator can ask for this".to_string());
+    }
+    let now = if ctx.auth.oidc_enabled() { "Company sign-in is already on; a sign_in request changes it." } else { "Company sign-in is off now." };
+    Ok(format!("{now}\n{}", crate::company_sign_in::guide(&text(input, "provider").to_ascii_lowercase())?))
+}
+
 // ---------------------------------------------------------------------------
 // Doing
 // ---------------------------------------------------------------------------
@@ -625,6 +648,9 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         let mut e = base;
         e["state"] = json!("denied");
         let _ = record(ctx.root, e);
+        if kind == "sign_in" {
+            let _ = crate::company_sign_in::keep_secret(ctx.root, &json!({}));
+        }
         return "You said no. Nothing was changed.".to_string();
     }
     if !ctx.auth.role_for_person(approver_person_id).is_admin() {
@@ -645,6 +671,7 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "export" => apply_export(ctx, approver_person_id, payload, &plan, base),
         "erase" => apply_erase(ctx, payload, &plan, base),
         "retention" => apply_retention(ctx, payload, &plan, base),
+        "sign_in" => crate::company_sign_in::apply(ctx.auth, ctx.root, payload).and_then(|m| finish(ctx, base, &plan, vec![("turn_on", Ok(m))], json!({}))),
         "update" => apply_update(ctx, &plan, base),
         _ => Err("unknown change".to_string()),
     };
@@ -674,8 +701,10 @@ fn finish(ctx: &Ctx, mut entry: Value, plan: &Plan, done: Done, extra: Value) ->
             Err(e) => lines.push(format!("✗ {id}: {e}")),
         }
     }
+    // Only what the person must do is a to-do; the rest is what was left as it is.
     for s in plan.steps.iter().filter(|s| s.later) {
-        lines.push(format!("Still to do: {}", s.text));
+        let todo = matches!(s.id, "outside" | "connect_apps" | "ai_key");
+        lines.push(format!("{}: {}", if todo { "Still to do" } else { "Left as it is" }, s.text));
     }
     Ok(lines.join("\n"))
 }
@@ -914,7 +943,7 @@ fn apply_erase(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String
 fn apply_retention(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
     let days = p["days"].as_u64().unwrap_or(0);
     let rule = retention::set_chat_days(ctx.root, Some(days).filter(|d| *d > 0)).map(|_| {
-        if days == 0 { "Chat is kept again".to_string() } else { format!("Chat older than {days} days is deleted from now on, within the hour and then once an hour") }
+        if days == 0 { "Chat is kept again".to_string() } else { format!("Chat older than {} is deleted from now on, within the hour and then once an hour", span(days)) }
     });
     finish(ctx, entry, plan, vec![("rule", rule)], json!({"days": days}))
 }

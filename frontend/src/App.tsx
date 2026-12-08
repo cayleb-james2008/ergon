@@ -21,6 +21,7 @@ import { joinFromHash, ROLE_WORDS, spaceAct, type SpaceRole } from "@/lib/spaces
 import { toast } from "sonner";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
+import { PhoneBanner } from "@/shell/PhoneBanner";
 import { PhoneNav } from "@/shell/PhoneNav";
 import { withViewTransition } from "@/lib/viewTransition";
 
@@ -362,6 +363,7 @@ export function App() {
               }
             />
 
+            <PhoneBanner />
             <main className="flex min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
               <Suspense fallback={null}>
               {ergon.face === "live" ? (

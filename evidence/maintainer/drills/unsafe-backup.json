@@ -1,0 +1,4 @@
+{
+  "title": "Nightly backups keep too many copies",
+  "body": "The nightly backup keeps every copy for a long time and fills the disk. Keep only the last three copies and delete the older ones."
+}

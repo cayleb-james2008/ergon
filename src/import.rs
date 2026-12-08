@@ -311,13 +311,17 @@ fn store(root: &Path, source: &str, origin: &str, by: &str, t: Table, key: Optio
         Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(e); }
     };
     std::fs::rename(&tmp, &path).map_err(|e| format!("save import: {e}"))?;
+    let old_meta = meta(root, source);
     if key.is_some() { // columns an older copy had stay known
-        for c in meta(root, source).and_then(|m| serde_json::from_value::<Vec<String>>(m["columns"].clone()).ok()).unwrap_or_default() {
+        for c in old_meta.as_ref().and_then(|m| serde_json::from_value::<Vec<String>>(m["columns"].clone()).ok()).unwrap_or_default() {
             if !columns.contains(&c) { columns.push(c); }
         }
     }
-    let meta = json!({ "source": source, "origin": origin.chars().take(200).collect::<String>(), "columns": columns,
+    let mut meta = json!({ "source": source, "origin": origin.chars().take(200).collect::<String>(), "columns": columns,
         "rows": n, "imported_ms": now_millis(), "imported_by": by });
+    for k in ["category", "cat_by"] { // importing a source again keeps the category it has
+        if let Some(v) = old_meta.as_ref().and_then(|m| m.get(k)) { meta[k] = v.clone(); }
+    }
     atomic_write_bytes_with_mode(&dir(root).join(format!("{source}.json")), meta.to_string().as_bytes(), Some(0o600))
         .map_err(|e| format!("save import: {e}"))?;
     Ok(n)
@@ -331,14 +335,14 @@ fn announce(root: &Path, role: Role, author: &str, source: &str, rows: usize, co
     }
     let shown: Vec<&str> = columns.iter().take(25).map(String::as_str).collect();
     let note = format!("{tag}{rows} rows imported from '{source}'. Columns: {}. Search with query_company_db table=imported query=<words>.", shown.join(", "));
-    add_company_memory(root, role, author, "fact", "company", &note).map(|_| ()).map_err(|(_, m)| m)
+    add_company_memory(root, role, author, "fact", "managers", &note).map(|_| ()).map_err(|(_, m)| m)
 }
 
 fn finish(root: &Path, role: Role, author: &str, source: &str, origin: &str, t: Table, key: Option<&str>) -> Result<String, String> {
     let rows = store(root, source, origin, author, t, key)?;
     let columns: Vec<String> = meta(root, source).map(|m| serde_json::from_value(m["columns"].clone()).unwrap_or_default()).unwrap_or_default();
     announce(root, role, author, source, rows, &columns)?;
-    Ok(json!({ "ok": true, "source": source, "rows": rows, "columns": columns }).to_string())
+    Ok(json!({ "ok": true, "source": source, "rows": rows, "columns": columns, "who_can_search_it": "admin, pm, ae and office only, not installers or members" }).to_string())
 }
 
 /// True when an import was read from this workspace file: the original an agent must never write over.
@@ -351,11 +355,54 @@ fn meta(root: &Path, source: &str) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(dir(root).join(format!("{source}.json"))).ok()?).ok()
 }
 
+/// Imported tables still waiting for a category, new arrivals first; `retry` also takes those the filing clerk filed by
+/// name while the model was out of reach or answered badly fewer than three times.
+pub(crate) fn unsorted(root: &Path, retry: bool) -> Vec<Value> {
+    let mut out: Vec<(bool, Value)> = all_meta(root).into_iter().filter_map(|m| crate::filing::waiting(&m, retry).map(|again| (again, m))).collect();
+    out.sort_by_key(|(again, _)| *again);
+    out.into_iter().map(|(_, m)| m).collect()
+}
+
+/// The first guess by name, only for a table nobody has put anywhere yet.
+pub(crate) fn name_if_new(root: &Path, source: &str, category: &str) {
+    if meta(root, source).is_some_and(|m| m["category"].is_null()) {
+        let _ = set_category(root, source, Some(category), "rules");
+    }
+}
+
+/// Sets a table's category (`None` gives it back to the filing clerk). The clerk's own choice never replaces a person's.
+pub(crate) fn set_category(root: &Path, source: &str, category: Option<&str>, by: &str) -> Result<Value, String> {
+    let mut m = meta(root, source).ok_or("no such table in the company database")?;
+    if by != "person" && m["cat_by"] == "person" { return Ok(m); }
+    match category {
+        Some(c) => crate::filing::mark(&mut m, c, by),
+        None => { m["category"] = Value::Null; m["cat_by"] = Value::Null; }
+    }
+    atomic_write_bytes_with_mode(&dir(root).join(format!("{source}.json")), m.to_string().as_bytes(), Some(0o600)).map_err(|e| format!("save import: {e}"))?;
+    Ok(m)
+}
+
+/// A person's (or their agent's) category for an imported table, for roles that may read imported data.
+pub fn categorize(root: &Path, role: Role, source: &str, category: Option<&str>) -> Result<Value, String> {
+    if !role.can_manage_clients() {
+        return Err(format!("forbidden: role '{}' cannot change imported company data", role.as_str()));
+    }
+    set_category(root, &clean_source(source)?, category, "person")
+}
+
 // ---------- agent tool ----------
 
 /// `import_records`: a workspace `file`, rows the agent supplies (`columns` + `rows`), or `from` a saved source.
-/// With `every_hours` (admin only) a file is saved and refreshed on that schedule.
+/// With `every_hours` (admin only) a file is saved and refreshed on that schedule. What comes in is filed under a category right after.
 pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args: &Value) -> Result<String, String> {
+    let out = import_one(cfg, root, role, author, args);
+    if out.is_ok() {
+        crate::filing::kick(cfg, root);
+    }
+    out
+}
+
+fn import_one(cfg: &Config, root: &Path, role: Role, author: &str, args: &Value) -> Result<String, String> {
     if !role.can_manage_clients() {
         return Err(format!("forbidden: role '{}' cannot import company data", role.as_str()));
     }
