@@ -97,5 +97,15 @@ grep -A1 "waiting for the short lane" "$AI_SLOT_DIR/st" | grep -q "S2" || fail "
 wait
 [ "$(awk '$2=="S2" && $1=="in"{print NR}' "$log")" -gt "$(awk '$2=="S1" && $1=="out"{print NR}' "$log")" ] || fail "second short run did not wait: $(tr '\n' ' ' < "$log")"
 
+# A short run with room in its lane goes ahead of runs the first aislot queued, which sort by file name.
+run 40m L1 2
+printf 'pid %s: queued by the first aislot\n' $$ > "$AI_SLOT_DIR/wait.1000000000000000000.$$"
+AI_SLOTS=1 "$here/aislot" --max 10m true > /dev/null 2>&1 &
+quick=$!
+sleep 0.8
+ls "$AI_SLOT_DIR" | grep "^wait\." | sort | head -n 1 | grep -q "^wait\.0\.[0-9]*\.$quick$" || fail "a short run does not sort ahead of old waiters: $(ls "$AI_SLOT_DIR")"
+rm -f "$AI_SLOT_DIR/wait.1000000000000000000.$$"
+wait
+
 rm -rf "$AI_SLOT_DIR"
 echo "aislot: lanes ok; 5 short on 2 slots ran in order $order, at most $most together; kill, wait limit, status, exit code, leftover, hand lock, stale record, time limit, progress all ok"

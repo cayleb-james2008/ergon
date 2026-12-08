@@ -94,7 +94,7 @@ def holders():
 def tickets():
     """One per waiter, named so they sort by arrival, with what it says. One whose process is gone is thrown away."""
     live = []
-    for name in sorted(n for n in os.listdir(DIR) if n.startswith("wait.")):
+    for name in sorted((n for n in os.listdir(DIR) if n.startswith("wait.")), key=lambda n: n.split(".")[-2]):
         if os.path.exists("/proc/" + name.rsplit(".", 1)[1]):
             live.append((f"{DIR}/{name}", read(f"{DIR}/{name}")))
         else:
@@ -124,14 +124,23 @@ def lock(i):
 
 
 def take(me, limit):
-    ticket = f"{DIR}/wait.{time.time_ns()}.{os.getpid()}"
+    quick, arrived = limit <= SHORT, f"{time.time_ns()}.{os.getpid()}"
+    ticket = f"{DIR}/wait.{arrived}"
     write(ticket, f"{me}\nmax={limit}\n")
     began, told, unowned = time.time(), False, {}
     try:
         while True:
             with open(f"{DIR}/mutex", "a") as mutex:
                 fcntl.flock(mutex, fcntl.LOCK_EX)
-                for i in range(1, SLOTS + 1) if my_turn(ticket, limit <= SHORT) else ():
+                if quick:
+                    # Runs still queued by the first aislot take any free place when their file name sorts first.
+                    # A short run with room in its lane sorts itself ahead of them; arrival order here ignores that.
+                    free_lane = not any(short(holder(i)) for i in range(1, SLOTS + 1))
+                    wanted = f"{DIR}/wait.{'0.' if free_lane else ''}{arrived}"
+                    if wanted != ticket:
+                        os.rename(ticket, wanted)
+                        ticket = wanted
+                for i in range(1, SLOTS + 1) if my_turn(ticket, quick) else ():
                     if holder(i):
                         unowned.pop(i, None)
                         continue
