@@ -1,0 +1,65 @@
+name: apps-proof
+
+# The real AI builds five different company apps (a tracker, a board, an intake form, a personal checklist, a price lookup) using
+# only the app kit, each opened in the real Ergon window in a real browser; then the five go on one company box for the leak test
+# (no app reads another's tables, people only see their own rows when the app says so, a note reaches the right Today).
+# By hand only: it needs the AI key, takes about an hour and costs a few cents. Evidence goes to evidence/apps-kit/.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-s1igmz]
+    paths: ["scripts/app_proof.py", "scripts/app-grade.mjs", "src/appkit/**", "src/appkit.rs", ".github/workflows/apps-proof.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  apps-proof:
+    name: Five apps built by the real AI, graded in the real window
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # Only reads the cache the other jobs made; this job never writes one.
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-apps-proof-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-real-model-
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build Ergon
+        run: cargo build --locked --bin ergon
+      - name: Browser for the grade
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          echo "E2E_CHROME=/usr/bin/google-chrome" >> "$GITHUB_ENV"
+      - name: Five apps on the real AI
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/app_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --out evidence/apps-kit --parallel 2
+      - name: Forget the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/model-key"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: apps-kit-evidence
+          path: evidence/apps-kit/

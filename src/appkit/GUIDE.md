@@ -1,6 +1,6 @@
 # Building a company app (Ergon house style)
 
-A company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.
+A company app is ONE html page that the whole company opens inside Ergon (right panel), with its records in company-database tables. You write the page; the house style and kit do the rest.
 
 The tool is always `company_app`; the app's name goes in args.name (never call the app's name as a tool).
 
@@ -13,21 +13,25 @@ The tool is always `company_app`; the app's name goes in args.name (never call t
 ```
 `.page.narrow` = one 820px reading column (forms, portals). Plain `.page` = 1120px (boards, grids).
 
-## Data (the "model")
-- The whole app state is ONE JSON object, e.g. `{"lines":["A","B"],"jobs":[{"id":"…","line":"A","title":"…","status":"open"}]}`. Flat arrays of records with a string `id` (use `crypto.randomUUID()`), plain-word `status` values from a fixed list, ISO dates (`2026-12-07`). No nesting deeper than 2. Under ~500 KB.
-- You MUST pass `seed` to build: example data (6 to 15 records) so the first screen is full. Use the real names, vendors, tools, customers and statuses the person told you; only invent a value they did not give, and keep it plainly generic. Never leave the person's own name or a test name in it. The page must still work with empty arrays.
-- `Ergon.mount(render)` draws `render(data)` into #app now and again when anyone changes the data. `render` returns one element and never reads the network itself.
-- `await Ergon.save(d => { d.jobs.push({...}); })` changes the LATEST data safely when two people edit at once (it re-applies your change). Then call `Ergon.redraw()`. Never save the whole old copy back.
+## Data, who is using it, notes: the kit does it (never build login, storage or messaging yourself)
+The page runs locked in: no network, no cookies, no storage of its own. Ergon gives it everything through the kit.
+- **Tables.** Records people add and change (jobs, requests, checklist ticks, price lines) live in company-database tables: `const jobs = table("jobs");` then `await jobs.add({ line: "A", title: "Pour", status: "open" })` (an array adds several), `await jobs.set(id, { status: "done" })` (null removes a field), `await jobs.remove(id)`. Each row comes back as `{ id, ...your fields, _by, _by_name, _at }`: `_by_name` is who added it, `_at` is when (milliseconds). Ids are made for you; never make your own. Plain words for `status` values from a fixed list, ISO dates (`2026-12-07`), numbers as numbers. Up to 5,000 rows per table, 20 tables.
+- **Who is using it.** `const me = await Ergon.me()` gives `{ id, name, role, admin }`; `await Ergon.people()` gives everyone as `[{ id, name, role }]` (for "assigned to" lists). The first screen never asks anyone to sign in or type their name: they are already known.
+- **Notes.** `await notify("Job 112 is on hold.", "pm")` puts a note on that person's Today and wakes their phone. The second argument is a person's `id`, a role (`admin`, `pm`, `ae`, `office`, `installer`, `member`: everyone with it) or left out for the app's owner (a role nobody holds yet simply reaches no one). One short plain sentence; send one only when someone has something to do or know (a request came in, a job went on hold, everything is done), never on every click.
+- **Draw.** `Ergon.mount(render, ["jobs"])` draws `render(data)` into #app now and again whenever anyone changes those tables; `data` is `{ me, jobs: [rows] }`. `render` returns one element and never reads anything else. Writes redraw by themselves. A fixed list of places (lines, crews, days) is just a constant in your code and always shows, even with no rows.
+- **Seed.** You MUST pass `seed` to build: `{ "jobs": [ {...}, {...} ] }`, one key per table, 6 to 15 example rows each so the first screen is full. Use the real names, vendors, tools, customers and statuses the person told you; only invent a value they did not give, and keep it plainly generic. Never leave the person's own name or a test name in it. The page must still work with empty tables.
+- **Who sees what.** Ask the person (inside your questions) only if it matters: should everyone who opens it see everyone's rows (a board, a schedule, prices: leave `rows` out), or should each person see only what they added (a personal checklist, timesheets, requests: build with `rows: "own"`; administrators still see all)? Is it for some roles only (build with `roles: ["office", "pm"]`)? Say what you chose in your reply.
 
 ## Make it robust (the checks that failed most often)
-- The data can be missing a list. Start `render` and every `save` change with `d.items ??= [];` for each list you use. Never assume the seed had it.
-- A grid of fixed places (crews, days, lines) is built from a list in your code and always shows, even with no records; only the records inside are empty.
+- Every table you draw from is in the `mount` list; `data.jobs` is always an array, so `render` never needs to guard it.
+- A row can hold a status, place or value you did not expect (another tool or person added it): look values up with a fallback (`(STATUS[r.status] || [])[1] || ""`) and show what the row says, never crash on it.
 - Keep the main action visible on the first screen (check out, mark done, add): never behind a "Show all" toggle. Every list you show is a real list of rows.
 - Header of a box that holds only a form still gets padding: put the form inside `.rows > .row` or use `.box > .form`.
 - Add `aria-label` to every control that has no visible words (icons, selects without a label).
+- Do not call `fetch`, `localStorage`, `postMessage` or open anything: the checker refuses them and they cannot work.
 
 ## Kit (window.Ergon)
-The helpers are NOT global. Start your script with `const { el, icon, chip, empty, heading, say, save, mount } = Ergon;` (only the ones you use) or write `Ergon.el(...)`. The checker refuses a page that calls one without this.
+The helpers are NOT global. Start your script with `const { el, icon, chip, empty, heading, say, table, notify, mount } = Ergon;` (only the ones you use) or write `Ergon.el(...)`. The checker refuses a page that calls one without this.
 `el(tag, classOrAttrs, ...children)` builds elements (text is always text, never HTML). `icon(name)`: inbox check check-circle clock circle users user package truck warehouse grid list plus x trash search pencil alert file calendar phone mail dollar wrench building pin clipboard pulse pause arrow. `chip(text, tone, count)` tone = ok | warn | bad | info | "". `empty(icon, title, line)`. `heading(icon, text, count)`. `say(message)` writes to #msg.
 
 ## House classes (use these, write almost no CSS)
@@ -56,9 +60,9 @@ The helpers are NOT global. Start your script with `const { el, icon, chip, empt
 ## Build recipe (follow in order, don't skip)
 1. Interview (the first build is refused until you have asked and they have answered: ask in your reply, once, then build when they answer): ask the person at most 3 plain questions (who uses it, what do they decide from it, what does today's tool/sheet look like). If they gave a sheet or file, read it first (import with `import_records` if it is company data).
 2. Spec in 5 lines: purpose, the one question the first screen answers, records and fields, who edits what, what "done" looks like.
-3. Data model: the JSON shape above; write the seed.
+3. Tables: one per kind of record, with the fields each row has; write the seed. Decide who sees what.
 4. Page: skeleton + patterns; chips on top, then the grid or list.
-5. Check your page against the person's own words: every action they asked for (move, mark, add, filter) exists as a control, and the example data uses their real names. Then `company_app build` with name, description, html, seed. The checker returns problems; fix every one and build again until `ok`.
+5. Check your page against the person's own words: every action they asked for (move, mark, add, filter) exists as a control, and the example data uses their real names. Then `company_app build` with name, description, html, seed (and `rows`/`roles` when it should be limited). The checker returns problems; fix every one and build again until `ok`.
 6. Look at what you built: `company_app` build returns a preview link and a readable outline of the first screen; check it answers the person's question.
 7. The person sees a "Would this help?" card with the preview; approve = it is shared in the company library.
 8. After approval, update it only with `company_app build` again with the same name (version goes up).

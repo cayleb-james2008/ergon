@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { AppWindow, Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { TextShimmer } from "@/components/ui/text-shimmer";
@@ -69,6 +69,7 @@ export function decisionLook(d: Decision, agent: string) {
   if (d.kind === "phish_hold" || d.kind === "it_finding" || d.kind === "daily_brief" || d.kind === "meeting_prep" || d.kind === "improvement") {
     return { icon: d.kind === "phish_hold" ? ShieldAlert : ShieldQuestion, title: d.title ?? "Take a look", yes: d.yes ?? "Got it", no: d.no ?? "Not now", hold: false };
   }
+  if (d.kind === "app_note") return { icon: AppWindow, title: d.title ?? "A note from an app", yes: d.yes ?? "Got it", no: d.no ?? "Not now", hold: false };
   if (d.kind === "order_task" || d.kind === "order_note") {
     return { icon: PackageCheck, title: d.title ?? "Order", yes: d.yes ?? "Done", no: d.no ?? "Not now", hold: false };
   }
@@ -209,7 +210,7 @@ export function Today({
 
   const data = brief ?? EMPTY;
   // The morning brief and meeting notes are news, not questions: they never count as waiting on you.
-  const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep";
+  const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep" || d.kind === "app_note";
   const notes = data.pending_decisions.filter(isNote);
   // Asked in your own chat, answered in your own chat: Today keeps only background, scheduled and company items.
   const asks = data.pending_decisions.filter((d) => !isNote(d) && !(d.thread_id && d.thread_id === "main") && !((d.snoozed_until ?? 0) > Date.now()));
@@ -292,8 +293,14 @@ export function Today({
 
           <div className="flex min-w-0 flex-col gap-8">
             {notes.length > 0 && (
-              <Section icon={Sun} title="Your day">
-                {notes.map(card)}
+              <Section icon={Sun} title="Your day" count={notes.length}>
+                {notes.slice(0, 4).map(card)}
+                {notes.length > 4 && (
+                  <details className="text-sm text-ink-2">
+                    <summary className="cursor-pointer">Show {notes.length - 4} more</summary>
+                    <div className="mt-2.5 flex flex-col gap-2.5">{notes.slice(4).map(card)}</div>
+                  </details>
+                )}
               </Section>
             )}
             <Section icon={Inbox} title="Needs your yes" count={needs}>

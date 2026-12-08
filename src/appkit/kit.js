@@ -43,30 +43,44 @@
   const empty = (ic, title, text) => el("div", "empty", icon(ic), el("b", null, title), text ? el("span", null, text) : null);
   const heading = (ic, text, count) => el("h2", null, icon(ic), text, count != null ? el("span", "count", count) : null);
   const say = (m) => { const n = document.getElementById("msg"); if (n) n.textContent = m || ""; };
-  // The app's data is one JSON document on the Ergon box, shared by everyone who opens the app.
-  let rev = 0;
-  const base = location.pathname.replace(/\/?$/, "/");
-  async function load() {
-    const r = await fetch(base + "data", { cache: "no-store" });
-    if (!r.ok) throw new Error("Could not load the data.");
-    const j = await r.json(); rev = j.revision; return j.data;
-  }
-  // save(change): applies change(latest) and stores it; if someone else saved first, loads theirs and applies change again.
-  async function save(change) {
-    for (let i = 0; i < 4; i++) {
-      const cur = await load(); const next = change(cur) ?? cur;
-      const r = await fetch(base + "data", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: next, expected_revision: rev }) });
-      if (r.ok) { rev = (await r.json()).revision; say(""); return next; }
-      if (r.status !== 409) { say((await r.json().catch(() => ({}))).error || "That did not save."); throw new Error("save failed"); }
-    }
-    say("Someone else is editing this at the same time. Try again."); throw new Error("busy");
-  }
-  // mount(render): draws into #app now and again whenever the data changes (others' edits show within a few seconds).
-  async function mount(render, ms = 4000) {
+  // The page runs locked in: no network, no cookies. Everything it keeps or asks goes to the Ergon window around it,
+  // which adds who is asking and which app this is, so a page can only ever reach its own tables.
+  let seq = 0, mine = null, bad = false;
+  const waiting = new Map();
+  addEventListener("message", (e) => {
+    const m = e.data, w = m && waiting.get(m.id);
+    if (e.source !== parent || !w || m.ergonApp !== 1) return;
+    waiting.delete(m.id); m.ok ? w.ok(m.data) : w.no(new Error(m.error || "That did not work."));
+  });
+  const ask = (op, args) => new Promise((ok, no) => {
+    if (parent === window) return no(new Error("Open this app inside Ergon."));
+    const id = ++seq; waiting.set(id, { ok, no }); parent.postMessage({ ergonApp: 1, id, op, args }, "*");
+    setTimeout(() => waiting.delete(id) && no(new Error("Ergon did not answer.")), 20000);
+  });
+  const fail = (e) => { say(e.message); bad = true; throw e; };
+  const me = () => (mine ??= ask("me"));
+  const people = () => ask("people").then((r) => r.people);
+  const notify = (text, to) => ask("notify", { text, to: to || "" }).catch(fail);
+  // table(name): the app's records, kept in the company database. Rows carry id, _by (who added it), _by_name, _at (when).
+  const caches = {};
+  const table = (name) => {
+    const done = (r) => { window.Ergon.redraw && window.Ergon.redraw(true); return r; };
+    return {
+      async list() { const c = caches[name], r = await ask("list", { table: name, have: c && c.rev }); if (!r.same) caches[name] = { rev: r.rev, rows: r.rows }; return caches[name].rows; },
+      add: (rows) => ask("add", { table: name, rows: [].concat(rows) }).then(done, fail),
+      set: (id, fields) => ask("set", { table: name, id, fields }).then(done, fail),
+      remove: (id) => ask("remove", { table: name, id }).then(done, fail),
+    };
+  };
+  // mount(render, ["jobs", "lines"]): draws render({ me, jobs: [rows], lines: [rows] }) into #app now and again whenever anyone changes a table (others' edits show within a few seconds).
+  async function mount(render, names = [], ms = 4000) {
     const app = document.getElementById("app"); let last = "";
-    const draw = (d) => { const s = JSON.stringify(d); if (s === last) return; if (app.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value) return; last = s; app.replaceChildren(render(d)); };
-    const tick = async () => { try { draw(await load()); } catch (e) { say(e.message); } };
+    // Someone else's change never redraws under a half-typed field; the page's own writes always do.
+    const draw = (d, own) => { const s = JSON.stringify(d); if (s === last) return; if (!own && app.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value) return; last = s; app.replaceChildren(render(d)); };
+    const tick = async (own) => {
+      try { const d = { me: await me() }; await Promise.all(names.map(async (n) => { d[n] = await table(n).list(); })); draw(d, own === true); if (bad) { bad = false; say(""); } } catch (e) { say(e.message); bad = true; }
+    };
     window.Ergon.redraw = tick; await tick(); setInterval(tick, ms);
   }
-  window.Ergon = { el, icon, chip, empty, heading, say, load, save, mount };
+  window.Ergon = { el, icon, chip, empty, heading, say, me, people, table, notify, mount };
 })();

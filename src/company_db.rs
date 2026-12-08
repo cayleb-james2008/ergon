@@ -838,6 +838,11 @@ pub fn query_company_db(
             let (total, rows) = crate::import::query(root_data_dir, role, &table_norm, q, limit)?;
             Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
         }
+        // What people keep in company apps (job boards, trackers, forms): the rows each person may see, tagged with their app.
+        "apps" => {
+            let (total, rows) = crate::appkit::query(root_data_dir, principal_person_id, role, q, limit);
+            Ok(json!({ "table": "apps", "total": total, "limit": limit, "rows": rows }))
+        }
         // What every company PC reported, and why each is behind: for the IT desk's agent, administrators only.
         "pcs" => {
             if !role.is_admin() {
@@ -936,7 +941,7 @@ pub fn query_company_db(
         _ => Err((
             400,
             format!(
-                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, mail, imports, imported, pcs, or summary"
+                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, mail, apps, imports, imported, pcs, or summary"
             ),
         )),
     }
