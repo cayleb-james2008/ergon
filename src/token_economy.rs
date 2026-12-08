@@ -806,7 +806,8 @@ pub fn fold_builtin_tools(prompt: String, st: &TokenEconomyState, task: Option<&
         let body = line.trim_start().strip_prefix("- ").unwrap_or("");
         let name = body.split(' ').next().unwrap_or("");
         let is_tool = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
-        if !is_tool || CORE_BUILTIN_TOOLS.contains(&name) || !should_fold_optional_tool(st, name, "", task) {
+        let called_for = name == "growth_loop" && task.is_some_and(crate::growth_engine::wants_idea_test);
+        if !is_tool || called_for || CORE_BUILTIN_TOOLS.contains(&name) || !should_fold_optional_tool(st, name, "", task) {
             kept.push_str(line);
             continue;
         }
@@ -1473,10 +1474,13 @@ mod tests {
         assert_eq!(fold_builtin_tools(prompt.clone(), &st, None), prompt, "a new person sees every tool");
         st.total_runs = 20;
         st.tool_last_used_run.insert("growth_loop".into(), 18);
-        let folded = fold_builtin_tools(prompt, &st, Some("Please audit the Acme contract"));
+        let folded = fold_builtin_tools(prompt.clone(), &st, Some("Please audit the Acme contract"));
         assert!(folded.contains("- read_file {"), "core tools stay");
         assert!(folded.contains("- audit_contract {"), "a tool the task names stays");
         assert!(folded.contains("- growth_loop {"), "a recently used tool stays");
+        st.tool_last_used_run.remove("growth_loop");
+        let ask = fold_builtin_tools(prompt, &st, Some("Which promos work best?"));
+        assert!(ask.contains("- growth_loop {"), "an ask about ideas keeps the idea test described");
         assert!(!folded.contains("- reconcile_ledger {"));
         assert!(folded.contains("tool_help {\"name\": \"...\"} — how to call one of your other built-in tools: reconcile_ledger.\n         SUBAGENTS:\n- researcher — finds things."));
         assert!(builtin_tool_help("reconcile_ledger").unwrap().contains("reconcile ledgers"));

@@ -977,6 +977,20 @@ thread_local! {
     static IN_BATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether the person's words ask for several ideas to be tried against each other. A wrong yes costs
+/// one extra model call; a wrong no lets the model compare by hand, as a real run once did.
+pub fn wants_idea_test(task: &str) -> bool {
+    let low = task.to_lowercase();
+    let words: std::collections::HashSet<&str> = low.split(|c: char| !c.is_alphanumeric()).collect();
+    let any = |list: &[&str]| list.iter().any(|w| words.contains(w));
+    let asks = any(&["test", "try", "trial", "compare", "experiment"]) || (any(&["which"]) && any(&["works", "work", "best", "better", "raises", "lifts", "wins"]));
+    let listed = low.lines().filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_digit())).count() >= 2;
+    let several = listed
+        || any(&["ideas", "promos", "promotions", "offers", "campaigns", "discounts", "incentives", "experiments", "variants"])
+        || (any(&["or"]) && any(&["more", "grow", "raise", "raises", "increase", "boost", "lift"]));
+    asks && several
+}
+
 /// True on the thread of a run that is testing one idea of a batch.
 pub fn in_batch() -> bool {
     IN_BATCH.with(|c| c.get())
@@ -1252,6 +1266,28 @@ mod sharing_tests {
         assert!(may_share(&dir, &later, "ada", "Staff discount rules are on the wall.\n\nThe door code changes on Mondays.").is_ok());
         assert!(may_share(&dir, &later, "ada", "Results\nThe bundle discount code lost.").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_an_ask_about_several_ideas_counts_as_an_idea_test() {
+        for ask in [
+            "Please test these four ideas for me and spend no more than 20 cents",
+            "Which of these actually raises our average order? Test all four:\n1) free shipping\n2) bundle",
+            "Compare these promos against our orders and tell me which one works",
+            "Which works best for more repeat orders, free delivery or 10% off?",
+            "Try a free cookie or a QR code to get more sign-ups",
+        ] {
+            assert!(wants_idea_test(ask), "{ask}");
+        }
+        for ask in [
+            "Compare the two supplier quotes we got and say which is cheaper",
+            "Test that the export button still works",
+            "Draft an offer letter for the new hire",
+            "Which invoices are overdue?",
+            "Add more rows or change the dates in the schedule",
+        ] {
+            assert!(!wants_idea_test(ask), "{ask}");
+        }
     }
 
     #[test]
