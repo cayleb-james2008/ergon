@@ -1933,44 +1933,16 @@ pub(super) fn try_route_company_work(
 }
 
 
-/// Looks for work worth a tool; a tool the model writes is run against its own tests before anyone
-/// is asked about it.
+/// Looks for work worth a tool. When the model finds some, the person's own agent makes the tool in the background and
+/// the "Would this help?" card shows up once it has passed its tests.
 pub(super) fn analyze_and_stage(state: &AppState, runtime: &PersonRuntime, person_id: &str) -> Value {
     let eff = effective_cfg(state, runtime);
     let lib = state.library.lock().unwrap().clone();
     let suite = library::load_suite(&runtime.cfg.data_dir);
     let analysis = proactive_offers::analyze_proactive_offers(&eff, person_id, &suite, &lib, Some(&state.events));
-    let mut resp = analysis.to_json();
-    let Some(ref spec) = analysis.proposed_tool else { return resp };
-    let text = |k: &str| spec[k].as_str().unwrap_or("");
-    match parse_tool_tests(&spec["tests"]).and_then(|tests| {
-        tool_builder::stage_tool_for_approval(
-            &state.cfg.data_dir,
-            &runtime.cfg,
-            person_id,
-            "",
-            text("tool_name"),
-            text("tool_description"),
-            string_list(&spec["params"]),
-            text("source").to_string(),
-            tests,
-        )
-    }) {
-        Ok(pkg) => {
-            proactive_offers::emit_notification(
-                &runtime.cfg.data_dir,
-                Some(&state.events),
-                person_id,
-                "approval_parked",
-                &format!("Would this help? New tool: {}", pkg.name),
-                &format!("I tried it on {} examples and {} worked. Approve to add and share it.", pkg.test_report.total, pkg.test_report.passed),
-                "decision",
-                &pkg.decision_id,
-            );
-            resp["staged_tool"] = pkg.to_json();
-            resp["staged_decision_id"] = json!(pkg.decision_id);
-        }
-        Err(e) => resp["staged_error"] = json!(e),
+    if let Some(brief) = analysis.proposed_tool.clone() {
+        let ctx = ToolCtx { library: state.library.clone(), root_data_dir: state.cfg.data_dir.clone(), person_id: person_id.to_string() };
+        proactive_offers::build_in_background(eff, ctx, brief, state.events.clone());
     }
-    resp
+    analysis.to_json()
 }

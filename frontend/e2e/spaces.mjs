@@ -144,16 +144,26 @@ try {
     return { pass: true, detail: "Files and Changes rows open the file where the work is shown" };
   });
 
-  await step("on a smaller laptop the chat sits beside the canvas and the rest of the space is one tap away", async () => {
+  await step("on a 1280 laptop all four panels still fit; on a smaller window the chat sits beside the canvas and the rest is one tap away", async () => {
     await dana.setViewportSize({ width: 1280, height: 800 });
+    const canvas = dana.getByTestId("space-canvas");
+    await canvas.waitFor({ timeout: 10000 });
+    await dana.waitForTimeout(400);
+    const four = (await dana.getByRole("tab", { name: "Live" }).count()) === 0;
+    const rows = await dana.getByRole("tablist", { name: "Panels" }).getByRole("tab").evaluateAll((els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().top))).size);
+    const room = (await canvas.boundingBox())?.width ?? 0;
+    const chat = (await dana.locator('#space-view [aria-label="Chat"]').first().boundingBox())?.width ?? 0;
+    await shot(dana, "02d-laptop-1280");
+    const fitsAt1280 = await dana.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    await dana.setViewportSize({ width: 1180, height: 800 });
     await dana.getByRole("tab", { name: "Live" }).waitFor({ timeout: 10000 });
     await dana.getByRole("tab", { name: "Live" }).click();
-    await dana.getByTestId("space-canvas").waitFor({ timeout: 10000 });
+    await canvas.waitFor({ timeout: 10000 });
     const tabs = await dana.getByRole("tab").allInnerTexts();
-    await shot(dana, "02d-laptop-1280");
+    await shot(dana, "02d2-narrow-laptop");
     const fits = await dana.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
     await dana.setViewportSize({ width: 1440, height: 900 });
-    return { pass: fits && tabs.some((t) => /Live/.test(t)) && tabs.some((t) => /Changes/.test(t)), detail: tabs.join(" | ") };
+    return { pass: four && rows === 1 && room >= 440 && chat >= 280 && fitsAt1280 && fits && tabs.some((t) => /Live/.test(t)) && tabs.some((t) => /Changes/.test(t)), detail: `1280: four panels ${four}, one tab row ${rows === 1}, canvas ${Math.round(room)} px, chat ${Math.round(chat)} px; 1180: ${tabs.join(" | ")}` };
   });
 
   await step("Dana puts Marcus's change back with one button, and the file is the way it was", async () => {
