@@ -915,7 +915,7 @@ fn finish(ctx: &Ctx, mut entry: Value, plan: &Plan, done: Done, extra: Value) ->
     }
     // Only what the person must do is a to-do; the rest is what was left as it is.
     for s in plan.steps.iter().filter(|s| s.later) {
-        let todo = matches!(s.id, "outside" | "connect_apps" | "ai_key");
+        let todo = matches!(s.id, "outside" | "connect_apps" | "ai_key" | "first_signin" | "waiting");
         lines.push(format!("{}: {}", if todo { "Still to do" } else { "Left as it is" }, s.text));
     }
     Ok(lines.join("\n"))
