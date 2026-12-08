@@ -306,7 +306,7 @@ class Box:
         return open(p, errors="replace").read() if os.path.exists(p) else None
 
 
-def run(binary, key, arm, days, out, seed=7):
+def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE):
     os.makedirs(out, exist_ok=True)
     root = tempfile.mkdtemp(prefix=f"desk-learning-{arm}-")
     data = os.path.join(root, "data")
@@ -314,9 +314,10 @@ def run(binary, key, arm, days, out, seed=7):
     e = Box(binary, data, key, {"ERGON_DESK_LEARNING": arm} if arm != "learn" else {})
     llm = Llm(key)
     rng = random.Random(seed)
+    suffix = "" if edit_share == EDIT_SHARE else f"-edit{round(edit_share * 100)}"
     pick = random.Random(seed * 1000 + 3)
-    way = {(d, i): "edit" if pick.random() < EDIT_SHARE else "chat" for d in range(1, 7) for i in range(4)}
-    result = {"arm": arm, "model": MODEL, "seed": seed, "days": []}
+    way = {(d, i): "edit" if pick.random() < edit_share else "chat" for d in range(1, 7) for i in range(4)}
+    result = {"arm": arm, "model": MODEL, "seed": seed, "edit_share": edit_share, "days": []}
     try:
         for day in range(1, days + 1):
             holdout = day == days and days > 1
@@ -364,7 +365,7 @@ def run(binary, key, arm, days, out, seed=7):
                         item["file_after"] = (fixed if item["fixed_by"] == "edit" else e.read(task["file"]) or "")[:1500]
                 rec["tasks"].append(item)
                 print(f"[{arm}] day {day} {task['kind']:<9} broke {item['first_try_broke']} ({item['seconds']}s)", flush=True)
-                with open(os.path.join(out, f"arm-{arm}-s{seed}.json"), "w") as f:
+                with open(os.path.join(out, f"arm-{arm}-s{seed}{suffix}.json"), "w") as f:
                     json.dump({**result, "days": result["days"] + [rec]}, f, indent=2)
             _, stats = e.call("GET", "/api/learning")
             rec["learning"] = stats
@@ -377,7 +378,7 @@ def run(binary, key, arm, days, out, seed=7):
         result["sam_calls"] = llm.calls
     finally:
         e.stop()
-    with open(os.path.join(out, f"arm-{arm}-s{seed}.json"), "w") as f:
+    with open(os.path.join(out, f"arm-{arm}-s{seed}{suffix}.json"), "w") as f:
         json.dump(result, f, indent=2)
     shutil.rmtree(root, ignore_errors=True)
     return result
@@ -392,12 +393,13 @@ def main():
     ap.add_argument("--days", type=int, default=6)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "evidence", "desk-learning"))
     ap.add_argument("--seed", type=int, default=7, help="a different seed is different customers, dates and amounts")
+    ap.add_argument("--edit-share", type=float, default=EDIT_SHARE, help="share of corrections Sam makes by hand-editing the file instead of telling the agent; 1.0 is a Sam who never says a word in chat")
     ap.add_argument("--base", default=BASE)
     ap.add_argument("--model", default=MODEL)
     a = ap.parse_args()
     BASE, MODEL = a.base, a.model
     key = open(os.path.expanduser(a.key_file)).read().strip()
-    r = run(os.path.abspath(a.binary), key, a.arm, a.days, a.out, a.seed)
+    r = run(os.path.abspath(a.binary), key, a.arm, a.days, a.out, a.seed, a.edit_share)
     print(json.dumps([{"day": d["day"], "breaks": d["breaks"], "clean_tasks": d["clean"], "tasks": len(d["tasks"]), "leaks": d.get("leaks", 0)} for d in r["days"]]))
 
 
