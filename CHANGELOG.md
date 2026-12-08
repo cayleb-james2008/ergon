@@ -15,6 +15,7 @@ itself from the newest release (see README, "Versions and updates").
 - **The yes is on the card in the chat**: your agent no longer sends you to your mail app to approve it.
 - **Less noise**: a step repeated over and over shows once with a count, a task picked up after a restart says so in plain words, and Settings stops asking for an email app password once Microsoft is signed in.
 - **Stop sticks to what you stopped**: its note no longer lands under your next message, so your agent drops the right request.
+- **Library cards** no longer show a half-cut line under an app's description.
 - **New chat is ready to type in**: the cursor lands in the message box, so typing no longer presses the button and piles up empty chats.
 - **Signing out or in on a shared PC starts the page clean**, so the next person never sees the last person's chats, drafts or lists.
 - **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
