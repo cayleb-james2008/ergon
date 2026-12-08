@@ -74,6 +74,19 @@ fn op_name(op: &str) -> Option<&'static str> {
     })
 }
 
+/// What normal rows had to meet applies to an idea's rows too, unless the idea picks on that column itself:
+/// "completed only" must not be asked of one side. A blank or "none" means "without the idea" and stays on normal.
+pub fn like_for_like(pick: &Value, normal: &Value) -> Value {
+    let mut all = pick.as_array().cloned().unwrap_or_default();
+    let named: Vec<String> = all.iter().filter_map(|f| f["col"].as_str()).map(plain).collect();
+    for f in normal.as_array().into_iter().flatten() {
+        if !named.contains(&plain(f["col"].as_str().unwrap_or(""))) && !matches!(plain(&cell_text(&f["value"])).as_str(), "" | "none") {
+            all.push(f.clone());
+        }
+    }
+    Value::Array(all)
+}
+
 /// `where`: [{"col", "value", "op"?}], eq by default. A list of values means any of them.
 fn filters(columns: &[String], list: &Value) -> Result<Vec<(usize, String, Vec<String>)>, String> {
     let Some(list) = list.as_array() else {
@@ -225,6 +238,10 @@ mod tests {
         // The "leave non-numbers out" filter query_table suggests means the same here.
         let numbers = run(&spec, json!([{"col": "order total", "op": "gte", "value": -999999999999i64}])).unwrap();
         assert_eq!((numbers.rows, numbers.skipped), (3, 0));
+        // The real model asked for "completed" on normal rows only; the idea's rows must meet it too.
+        let normal = json!([{"col": "Status", "value": "completed"}, {"col": "Promo", "value": ""}]);
+        let fair = like_for_like(&json!([{"col": "promo", "value": "qr receipt"}]), &normal);
+        assert_eq!(run(&json!({"path": "orders.csv", "fn": "count"}), fair).unwrap().rows, 3);
         assert!(run(&spec, json!([{"col": "Promo", "value": "poster"}])).unwrap_err().contains("no rows"));
         assert!(run(&spec, json!([{"col": "Campaign", "value": "x"}])).unwrap_err().contains("Columns:"));
         assert_eq!(in_words(&spec), "the average order total in orders.csv, only rows where Status is completed");

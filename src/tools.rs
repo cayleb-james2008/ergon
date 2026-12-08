@@ -165,6 +165,14 @@ pub fn take_picture() -> Option<String> {
     PICTURE.take()
 }
 
+/// A missing file with what really sits in its folder, so the next step names a real file instead of guessing again.
+fn missing_file_hint(tool: &str, rel: &str, full: &Path) -> String {
+    let mut names: Vec<String> = full.parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| rd.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect()).unwrap_or_default();
+    names.sort();
+    names.truncate(30);
+    if names.is_empty() { format!("{tool} {rel}: no such file, and its folder does not exist either: list_dir the parent folders first") } else { format!("{tool} {rel}: no such file. That folder holds: {}", names.join(", ")) }
+}
+
 pub fn sandbox_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     sandbox_path_resolving(root, rel, true)
 }
@@ -1024,6 +1032,9 @@ fn execute_tool_with_scope(
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, base, false)?;
             }
             let full = sandbox_path(&cfg.workspace_dir, base)?;
+            if !full.exists() {
+                return Err(missing_file_hint("read_file", rel, &full));
+            }
             if full.is_dir() {
                 let mut names: Vec<String> = std::fs::read_dir(&full).map_err(|e| format!("read_file {rel}: {e}"))?.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect();
                 names.sort();
@@ -1037,6 +1048,9 @@ fn execute_tool_with_scope(
                 },
                 Some(kind) => docs::agent_view(&full, base, kind, sheet)?,
                 None => std::fs::read_to_string(&full).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        return missing_file_hint("read_file", rel, &full);
+                    }
                     if e.kind() == std::io::ErrorKind::InvalidData {
                         format!("read_file {rel}: this is a binary file (not text, PDF, Word, Excel or PowerPoint), so it cannot be read as text")
                     } else {
@@ -2047,6 +2061,8 @@ pub fn execute_tool_full(
             if crate::harness_memory::contains_secret_pattern(instructions) {
                 return Err("those instructions contain something that looks like a secret".to_string());
             }
+            let words = format!("{name}\n{}\n{instructions}", args["description"].as_str().unwrap_or(""));
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
             let mut lib = ctx.library.lock().unwrap();
             let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
             lib.save(&ctx.root_data_dir);
@@ -2110,7 +2126,13 @@ pub fn execute_tool_full(
             let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
             crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
         }
-        "space" => crate::spaces::tool(ctx, args),
+        "space" => {
+            // A post is read by every member's agent.
+            if let Some(text) = args["text"].as_str().or(args["message"].as_str()) {
+                crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, text)?;
+            }
+            crate::spaces::tool(ctx, args)
+        }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
@@ -2458,6 +2480,8 @@ pub fn execute_tool_full(
             Ok(out.to_string())
         }
         "improve_library_item" => {
+            let words = ["description", "instructions", "source", "note"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2668,14 +2692,15 @@ pub fn execute_tool_full(
                                 return Err("send \"where\": the filters that pick this idea's rows. Ergon works out the number from them.".to_string());
                             }
                             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-                            let m = crate::measure::measure(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &args["where"])?;
+                            let picks = crate::measure::like_for_like(&args["where"], &e.measure["baseline_where"]);
+                            let m = crate::measure::measure(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks)?;
                             crate::measure::agrees(&args["metric_after"], &m)?;
-                            Some(m)
+                            Some((m, picks))
                         }
                         None => None,
                     };
                     let after = match &counted {
-                        Some(m) => m.value,
+                        Some((m, _)) => m.value,
                         None => args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
                     };
                     let mut exp = crate::growth_engine::record_experiment_outcome(
@@ -2688,8 +2713,8 @@ pub fn execute_tool_full(
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
-                    if let Some(m) = &counted {
-                        crate::growth_engine::note_rows(&ctx.root_data_dir, id, &args["where"], m.rows)?;
+                    if let Some((m, picks)) = &counted {
+                        crate::growth_engine::note_rows(&ctx.root_data_dir, id, picks, m.rows)?;
                         exp.measure["rows"] = json!(m.rows);
                     }
                     json!({ "ok": true, "experiment": exp.to_json() })
@@ -2699,7 +2724,7 @@ pub fn execute_tool_full(
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                         .unwrap_or_default();
-                    let batch = crate::growth_engine::prepare_batch(
+                    let mut batch = crate::growth_engine::prepare_batch(
                         cfg,
                         ctx,
                         args["goal"].as_str().ok_or("run_experiments needs goal")?,
@@ -2710,6 +2735,7 @@ pub fn execute_tool_full(
                         &args["baseline_where"],
                         &args["metric_before"],
                     )?;
+                    batch.thread = args["_thread"].as_str().unwrap_or("").to_string();
                     crate::growth_engine::run_batch(cfg, ctx, batch)?
                 }
                 "list_playbooks" => {

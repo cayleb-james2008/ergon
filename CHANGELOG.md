@@ -9,9 +9,12 @@ itself from the newest release (see README, "Versions and updates").
 ### Changed
 - **One way to remember, one way to ask for help**: your agent now looks everything up in one place and writes notes for you or for the company through one tool, and uses helpers instead of side chats for parallel work. Older saved steps keep working.
 - **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, and turns down a figure that does not match the data. Idea tests can also be started over the web.
+- **Every mistake becomes a permanent test.** A no, a changed draft, a repeated ask, a Stop, a run that ends without an answer or an unreadable AI reply now leaves one scrubbed case on the box (kind of request, tools, what went wrong, a check where the kind says what "fixed" is). Names, amounts, addresses, links and file names are taken out before anything is kept. The nightly real-model check runs the saved cases (`evals/regressions.json`) and turns red when a steady one fails twice, what edits taught joins the replay of changes to the same wording, and the weekly page says how many were kept. No new screen.
 
 ### Fixed
+- **Signing out or in on a shared PC starts the page clean**, so the next person never sees the last person's chats, drafts or lists.
 - **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
+- **Idea test results stay with you until your yes**: your agent can no longer put them on the shared drive, in a shared helper or in a shared space either, and the result card appears in the chat that asked.
 - **Big spreadsheets no longer stop partway**: cleaning and reconciling now get through tens of thousands of rows, a filter on numbers no longer counts "n/a" as one, and a second wait for a busy AI shows on screen.
 - **A helper that hit a problem says so** instead of looking finished or idle.
 - **Company lessons are found by when they apply first**, as in the system they came from.

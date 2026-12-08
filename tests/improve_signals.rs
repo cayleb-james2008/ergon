@@ -299,6 +299,10 @@ fn pressing_stop_on_a_live_run_leaves_one_signal_per_stopped_run() {
         if kinds(&c).contains(&("retry".into(), "chat".into())) { stopped = true; break; }
     }
     assert!(stopped, "Stop on a live run should be recorded: {:?}", kinds(&c));
+    // ...and the request that was stopped is kept, scrubbed, as a case.
+    let kept: Vec<_> = improve::mistakes::cases(&c).into_iter().filter(|m| m["kind"] == "stop").collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0]["request"], "Write the quarterly summary");
     let _ = chat.join();
     let _ = std::fs::remove_dir_all(&root);
 }

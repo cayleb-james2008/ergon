@@ -2652,8 +2652,9 @@ fn unseen_figures(summary: &str, seen: &str, tools: &str) -> Vec<String> {
     for pair in words.windows(2) {
         let n = pair[1].trim_start_matches('#');
         if matches!(pair[0].as_str(), "invoice" | "invoices") && n.len() >= 3 && n.chars().all(|c| c.is_ascii_digit()) {
-            let near = |hay: &str| hay.contains(&format!("invoice {n}")) || hay.contains(&format!("invoice #{n}")) || hay.contains(&format!("inv-{n}")) || hay.contains(&format!("invoice_{n}"));
-            if !near(seen) {
+            // A record names it an invoice: "invoice 26142", or the number sitting right after an "invoice" column or label.
+            let near = |hay: &str| hay.match_indices(n).any(|(i, _)| { let from = hay.floor_char_boundary(i.saturating_sub(40)); hay[from..i].contains("inv") });
+            if !near(tools) {
                 let t = format!("invoice {n}");
                 if !out.contains(&t) {
                     out.push(t);
@@ -2670,7 +2671,7 @@ fn unseen_figures(summary: &str, seen: &str, tools: &str) -> Vec<String> {
             out.push(st.to_string());
         }
     }
-    out.truncate(5);
+    out.truncate(8);
     out
 }
 
@@ -3890,6 +3891,7 @@ fn run_loop(
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
                 improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), task, &[last_tool.as_str()]);
                 model_gate::note_reply(1);
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
@@ -4751,6 +4753,7 @@ fn run_loop(
             let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
         if let Some(token_economy::Stuck::Stop(times)) = stuck {
+            improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[tool.as_str()]);
             return Ok(LoopOutcome {
                 summary: stuck_reply(&tool, &args, ok, &result_text, times, &ledger.written),
                 steps,
@@ -4762,6 +4765,7 @@ fn run_loop(
             });
         }
     }
+    improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[last_tool.as_str()]);
     Err(format!(
         "I worked on this for {} steps without finishing. What I have so far is saved. Ask me to carry on, or give me one part of it at a time.",
         if *budget >= total_budget_cap { total_budget_cap } else { step_cap }
@@ -6168,6 +6172,9 @@ mod v010_hardening_tests {
         assert_eq!(unseen_figures("The total is $5,900 on PO-9999.", seen, seen), vec!["PO-9999"]);
         assert_eq!(unseen_figures("Both are paid, see invoice 26142.", "quote 26142 is unpaid have they paid", "quote 26142 is unpaid"), vec!["invoice 26142", "paid"]);
         assert!(unseen_figures("It is overdue.", "status: overdue", "status: overdue").is_empty());
+        let sheet = r#"{"invoice":"26142","customer":"x"} {"quote":"26150"}"#;
+        assert!(unseen_figures("See invoice 26142.", sheet, sheet).is_empty());
+        assert_eq!(unseen_figures("See invoice 26150.", sheet, sheet), vec!["invoice 26150"]);
         assert!(unseen_figures("I found no record it shipped.", "", "").is_empty());
     }
 

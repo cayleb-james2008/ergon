@@ -947,20 +947,25 @@ fn telling_words(text: &str) -> std::collections::HashSet<String> {
 }
 
 /// Whether the agent may put `text` where colleagues' agents read it (lessons, company memory,
-/// playbook, goals). Never from inside an idea test or about an idea that was not approved; and
-/// while its person has a winner card to answer, nothing on the same subject.
+/// playbook, goals, shared drive, shared helpers and spaces). Never from inside an idea test or about an idea that was not approved; and
+/// while its person has a winner card to answer, nothing that mentions an idea or retells the test.
 pub fn may_share(root_data_dir: &Path, person_data_dir: &Path, person_id: &str, text: &str) -> Result<(), String> {
     let waiting = crate::records::load_decisions(person_data_dir).iter().any(|d| d["kind"] == "growth_winner" && d["status"] == "pending");
-    let said = telling_words(text);
+    // Line by line: words that only meet across the paragraphs of a long document are not a retelling.
+    let lines: Vec<_> = text.lines().map(telling_words).collect();
     let about_the_test = || {
         load_experiments(root_data_dir).iter().filter(|e| e.batch_id.is_some() && e.created_by == person_id && e.verdict != "winner").any(|e| {
             let idea = telling_words(&e.hypothesis);
-            (!idea.is_empty() && idea.intersection(&said).count() >= idea.len().min(2))
-                || (waiting && !telling_words(&format!("{} {} {}", e.hypothesis, e.goal, e.metric_name)).is_disjoint(&said))
+            let goal = telling_words(&format!("{} {}", e.goal, e.metric_name));
+            // One everyday word of the goal ("order") must not silence a shop's notes for as long as a card waits.
+            lines.iter().any(|said| {
+                (!idea.is_empty() && idea.intersection(said).count() >= idea.len().min(2))
+                    || (waiting && (!idea.is_disjoint(said) || goal.intersection(said).count() >= 3))
+            })
         })
     };
     if in_batch() || about_the_test() {
-        return Err("Not shared: idea test results stay with your person. Only the idea they approve on its card goes to the company. If you need this later, keep it in your own notes with update_memory.".to_string());
+        return Err("Not shared: idea test results stay with your person. Only the idea they approve on its card goes to the company, so don't put them anywhere else colleagues can read. If you need this later, keep it in your own notes with update_memory.".to_string());
     }
     Ok(())
 }
@@ -1001,6 +1006,8 @@ pub struct Batch {
     metric: String,
     how: String,
     budget_usd: f64,
+    /// The chat that asked, so the card shows there; empty for a batch started outside any chat.
+    pub thread: String,
 }
 
 /// Check the ideas, work out the starting number from the person's own data, and write the batch down.
@@ -1060,7 +1067,7 @@ pub fn prepare_batch(
         save_experiments(root, &all)?;
     }
     let how = crate::measure::in_words(measure);
-    Ok(Batch { id: batch_id, experiment_ids: ids, metric_before: base.value, baseline_rows: base.rows, ideas, goal, metric, how, budget_usd })
+    Ok(Batch { id: batch_id, experiment_ids: ids, metric_before: base.value, baseline_rows: base.rows, ideas, goal, metric, how, budget_usd, thread: String::new() })
 }
 
 /// Note which rows an idea's number came from.
@@ -1080,7 +1087,7 @@ pub fn note_rows(root_data_dir: &Path, experiment_id: &str, pick: &Value, rows: 
 /// measuring less than half the best lift is stopped. The best positive lift becomes one approval card
 /// ("growth_winner"); nothing reaches the company playbook until the person says yes.
 pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Result<Value, String> {
-    let Batch { id: batch_id, experiment_ids: ids, metric_before, baseline_rows, ideas, goal, metric, how, budget_usd } = batch;
+    let Batch { id: batch_id, experiment_ids: ids, metric_before, baseline_rows, ideas, goal, metric, how, budget_usd, thread } = batch;
     let root = &ctx.root_data_dir;
     let per_cap = budget_usd / ideas.len() as f64;
 
@@ -1183,7 +1190,7 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
         if winner.is_some() { "growth_winner" } else { "growth_result" },
         &summary,
         None,
-        "main",
+        &thread,
         json!({ "experiment_id": winner, "batch_id": batch_id }),
     );
     Ok(json!({
@@ -1212,6 +1219,25 @@ pub fn approve_winner(root_data_dir: &Path, experiment_id: &str, person_id: &str
 #[cfg(test)]
 mod sharing_tests {
     use super::*;
+
+    #[test]
+    fn a_waiting_card_does_not_silence_unrelated_notes() {
+        let dir = std::env::temp_dir().join(format!("ergon-share-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("company")).unwrap();
+        let idea = GrowthExperiment { id: "e1".into(), title: "Bundle".into(), hypothesis: "bundle discount code BUNDLE10".into(), goal: "Find which promo raises average order value".into(), metric_name: "average order total".into(), batch_id: Some("b".into()), created_by: "ada".into(), verdict: "proposed".into(), ..Default::default() };
+        save_experiments(&dir, &[idea]).unwrap();
+        crate::records::add_decision(&dir, "growth_winner", "card", None, "t1");
+        let may = |text: &str| may_share(&dir, &dir, "ada", text).is_ok();
+        assert!(may("When an order total says n/a, leave that order out and say how many were left out."));
+        assert!(!may("The bundle did well."), "an idea's own word");
+        assert!(!may("The average order value went up a third."), "the test retold without naming an idea");
+        // With the card answered, words that only meet across the lines of a long document are not a retelling.
+        let later = dir.join("later");
+        assert!(may_share(&dir, &later, "ada", "Staff discount rules are on the wall.\n\nThe door code changes on Mondays.").is_ok());
+        assert!(may_share(&dir, &later, "ada", "Results\nThe bundle discount code lost.").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_goal_that_names_a_losing_idea_is_not_passed_on() {
