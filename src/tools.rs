@@ -165,6 +165,14 @@ pub fn take_picture() -> Option<String> {
     PICTURE.take()
 }
 
+/// A missing file with what really sits in its folder, so the next step names a real file instead of guessing again.
+fn missing_file_hint(tool: &str, rel: &str, full: &Path) -> String {
+    let mut names: Vec<String> = full.parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| rd.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect()).unwrap_or_default();
+    names.sort();
+    names.truncate(30);
+    if names.is_empty() { format!("{tool} {rel}: no such file, and its folder does not exist either: list_dir the parent folders first") } else { format!("{tool} {rel}: no such file. That folder holds: {}", names.join(", ")) }
+}
+
 pub fn sandbox_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     sandbox_path_resolving(root, rel, true)
 }
@@ -1024,6 +1032,9 @@ fn execute_tool_with_scope(
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, base, false)?;
             }
             let full = sandbox_path(&cfg.workspace_dir, base)?;
+            if !full.exists() {
+                return Err(missing_file_hint("read_file", rel, &full));
+            }
             if full.is_dir() {
                 let mut names: Vec<String> = std::fs::read_dir(&full).map_err(|e| format!("read_file {rel}: {e}"))?.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect();
                 names.sort();
@@ -1037,6 +1048,9 @@ fn execute_tool_with_scope(
                 },
                 Some(kind) => docs::agent_view(&full, base, kind, sheet)?,
                 None => std::fs::read_to_string(&full).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        return missing_file_hint("read_file", rel, &full);
+                    }
                     if e.kind() == std::io::ErrorKind::InvalidData {
                         format!("read_file {rel}: this is a binary file (not text, PDF, Word, Excel or PowerPoint), so it cannot be read as text")
                     } else {
