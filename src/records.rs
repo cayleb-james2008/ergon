@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 /// Every records store is a JSON file maintained by load → mutate →
 /// save. The server is threaded and the same person can be reached
@@ -596,7 +595,7 @@ pub fn refresh_waiting_saves(cfg: &Config, thread_id: &str) -> Vec<String> {
 /// for a real answer. Returns how many were set aside.
 pub fn set_aside_unanswered(person_data_dir: &Path, now: u64) -> usize {
     const DAY: u64 = 86_400_000;
-    const STAY: [&str; 10] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "needs_review", "growth_winner"];
+    const STAY: [&str; 11] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "change_packet", "needs_review", "growth_winner"];
     with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let (mut n, mut changed) = (0, false);
@@ -640,7 +639,7 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
         let mut items = load_decisions(person_data_dir);
         let d = items.iter_mut().find(|d| d["id"].as_str() == Some(id)).ok_or("decision not found")?;
         let old = d["payload"]["body"].as_str().ok_or("this one has no message text to change")?.to_string();
-        if d["kind"] != "connector_delivery" || d["status"] != "pending" {
+        if !matches!(d["kind"].as_str(), Some("connector_delivery" | "change_packet")) || d["status"] != "pending" {
             return Err("only a message still waiting for your yes can be changed".to_string());
         }
         d["payload"]["body"] = json!(new_body);
@@ -663,6 +662,17 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
         // Outside the records lock: forgetting may close a waiting question.
         crate::trust::forget_recipients(person_data_dir, &edited);
         old
+    })
+}
+
+/// "Not now": the question stays open, but is not put in front of the person again until `until_ms`. Not an answer.
+pub fn snooze_decision(person_data_dir: &Path, id: &str, until_ms: u64) -> bool {
+    with_records_lock(person_data_dir, || {
+        let mut items = load_decisions(person_data_dir);
+        let Some(d) = items.iter_mut().find(|d| d["id"] == id && d["status"] == "pending") else { return false };
+        d["snoozed_until"] = json!(until_ms);
+        save_array(&decisions_path(person_data_dir), "decisions", &items);
+        true
     })
 }
 
@@ -948,13 +958,24 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     // A run that parked a decision ended, but its job waits on the person: not finished until the
     // decision is settled. That job is the first to end in its chat after the question was put;
     // holding the whole chat instead hid everything behind one forgotten yes.
+    // A job whose yes was answered No did not happen, so it is not "done for you" either.
     let waiting: Vec<usize> = decisions
         .iter()
-        .filter(|d| d["status"].as_str() == Some("pending"))
+        .filter(|d| matches!(d["status"].as_str(), Some("pending" | "denied")))
         .filter_map(|d| {
             let thread = d["thread_id"].as_str().filter(|t| !t.is_empty())?;
             let asked = d["ts"].as_u64().unwrap_or(0);
             work.iter().position(|e| e["thread_id"] == thread && e["ts"].as_u64().unwrap_or(0) >= asked)
+        })
+        .collect();
+    let answered_runs: Vec<(Value, u64, String)> = decisions
+        .iter()
+        .filter(|d| d["status"].as_str() == Some("approved") && !d["outcome"].as_str().unwrap_or("").trim().is_empty() && d["kind"] != "connector_delivery")
+        .filter_map(|d| {
+            let thread = d["thread_id"].as_str().filter(|t| !t.is_empty())?;
+            let asked = d["ts"].as_u64().unwrap_or(0);
+            let e = work.iter().find(|e| e["thread_id"] == thread && e["ts"].as_u64().unwrap_or(0) >= asked)?;
+            Some((e["thread_id"].clone(), e["ts"].as_u64().unwrap_or(0), d["outcome"].as_str()?.trim().to_string()))
         })
         .collect();
     // Only finished work counts as finished in the brief — a run
@@ -975,11 +996,13 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
         .take(8)
         .map(|e| {
             let task_str = e["task"].as_str().unwrap_or("");
+            // The run that asked for a yes wrote its line while the yes was open: once answered, the line is what the record says happened.
+            let said = answered_runs.iter().find(|(thread, ts, _)| *thread == e["thread_id"] && *ts == e["ts"].as_u64().unwrap_or(0)).map_or_else(|| e["summary"].clone(), |(_, _, outcome)| json!(outcome));
             let fam = crate::quality_bar::task_family_key(task_str);
             let mut item = json!({
                 "date": date_string_local(e["ts"].as_u64().unwrap_or(0)),
                 "task": e["task"],
-                "summary": e["summary"],
+                "summary": said,
                 "files": e["files"],
                 "thread_id": e["thread_id"],
                 "ts": e["ts"],
@@ -1194,10 +1217,8 @@ pub fn build_graph(people: &[crate::Person], root: &Config, library: &Library) -
 // Clients, Engagements, Model Pricing, Usage Ledger & Metering Summary (v0.33)
 // ---------------------------------------------------------------------------
 
-static CLIENTS_LOCK: Mutex<()> = Mutex::new(());
-
-fn with_clients_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = CLIENTS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_clients_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(clients_path(root_data_dir));
     f()
 }
 
@@ -1761,7 +1782,7 @@ fn save_clients_store_unlocked(root_data_dir: &Path, store: &ClientsStore) -> Re
 }
 
 pub fn load_clients_store(root_data_dir: &Path) -> ClientsStore {
-    with_clients_lock(|| load_clients_store_unlocked(root_data_dir))
+    with_clients_lock(root_data_dir, || load_clients_store_unlocked(root_data_dir))
 }
 
 fn mint_unique_id(desired: Option<&str>, fallback_name: &str, existing: &[&str]) -> Result<String, (u16, String)> {
@@ -1824,7 +1845,7 @@ pub fn create_client_for_person(
         None => "Net 30".to_string(),
     };
 
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         let existing: Vec<&str> = store.clients.iter().map(|c| c.id.as_str()).collect();
         let id = mint_unique_id(body["id"].as_str(), &name, &existing)?;
@@ -1903,7 +1924,7 @@ pub fn update_client(
         .get("payment_terms")
         .map(|v| clean_single_line(v.as_str().unwrap_or(""), 120));
 
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         let Some(client) = store.clients.iter_mut().find(|c| c.id == cid) else {
             return Err((404, "client not found".to_string()));
@@ -1995,7 +2016,7 @@ pub fn create_engagement(
     let period_end_ms = body["period_end_ms"].as_u64();
     let activate = body["activate"].as_bool().unwrap_or(false);
 
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         let Some(client) = store.clients.iter().find(|c| c.id == client_id).cloned() else {
             return Err((404, "client not found".to_string()));
@@ -2123,7 +2144,7 @@ pub fn update_engagement(
     let next_period_end = obj.get("period_end_ms").map(|v| v.as_u64());
     let next_archived = obj.get("archived_ms").map(|v| v.as_u64());
 
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         let Some(eng) = store.engagements.iter_mut().find(|e| e.id == eid) else {
             return Err((404, "engagement not found".to_string()));
@@ -2210,7 +2231,7 @@ pub fn switch_engagement(
     if !clear_requested && requested.is_empty() {
         return Err((400, "engagement_id is required".to_string()));
     }
-    with_clients_lock(|| {
+    with_clients_lock(root_data_dir, || {
         let mut store = load_clients_store_unlocked(root_data_dir);
         if clear_requested && requested.is_empty() {
             store.active_engagement_by_person.remove(person_id);

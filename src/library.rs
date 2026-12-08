@@ -154,6 +154,12 @@ pub fn validate_app_url(raw: &str) -> Result<String, String> {
     Err("app URL must be empty, a relative '/path', or an http(s):// URL".to_string())
 }
 
+/// The id a tool or skill gets when it is published under `name`.
+pub fn item_id(name: &str) -> String {
+    let id: String = slugify(name).chars().take(64).collect();
+    id.trim_end_matches('-').to_string()
+}
+
 pub(crate) fn item(
     id: &str,
     kind: &str,
@@ -633,8 +639,7 @@ impl Library {
         // Cap the id at the loader's validity bound (64 chars), so a
         // long-named skill or tool is never published in a shape the
         // loader would drop on the next boot.
-        let id: String = slugify(&name).chars().take(64).collect();
-        let id = id.trim_end_matches('-').to_string();
+        let id = item_id(&name);
         if let Some(existing) = self.items.iter_mut().find(|i| i.id == id) {
             if existing.builtin {
                 return Err(format!(
@@ -1099,12 +1104,12 @@ pub const DEFAULT_METHOD_PACK: &[MethodArea] = &[
             MethodEntry {
                 id: "hindsight_memory",
                 label: "Hindsight memory",
-                summary: "Use memory_retain, memory_recall, and memory_reflect across sessions",
+                summary: "Remembers across sessions and looks it all up with memory_recall",
             },
             MethodEntry {
                 id: "company_lessons",
                 label: "Company lessons",
-                summary: "Check recall_lessons first and save verified patterns via record_lesson",
+                summary: "Check memory_recall first and save what worked with update_memory",
             },
         ],
     },
@@ -1159,7 +1164,7 @@ pub const DEFAULT_METHOD_PACK: &[MethodArea] = &[
             MethodEntry {
                 id: "main_agent_swarm",
                 label: "Main agent coordination",
-                summary: "Coordinate sub-chats via spawn_sub_session, post_session_board, and list_sub_sessions",
+                summary: "One helper with delegate, several side by side with swarm",
             },
             MethodEntry {
                 id: "tactful_proactivity",

@@ -102,20 +102,24 @@ export function ApprovalCard({
         </div>
       </div>
       {children}
-      <div className="mt-3 flex gap-2">
-        {choices?.length && onPick ? (
-          <div className="flex flex-1 flex-wrap gap-2">
-            {choices.map((c) => (
-              <Button key={c} size="xl" className="h-11 flex-1 text-sm sm:h-11 sm:text-sm" disabled={busy} onClick={() => run(() => onPick(c))}>{c}</Button>
-            ))}
-          </div>
-        ) : hold ? (
-          <HoldButton label={yes} disabled={busy} onConfirm={() => run(onYes)} />
-        ) : (
-          <Button size="xl" className="h-11 flex-1 text-sm sm:h-11 sm:text-sm" disabled={busy} onClick={() => run(onYes)}>{yes}</Button>
-        )}
-        <Button size="xl" variant="outline" className="h-11 flex-1 text-sm sm:h-11 sm:text-sm" disabled={busy} onClick={() => run(onNo)}>{no}</Button>
-      </div>
+      {choices?.length && onPick ? (
+        // Named answers read as a list, each on its own line with its words wrapping; walking away is a quiet "Not now".
+        <div className="mt-3 flex flex-col gap-2">
+          {choices.map((c) => (
+            <Button key={c} size="xl" variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal py-2.5 text-left text-sm sm:h-auto sm:text-sm" disabled={busy} onClick={() => run(() => onPick(c))}>{c}</Button>
+          ))}
+          <Button size="sm" variant="ghost" className="self-start text-ink-2" disabled={busy} onClick={() => run(onNo)}>Not now</Button>
+        </div>
+      ) : (
+        <div className="mt-3 flex gap-2">
+          {hold ? (
+            <HoldButton label={yes} disabled={busy} onConfirm={() => run(onYes)} />
+          ) : (
+            <Button size="xl" className="h-11 flex-1 text-sm sm:h-11 sm:text-sm" disabled={busy} onClick={() => run(onYes)}>{yes}</Button>
+          )}
+          <Button size="xl" variant="outline" className="h-11 flex-1 text-sm sm:h-11 sm:text-sm" disabled={busy} onClick={() => run(onNo)}>{no}</Button>
+        </div>
+      )}
     </section>
   );
 }

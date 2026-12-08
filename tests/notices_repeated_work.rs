@@ -149,10 +149,17 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     assert_eq!(card["thread_id"], "", "no chat to carry on in after the yes");
     assert!(std::fs::read_to_string(workspace.join("tries/sales-by-category/sales-by-category.csv")).unwrap().contains("bread"));
 
-    // One notice for the card, not two.
+    // One notice for the card, not two. The card is saved a moment before its notice, so wait for the notice.
+    let told = |notes: &Value| notes["notifications"].as_array().unwrap().iter().filter_map(|n| n["title"].as_str()).filter(|t| t.starts_with("Would this help? New tool")).count();
+    for _ in 0..100 {
+        if told(&json_of(app, "/api/notifications", &cookie)) > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500)); // time for a wrong second one
     let notes = json_of(app, "/api/notifications", &cookie);
-    let titles: Vec<&str> = notes["notifications"].as_array().unwrap().iter().filter_map(|n| n["title"].as_str()).filter(|t| t.starts_with("Would this help? New tool")).collect();
-    assert_eq!(titles.len(), 1, "{notes}");
+    assert_eq!(told(&notes), 1, "{notes}");
 
     // The build is Ergon's own housekeeping: it leaves nothing in the person's work log, Today or quality bars.
     let work = std::fs::read_to_string(person.join("work.json")).unwrap();

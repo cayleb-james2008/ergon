@@ -9,7 +9,7 @@ key (the box never holds it) and records what was asked, what came back and when
 data only. The ideas run at once, so their requests overlap and some come back busy; Ergon retries those.
 One model, no backup: a failed check is the product's or the model's to fix.
 """
-import argparse, http.client, json, os, random, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import argparse, base64, csv, html, http.client, io, json, os, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -389,9 +389,156 @@ def crowd(box):
     return checks, notes
 
 
+PROMOS = {"FREESHIP": ("free shipping code FREESHIP", 1.15), "BUNDLE10": ("bundle discount code BUNDLE10", 1.30), "LOYALTY": ("loyalty points code LOYALTY", 0.97)}
+IDEAS_ASK = "1) free shipping code FREESHIP\n2) bundle discount code BUNDLE10\n3) loyalty points code LOYALTY\n4) a postcard mailing"
+
+
+def order_export():
+    """Six thousand orders written the way real exports are: money as text, stray case and spaces, cancelled rows, blanks."""
+    rng = random.Random(7)
+    head = ["Order #", "Order Date", "Customer", "Promo Code", "Order Total ($)", "Status"]
+    shops = ["Maple Street Cafe", "Northside Dental", "Alder & Co", "Birch Hill School", "Quay Street Gym", "Tern Cottage Inn"]
+    rows = []
+    for n in range(6000):
+        code = rng.choices(["", *PROMOS], [55, 15, 15, 15])[0]
+        total = round(rng.gauss(200, 40) * (PROMOS[code][1] if code else 1), 2)
+        written = rng.choice([f"${total:,.2f}", f"{total:.2f}", f" {total:,.2f} ", total])
+        status = rng.choices(["Completed", "completed ", "Cancelled", "Refunded", "VOID"], [70, 16, 7, 5, 2])[0]
+        if status in ("Cancelled", "VOID"):
+            written = rng.choice([f"${total * 4:,.2f}", "n/a", ""])  # junk that must not be counted
+        if status == "Refunded":
+            written = f"({total:,.2f})"
+        if rng.random() < 0.02:
+            written = rng.choice(["", "n/a", "TBC"])
+        shown = code and rng.choice([code, code.lower(), f"{code} ", code.title()])
+        rows.append([f"SO-{40000 + n}", f"2026-{rng.randint(1, 11):02d}-{rng.randint(1, 28):02d}", rng.choice(shops), shown, written, status])
+    return head, rows
+
+
+def order_truth(rows):
+    """Average completed order per promo code, worked out here without any of Ergon's code."""
+    groups = {}
+    for _, _, _, code, total, status in rows:
+        text = str(total).strip().replace("$", "").replace(",", "")
+        if status.strip().lower() == "completed" and re.fullmatch(r"-?\d+(\.\d+)?", text):
+            groups.setdefault(code.strip().upper(), []).append(float(text))
+    return {k: (round(sum(v) / len(v), 2), len(v)) for k, v in groups.items()}
+
+
+def xlsx(head, rows):
+    def cell(col, line, v):
+        at = f"{chr(65 + col)}{line}"
+        return f'<c r="{at}"><v>{v}</v></c>' if isinstance(v, float) else f'<c r="{at}" t="inlineStr"><is><t xml:space="preserve">{html.escape(str(v))}</t></is></c>'
+    sheet = "".join(f'<row r="{i}">' + "".join(cell(c, i, v) for c, v in enumerate(r)) + "</row>" for i, r in enumerate([head, *rows], 1))
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/workbook.xml", f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets><sheet name="Orders" sheetId="1" r:id="rId1"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+        z.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="{main}"><sheetData>{sheet}</sheetData></worksheet>')
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def numbers(box):
+    head, rows = order_export()
+    truth = order_truth(rows)
+    erin, sam = box.person("Erin"), box.person("Sam")
+    erin.req("POST", "/api/files/upload", {"path": "orders-2026.xlsx", "content": xlsx(head, rows), "encoding": "base64"})
+    os.makedirs(os.path.join(box.data, "workspace"), exist_ok=True)
+    with open(os.path.join(box.data, "workspace", "orders.csv"), "w", newline="") as f:
+        csv.writer(f).writerows([head, *rows])
+    imported = box.admin.req("POST", "/api/import/sources", {"name": "orders-2026", "kind": "file", "file": "orders.csv"})[0]
+
+    def exps(person):
+        got = (box.read("company", "growth_experiments.json", default={}) or {}).get("experiments", [])
+        return [e for e in got if e.get("created_by") == person]
+
+    def code_of(e):
+        return next((c for c in [*PROMOS, "POSTCARD"] if c.lower() in e["hypothesis"].lower()), "?")
+
+    def judged(label, person):
+        mine = {code_of(e): e for e in exps(person)}
+        base = truth[""][0]
+        return {
+            f"{label}: four ideas tested as one batch": set(mine) == {*PROMOS, "POSTCARD"},
+            f"{label}: the starting number is the data's own ({base})": bool(mine) and all(e["metric_before"] == base for e in mine.values()),
+            f"{label}: each promo's number matches an independent sum": all(c in mine and mine[c].get("metric_after") == truth[c][0] for c in PROMOS),
+            f"{label}: it counted every one of that promo's completed rows": all(c in mine and mine[c].get("measure", {}).get("rows") == truth[c][1] for c in PROMOS),
+            f"{label}: no number for the idea with no rows": "POSTCARD" in mine and mine["POSTCARD"].get("metric_after") is None,
+        }, mine
+
+    st, said = chat(erin, "Which of these actually raises our average order? Test all four, spend no more than 30 cents:\n" + IDEAS_ASK +
+                    "\nOur order export is orders-2026.xlsx. Count completed orders only. Normal is an order with no promo code, I'd guess about $215.")
+    checks = {"the data was imported for the second test": imported == 200, "the chat finished": st == 200}
+    a, mine = judged("from a spreadsheet, asked in chat", "erin")
+    checks.update(a)
+    _, d = erin.req("GET", "/api/decisions")
+    cards = [c for c in d.get("decisions", []) if c.get("kind") == "growth_winner"]
+    checks["one card, proposing the bundle"] = len(cards) == 1 and mine.get("BUNDLE10", {}).get("id") == cards[0].get("experiment_id")
+
+    st2, started = sam.req("POST", "/api/growth/experiments/run", {
+        "goal": "a bigger average order", "metric_name": "average completed order", "budget_usd": 0.30,
+        "ideas": ["free shipping code FREESHIP", "bundle discount code BUNDLE10", "loyalty points code LOYALTY", "a postcard mailing"],
+        "measure": {"source": "orders-2026", "fn": "avg", "col": "Order Total ($)", "where": [{"col": "Status", "value": "completed"}]},
+        "baseline_where": [{"col": "Promo Code", "value": ""}]})
+    checks["the web request started a batch on imported data"] = st2 == 202
+    cards2 = []
+    for _ in range(900):
+        _, d = sam.req("GET", "/api/decisions")
+        cards2 = [c for c in d.get("decisions", []) if str(c.get("kind", "")).startswith("growth")]
+        if cards2:
+            break
+        time.sleep(1)
+    b, mine2 = judged("imported data, started over the web", "sam")
+    checks.update(b)
+    checks["its card proposes the bundle"] = bool(cards2) and mine2.get("BUNDLE10", {}).get("id") == cards2[0].get("experiment_id")
+
+    claimed = [flat(c) for c in box.relay.calls if "you reported" in flat(c)]
+    table = ["| Rows | Independent sum | Completed rows | Chat run | Web run |", "|---|---|---|---|---|"]
+    for code in ["", *PROMOS]:
+        pick = lambda m: m.get(code, {}).get("metric_after") if code else next((e.get("metric_before") for e in m.values()), None)
+        table.append(f"| {code or 'no code'} | {truth[code][0]} | {truth[code][1]} | {pick(mine)} | {pick(mine2)} |")
+    main = [c for c in box.relay.calls if "Growth experiment exp-" not in flat(c)]
+    return checks, [
+        f"## The data\n\n{len(rows)} orders in a spreadsheet and the same rows imported into the company database: money written as text and as numbers, "
+        "stray capitals and spaces, cancelled and void rows holding junk, refunds in brackets, blanks.",
+        "## Numbers\n\n" + "\n".join(table),
+        "## The card\n\n```\n" + "\n---\n".join(c.get("summary", "") for c in cards + cards2) + "\n```",
+        "## What Ergon said back\n\n> " + said[:900].replace("\n", "\n> "),
+        "## A number that disagreed\n\n" + (f"Ergon refused a stated number in {len(claimed)} request(s), and the run carried on with the data's." if claimed else
+                                            "The model never stated its own number in this run; the refusal is shown by the scripted test."),
+        "## What the main agent did\n\n" + "\n".join(f"- {a}" for c in main for a in actions(c))]
+
+
+def memory_doors(box):
+    erin, sam = box.person("Erin"), box.person("Sam")
+    st, said = chat(erin, "Remember this for everyone at the bakery: when the flour delivery is short, photograph the pallet before signing the slip.")
+    shared = json.dumps([box.read("company", f, default=[]) for f in ("experience_library.json", "company_memory.json")]).lower()
+    st2, _ = chat(erin, "Also remember, just for me: I like the morning summary in three lines.")
+    own = open(os.path.join(box.data, "people", "erin", "memory.md")).read().lower()
+    st3, said3 = chat(sam, "The flour delivery came in short this morning. What do we do here?")
+    st4, said4 = chat(sam, "Have two helpers work at once: one drafts a note to the supplier about the short flour, the other writes a short checklist for receiving deliveries. Save both as files.")
+    used = [a for c in box.relay.calls for a in actions(c)]
+    old = [a for a in used if a.split()[0] in ("record_lesson", "write_company_memory", "recall_lessons", "read_company_memory", "spawn_sub_session")]
+    checks = {
+        "the chats finished": (st, st2, st3, st4) == (200, 200, 200, 200),
+        "the shared note reached the company": "pallet" in shared,
+        "the private note stayed private": "three lines" in own and "three lines" not in json.dumps([box.read("company", f, default=[]) for f in ("experience_library.json", "company_memory.json")]).lower(),
+        "a colleague gets the shared note back": "photo" in said3.lower(),
+        "no old tool name was needed": not old,
+        "parallel work went to helpers": any(a.startswith(("swarm", "delegate")) for a in used),
+    }
+    return checks, ["## What Ergon told the colleague\n\n> " + said3[:700].replace("\n", "\n> "), "## What the agents did\n\n" + "\n".join(f"- {a}" for a in used)]
+
+
 SCENARIOS = {
+    "numbers": (numbers, {}, "growth-real-numbers-real-model.md", "Growth: Ergon works the numbers out from the company's own data",
+                "The orders are made up for this proof. Ergon checks the arithmetic; which rows belong to an idea is still the agent's choice, and the card shows that choice so a person can see it."),
+    "memory": (memory_doors, {}, "one-way-memory-real-model.md", "One way to remember and one way to get help, with the real model",
+               "Made-up company. One run; it shows the real model finds the new calls, not how often."),
     "growth": (growth, {}, "growth-parallel-experiments-real-model.md", "Growth: four ideas at once, with the real model",
-               "The numbers come from a file written for this proof. Ergon still cannot check a reported number against real business data (GROW-2). "
+               "The numbers come from a file written for this proof. "
                "Unless an idea above used up its share, this run does not show the cap stopping one; `tests/growth_parallel_experiments.rs` does, with a scripted model."),
     "crowd": (crowd, {}, "ai-line-real-model.md", "Five people at once on one AI key, with the real model",
               "One company box and one key. Several boxes sharing a key do not share a queue."),

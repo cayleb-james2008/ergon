@@ -463,12 +463,13 @@ export function useErgonState() {
       };
       setThoughts((prev) => {
         const idx = prev.findIndex((t) => t.id === step.id);
-        if (idx >= 0) {
+        // A line that starts again (waiting for the AI a second time) is the newest thing happening.
+        if (idx >= 0 && !(prev[idx].done && !step.done)) {
           const next = [...prev];
           next[idx] = step;
           return next;
         }
-        return [...prev.slice(-24), step];
+        return [...prev.filter((t) => t.id !== step.id).slice(-24), step];
       });
     };
 
@@ -974,14 +975,18 @@ export function useErgonState() {
           : payload.action === "approve"
             ? "Action approved."
             : payload.action === "deny"
-              ? "Action held."
+              ? "Okay, nothing done."
               : payload.action === "choose"
                 ? payload.choice_id === "undo"
                   ? "File put back."
                   : "Selection saved."
-                : "Updated card.";
+                : payload.action === "submit"
+                  ? "Saved."
+                  : "Updated card.";
         (failed ? toast.error : toast.success)(label);
         announce(label);
+        // A key typed into a sign-in card: the agent picks the task back up, no need to ask again.
+        if (payload.action === "submit" && r.data.card?.kind === "SetupWizardCard" && r.data.card.status === "connected") setSignedBack(true);
         // The server rewrites the "not deleted yet" note once settled; reload to show it.
         if (payload.action === "approve" || payload.action === "deny") {
           void loadBootstrap();

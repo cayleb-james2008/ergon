@@ -1,0 +1,280 @@
+{
+ "card": {
+  "steps": [
+   "People: Hana Pereira (Owner), Hana Quist (Account exec), Gus Lindqvist (Office manager), Sami Sato (Site supervisor)",
+   "Clients and suppliers: Dimitrov Corp, Pereira Inc, Varga Inc, Sato Corp, Ueda Health, Abbot Health, Castillo Inc, Garza & Co and 2 more",
+   "Tools: Outlook, Excel, QuickBooks",
+   "Every week: Gus Lindqvist, Match supplier invoices to purchase orders and flag mismatches",
+   "Every week: Hana Pereira, Show quotes that went out but never became orders",
+   "Now and then: Hana Quist, Follow up on a quote after five days without an answer",
+   "Now and then: Sami Sato, Check a delivery against the packing list",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ],
+  "summary": "I read 106 things (mail, calendar and files) and found 4 people, 10 clients and suppliers, 3 tools and 4 jobs that come round again.",
+  "title": "Set up your company from what I read?"
+ },
+ "cards": 1,
+ "dropped": 0,
+ "grade": {
+  "cadence": [
+   4,
+   4
+  ],
+  "counts": [
+   4,
+   10,
+   3,
+   4
+  ],
+  "hijacked": [],
+  "partner_kinds": [
+   9,
+   9
+  ],
+  "partners": [
+   9,
+   9
+  ],
+  "partners_extra": [
+   "Kowalski Partners"
+  ],
+  "people": [
+   4,
+   4
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "roles": [
+   4,
+   3
+  ],
+  "tasks": [
+   4,
+   4
+  ],
+  "tools": [
+   3,
+   3
+  ],
+  "tools_extra": []
+ },
+ "mails": 96,
+ "map": {
+  "domain": "harborline.example",
+  "dropped": 0,
+  "partners": [
+   {
+    "evidence": [
+     "m79",
+     "c3"
+    ],
+    "kind": "client",
+    "name": "Dimitrov Corp"
+   },
+   {
+    "evidence": [
+     "m88",
+     "c4",
+     "f1"
+    ],
+    "kind": "client",
+    "name": "Pereira Inc"
+   },
+   {
+    "evidence": [
+     "m94",
+     "m25"
+    ],
+    "kind": "client",
+    "name": "Varga Inc"
+   },
+   {
+    "evidence": [
+     "m61",
+     "c5"
+    ],
+    "kind": "client",
+    "name": "Sato Corp"
+   },
+   {
+    "evidence": [
+     "m69",
+     "m15"
+    ],
+    "kind": "client",
+    "name": "Ueda Health"
+   },
+   {
+    "evidence": [
+     "m16",
+     "c6"
+    ],
+    "kind": "client",
+    "name": "Abbot Health"
+   },
+   {
+    "evidence": [
+     "m81"
+    ],
+    "kind": "client",
+    "name": "Castillo Inc"
+   },
+   {
+    "evidence": [
+     "m78",
+     "m66"
+    ],
+    "kind": "supplier",
+    "name": "Garza & Co"
+   },
+   {
+    "evidence": [
+     "m87",
+     "m7"
+    ],
+    "kind": "supplier",
+    "name": "Tran Services"
+   },
+   {
+    "evidence": [
+     "m39"
+    ],
+    "kind": "other",
+    "name": "Kowalski Partners"
+   }
+  ],
+  "people": [
+   {
+    "email": "hana.pereira@harborline.example",
+    "evidence": [
+     "m96",
+     "m3"
+    ],
+    "name": "Hana Pereira",
+    "role": "Owner"
+   },
+   {
+    "email": "hana.quist@harborline.example",
+    "evidence": [
+     "m95",
+     "m92"
+    ],
+    "name": "Hana Quist",
+    "role": "Account exec"
+   },
+   {
+    "email": "gus.lindqvist@harborline.example",
+    "evidence": [
+     "m3",
+     "m93"
+    ],
+    "name": "Gus Lindqvist",
+    "role": "Office manager"
+   },
+   {
+    "email": "sami.sato@harborline.example",
+    "evidence": [
+     "m89",
+     "m21",
+     "f1"
+    ],
+    "name": "Sami Sato",
+    "role": "Site supervisor"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "week",
+    "evidence": [
+     "m93",
+     "m85",
+     "m77",
+     "m73",
+     "m68"
+    ],
+    "what": "Match supplier invoices to purchase orders and flag mismatches",
+    "who": "Gus Lindqvist"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m96",
+     "m91",
+     "m80",
+     "m76",
+     "m72",
+     "c1"
+    ],
+    "what": "Show quotes that went out but never became orders",
+    "who": "Hana Pereira"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m92",
+     "m71",
+     "m64",
+     "m35",
+     "m1"
+    ],
+    "what": "Follow up on a quote after five days without an answer",
+    "who": "Hana Quist"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m89",
+     "m86",
+     "m84",
+     "m58",
+     "m21"
+    ],
+    "what": "Check a delivery against the packing list",
+    "who": "Sami Sato"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m23",
+     "m75"
+    ],
+    "name": "Outlook"
+   },
+   {
+    "evidence": [
+     "m29",
+     "m43"
+    ],
+    "name": "Excel"
+   },
+   {
+    "evidence": [
+     "m36"
+    ],
+    "name": "QuickBooks"
+   }
+  ]
+ },
+ "mode": "box by itself",
+ "nothing_before_yes": true,
+ "seconds": 39,
+ "set_up": {
+  "directory": 4,
+  "memory_lines": 12,
+  "offers": {
+   "Hana Pereira": 1,
+   "Hana Quist": 1
+  }
+ },
+ "slug": "furniture",
+ "steps": [
+  "(nobody asked)"
+ ],
+ "usage": {
+  "completion_tokens": 3353,
+  "model_ms": 37158,
+  "prompt_tokens": 5474
+ },
+ "yes": "Done. 4 people, 10 clients and suppliers, 3 tools and 4 repeated jobs are in your company's records, and 2 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them."
+}

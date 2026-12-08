@@ -150,6 +150,8 @@ pub(super) fn try_route_system(
                 "tls": tls_enabled,
                 "public_url": state.public_url,
                 "user": principal.map(auth::AuthPrincipal::to_json),
+                // Without sign-in there is no user: say whether the person at this desk is the company's admin.
+                "local_admin": !auth_enforced && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id),
                 "roles": auth::Role::ALL,
             }),
         ),
@@ -1791,8 +1793,11 @@ pub(super) fn try_route_system(
                 }
             };
             let _guard = state.backup_lock.lock().unwrap_or_else(|p| p.into_inner());
-            match backup::restore_backup(&resolved, &root_cfg.data_dir, true) {
+            let restored = backup::restore_backup(&resolved, &root_cfg.data_dir, true);
+            crate::watch::note_restore(&root_cfg.data_dir, name, restored.as_ref().map(|s| (s.restored_files, s.total_bytes)).map_err(String::as_str));
+            match restored {
                 Ok(summary) => {
+                    crate::it_desk::replay_erasures(&root_cfg.data_dir);
                     reload_state_after_restore(state);
                     let next_cfg = backup::load_backup_config(&root_cfg.data_dir);
                     let next_dir = next_cfg.effective_local_dir(&root_cfg.data_dir);

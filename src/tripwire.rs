@@ -461,8 +461,6 @@ pub fn token_hint(nonce: &str) -> String {
     format!("{TOKEN_PREFIX}{}…", &nonce[..nonce.len().min(6)])
 }
 
-static ISSUED_LOCK: Mutex<()> = Mutex::new(());
-
 fn issued_path(root: &Path) -> PathBuf {
     tripwire_dir(root).join("issued.jsonl")
 }
@@ -502,7 +500,7 @@ pub fn issue_token(root: &Path, placement: &str, kind: &str, peer: Option<IpAddr
     .to_string();
     use std::io::Write as _;
     let path = issued_path(root);
-    let _g = lock(&ISSUED_LOCK);
+    lock_file!(path);
     let _ = std::fs::create_dir_all(tripwire_dir(root));
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).append(true);
@@ -532,7 +530,7 @@ pub fn lookup_issued(root: &Path, nonce: &str) -> Option<Value> {
     if keyring(root).breadcrumb_nonce() == nonce {
         return Some(json!({"nonce": nonce, "placement": "desk page HTML comment", "kind": "breadcrumb"}));
     }
-    let _g = lock(&ISSUED_LOCK);
+    lock_file!(issued_path(root));
     load_issued(root).into_iter().find(|t| t["nonce"].as_str() == Some(nonce))
 }
 
@@ -611,7 +609,6 @@ impl Trip {
     }
 }
 
-static EVENTS_LOCK: Mutex<()> = Mutex::new(());
 /// (log root, coalesce key) → (last logged ms, suppressed since).
 type CoalesceMap = HashMap<(PathBuf, String), (u64, u32)>;
 static COALESCE: OnceLock<Mutex<CoalesceMap>> = OnceLock::new();
@@ -648,7 +645,7 @@ fn event_hash(ev: &Value) -> String {
 
 /// Verify the chain: `(ok, length, head_hash, first_bad_index)`.
 pub fn verify_log(root: &Path) -> (bool, usize, String, Option<usize>) {
-    let _g = lock(&EVENTS_LOCK);
+    lock_file!(events_path(root));
     let (anchor, events) = load_log(root);
     verify_events(&anchor, &events)
 }
@@ -704,7 +701,7 @@ pub fn record(root: &Path, trip: &Trip) -> Option<Value> {
             map.clear();
         }
     }
-    let _g = lock(&EVENTS_LOCK);
+    lock_file!(events_path(root));
     let (mut anchor, mut events) = load_log(root);
     let prev = events
         .last()
@@ -754,7 +751,7 @@ pub fn record(root: &Path, trip: &Trip) -> Option<Value> {
 /// Events visible to one person: their own agent's trips plus
 /// machine-level (perimeter) events, newest first.
 pub fn events_for(root: &Path, person_id: &str, limit: usize) -> Vec<Value> {
-    let _g = lock(&EVENTS_LOCK);
+    lock_file!(events_path(root));
     let (_, events) = load_log(root);
     events
         .into_iter()
@@ -776,7 +773,7 @@ pub fn set_aside_for_admin(root: &Path, admin_id: &str, limit: usize) -> Vec<Val
     if !crate::auth::manages_company(root, admin_id) {
         return Vec::new();
     }
-    let _g = lock(&EVENTS_LOCK);
+    lock_file!(events_path(root));
     let (_, events) = load_log(root);
     events
         .into_iter()
@@ -825,8 +822,6 @@ pub struct Policy {
     pub block_hosts: Vec<String>,
 }
 
-static POLICY_LOCK: Mutex<()> = Mutex::new(());
-
 fn policy_path(root: &Path) -> PathBuf {
     tripwire_dir(root).join("policy.json")
 }
@@ -862,7 +857,7 @@ pub fn update_policy(root: &Path, list: &str, host: &str, add: bool) -> Result<P
     if host.is_empty() || host.len() > 253 || host.contains(|c: char| c.is_whitespace() || c == '/') {
         return Err("give a host name or address, like wiki.local or 10.0.0.5".to_string());
     }
-    let _g = lock(&POLICY_LOCK);
+    lock_file!(policy_path(root));
     let mut p = load_policy(root);
     let target = match list {
         "allow" => &mut p.allow_hosts,
@@ -2925,7 +2920,9 @@ impl RunTraps {
 
     fn post_tool(&mut self, tool: &str, args: &Value, result: &Result<String, String>) {
         let ran = result.as_ref().is_ok_and(|r| !r.starts_with("parked for your person's approval"));
-        if ran && self.brought_in_content(tool, args) {
+        // Company memory is written by colleagues, so a recall that found some read outside content.
+        let colleagues = tool == "memory_recall" && result.as_ref().is_ok_and(|r| r.contains("\"company_memory\""));
+        if ran && (self.brought_in_content(tool, args) || colleagues) {
             self.read_outside = true;
         }
         match result {

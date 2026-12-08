@@ -78,15 +78,16 @@ fn attach_items(root: &Config, jobs: &mut [Value]) {
             }
             // Ordered (from the job's own text) against what is boxed, worked out here so nobody does the sum.
             let details = s(j, "details").to_lowercase();
-            let boxing: Vec<Value> = details.split(',').filter_map(|part| {
+            // All or nothing: one phrase that is not "<number> <maker> <thing>" with something boxed (a name like "9 to 5 Seating", a maker spelled differently) and no verdict is given.
+            let boxing: Vec<Value> = details.split(',').map(|part| {
                 let part = part.trim();
                 let (n, what) = part.split_once(' ')?;
-                let ordered: u64 = n.parse().ok()?;
+                let ordered: u64 = n.parse().ok().filter(|_| !what.starts_with("to "))?;
                 let boxed: u64 = items.as_array().into_iter().flatten()
                     .filter(|i| { let (maker, name) = (s(i, "maker").to_lowercase(), s(i, "name").to_lowercase()); what.contains(&maker) && name.split_whitespace().last().is_some_and(|w| what.contains(w.trim_end_matches('s'))) })
                     .map(|i| i["qty"].as_u64().unwrap_or(0)).sum();
-                Some(json!({"ordered": part, "ordered_qty": ordered, "boxed_qty": boxed, "short_by": ordered.saturating_sub(boxed)}))
-            }).collect();
+                Some(json!({"ordered": part, "ordered_qty": ordered, "boxed_qty": boxed, "short_by": ordered.saturating_sub(boxed)})).filter(|_| boxed > 0)
+            }).collect::<Option<Vec<_>>>().unwrap_or_default();
             if !boxing.is_empty() {
                 j["ready_to_ship"] = json!(boxing.iter().all(|b| b["short_by"] == json!(0)));
                 j["boxing"] = Value::Array(boxing);
@@ -121,11 +122,11 @@ fn by_status<'a>(jobs: impl IntoIterator<Item = &'a Value>) -> Value {
 pub fn run(root: &Config, who: &str, args: &Value) -> Result<Value, String> {
     let action = args["action"].as_str().unwrap_or("get");
     if action == "get" {
-        return Ok(view(root, &with_lock(|| load(root))));
+        return Ok(view(root, &with_lock(root, || load(root))));
     }
     if action == "find" {
         let (text, line, status) = (s(args, "text").to_lowercase(), s(args, "line").to_uppercase(), s(args, "status"));
-        let b = with_lock(|| load(root));
+        let b = with_lock(root, || load(root));
         let hits: Vec<&Value> = b["jobs"].as_array().into_iter().flatten().filter(|j| {
             (text.is_empty() || format!("{} {}", s(j, "title"), s(j, "details")).to_lowercase().contains(&text))
                 && (line.is_empty() || s(j, "line") == line)
@@ -150,7 +151,7 @@ pub fn run(root: &Config, who: &str, args: &Value) -> Result<Value, String> {
     if status.is_some_and(|t| !STATUSES.contains(&t)) {
         return Err("status must be open, hold, ready or done".to_string());
     }
-    with_lock(|| {
+    with_lock(root, || {
         let mut b = load(root);
         let jobs = b["jobs"].as_array_mut().ok_or("the board file is damaged")?;
         let at = jobs.iter().position(|j| !s(args, "id").is_empty() && s(j, "id") == s(args, "id"));
@@ -256,7 +257,7 @@ pub fn scan(root: &Config, image: &str) -> Result<Value, String> {
         Err(_) if codes => {}
         Err(e) => return Err(e),
     }
-    let b = with_lock(|| load(root));
+    let b = with_lock(root, || load(root));
     Ok(json!({"ok": true, "read_by": if codes { "barcode" } else { "photo" }, "found": matches(&labels, &db, &b)}))
 }
 
@@ -289,7 +290,7 @@ fn matches(labels: &[Value], db: &[Value], board: &Value) -> Vec<Value> {
 /// Customer and job names on the board and in the company's job records, for the voice word list.
 pub fn names(root: &Config) -> Vec<String> {
     let mut out = Vec::new();
-    for j in with_lock(|| load(root))["jobs"].as_array().into_iter().flatten().chain(records_of(root).iter()) {
+    for j in with_lock(root, || load(root))["jobs"].as_array().into_iter().flatten().chain(records_of(root).iter()) {
         for k in ["customer", "title"] {
             let t = s(j, k).trim();
             // A board title reads "Customer, what it is": the part before the comma is the name people say.
@@ -348,6 +349,10 @@ mod tests {
         let mut jobs = vec![json!({"ref": "PO-4425", "details": "48 Agati chairs, 8 Borroughs bays"})];
         attach_items(&cfg, &mut jobs);
         assert_eq!((jobs[0]["ready_to_ship"].clone(), jobs[0]["boxing"][0]["short_by"].clone(), jobs[0]["boxing"][1]["short_by"].clone()), (json!(false), json!(40), json!(0)));
+        // No verdict beats a wrong one: a maker named "9 to 5 Seating", or a phrase nothing boxed matches.
+        let mut jobs = vec![json!({"ref": "PO-4425", "details": "9 to 5 Seating chairs, 8 Borroughs bays"}), json!({"ref": "PO-4425", "details": "48 Yale seats, 8 Borroughs bays"})];
+        attach_items(&cfg, &mut jobs);
+        assert!(jobs.iter().all(|j| j.get("boxing").is_none() && j.get("ready_to_ship").is_none()), "{jobs:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

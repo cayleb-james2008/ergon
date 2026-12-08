@@ -29,7 +29,7 @@ pub(crate) fn dir(root: &Path) -> PathBuf {
     company_dir(root).join("imports")
 }
 
-fn clean_source(raw: &str) -> Result<String, String> {
+pub(crate) fn clean_source(raw: &str) -> Result<String, String> {
     let s = raw.trim().to_ascii_lowercase();
     let ok = !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if ok { Ok(s) } else { Err("source must be 1-40 letters, digits, - or _ (for example quickbooks-2023)".into()) }
@@ -191,6 +191,36 @@ fn open_vcf(path: &Path) -> Result<Table, String> {
     Ok(Table { columns: ["name", "email", "phone", "organization", "address", "note"].map(String::from).to_vec(), rows: Box::new(rows.into_iter()) })
 }
 
+/// A calendar export (.ics): one row per event, with who is invited and how a series repeats.
+fn open_ics(path: &Path) -> Result<Table, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("could not read file: {e}"))?;
+    let text = raw.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
+    let unescape = |v: &str| v.replace("\\n", " ").replace("\\,", ",").replace("\\;", ";");
+    // "ORGANIZER;CN=Ana Brandt:mailto:ana@x.example" -> "Ana Brandt <ana@x.example>"
+    let who = |params: &str, v: &str| {
+        let name = params.split(';').find_map(|p| p.strip_prefix("CN=")).unwrap_or("").trim_matches('"');
+        format!("{name} <{}>", v.trim().trim_start_matches("mailto:").trim_start_matches("MAILTO:"))
+    };
+    let when = |v: &str| { let d: String = v.chars().filter(char::is_ascii_digit).collect(); if d.len() >= 8 { format!("{}-{}-{}{}", &d[..4], &d[4..6], &d[6..8], if d.len() >= 12 { format!("T{}:{}", &d[8..10], &d[10..12]) } else { String::new() }) } else { v.to_string() } };
+    let rows = text.split("BEGIN:VEVENT").skip(1).map(|ev| {
+        let ev = ev.split("END:VEVENT").next().unwrap_or("");
+        let (mut f, mut guests) = (std::collections::HashMap::<String, String>::new(), Vec::<String>::new());
+        for l in ev.lines() {
+            let Some((head, v)) = l.split_once(':') else { continue };
+            let (key, params) = head.split_once(';').unwrap_or((head, ""));
+            match key.to_ascii_uppercase().as_str() {
+                "ATTENDEE" => guests.push(who(params, v)),
+                "ORGANIZER" => { f.insert("o".into(), who(params, v)); }
+                k @ ("UID" | "SUMMARY" | "DTSTART" | "RRULE" | "LOCATION" | "DESCRIPTION") => { f.entry(k.into()).or_insert_with(|| unescape(v.trim())); }
+                _ => {}
+            }
+        }
+        let g = |k: &str| f.get(k).cloned().unwrap_or_default();
+        Ok(vec![g("UID"), g("SUMMARY"), when(&g("DTSTART")), g("o"), guests.join("; "), g("RRULE"), g("LOCATION"), g("DESCRIPTION")])
+    }).collect::<Vec<Row>>();
+    Ok(Table { columns: ["id", "subject", "start", "organizer", "attendees", "recurrence", "location", "description"].map(String::from).to_vec(), rows: Box::new(rows.into_iter()) })
+}
+
 /// Opens a workspace file by what it is: csv/tsv/jsonl stream, xlsx/json load whole, mail and contacts are parsed.
 pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, String> {
     let ext = rel.split('#').next().unwrap_or("").rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -202,6 +232,7 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
         "mbox" => open_mbox(&full()?),
         "eml" => { let raw = std::fs::read_to_string(full()?).map_err(|e| e.to_string())?; Ok(mail_table(Box::new(std::iter::once(Ok(mail_row(&raw)))))) }
         "vcf" => open_vcf(&full()?),
+        "ics" => open_ics(&full()?),
         "txt" if tabular_text(&full()?) => open_csv(&full()?, b'\t'),
         "txt" | "md" => document(rel, std::fs::read_to_string(full()?).map_err(|e| e.to_string())?.split("\n\n").map(str::to_string).collect()),
         // "sheet": "table" (or "table2") imports a table read off a scan, with its first row as the columns.
@@ -218,7 +249,7 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
             let t = tables::load_table(cfg, rel, sheet)?;
             Ok(Table { columns: t.columns, rows: Box::new(t.rows.into_iter().map(Ok)) })
         }
-        _ => Err(format!("cannot read .{ext} files. Supported: csv, tsv, xlsx, json, jsonl, mbox, eml, vcf, pdf, txt, md. For anything else (an app, a screen), read it with your other tools and pass columns + rows, or call learn_task")),
+        _ => Err(format!("cannot read .{ext} files. Supported: csv, tsv, xlsx, json, jsonl, mbox, eml, vcf, ics, pdf, txt, md. For anything else (an app, a screen), read it with your other tools and pass columns + rows, or call learn_task")),
     }
 }
 
@@ -311,13 +342,17 @@ fn store(root: &Path, source: &str, origin: &str, by: &str, t: Table, key: Optio
         Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(e); }
     };
     std::fs::rename(&tmp, &path).map_err(|e| format!("save import: {e}"))?;
+    let old_meta = meta(root, source);
     if key.is_some() { // columns an older copy had stay known
-        for c in meta(root, source).and_then(|m| serde_json::from_value::<Vec<String>>(m["columns"].clone()).ok()).unwrap_or_default() {
+        for c in old_meta.as_ref().and_then(|m| serde_json::from_value::<Vec<String>>(m["columns"].clone()).ok()).unwrap_or_default() {
             if !columns.contains(&c) { columns.push(c); }
         }
     }
-    let meta = json!({ "source": source, "origin": origin.chars().take(200).collect::<String>(), "columns": columns,
+    let mut meta = json!({ "source": source, "origin": origin.chars().take(200).collect::<String>(), "columns": columns,
         "rows": n, "imported_ms": now_millis(), "imported_by": by });
+    for k in ["category", "cat_by"] { // importing a source again keeps the category it has
+        if let Some(v) = old_meta.as_ref().and_then(|m| m.get(k)) { meta[k] = v.clone(); }
+    }
     atomic_write_bytes_with_mode(&dir(root).join(format!("{source}.json")), meta.to_string().as_bytes(), Some(0o600))
         .map_err(|e| format!("save import: {e}"))?;
     Ok(n)
@@ -331,14 +366,14 @@ fn announce(root: &Path, role: Role, author: &str, source: &str, rows: usize, co
     }
     let shown: Vec<&str> = columns.iter().take(25).map(String::as_str).collect();
     let note = format!("{tag}{rows} rows imported from '{source}'. Columns: {}. Search with query_company_db table=imported query=<words>.", shown.join(", "));
-    add_company_memory(root, role, author, "fact", "company", &note).map(|_| ()).map_err(|(_, m)| m)
+    add_company_memory(root, role, author, "fact", "managers", &note).map(|_| ()).map_err(|(_, m)| m)
 }
 
 fn finish(root: &Path, role: Role, author: &str, source: &str, origin: &str, t: Table, key: Option<&str>) -> Result<String, String> {
     let rows = store(root, source, origin, author, t, key)?;
     let columns: Vec<String> = meta(root, source).map(|m| serde_json::from_value(m["columns"].clone()).unwrap_or_default()).unwrap_or_default();
     announce(root, role, author, source, rows, &columns)?;
-    Ok(json!({ "ok": true, "source": source, "rows": rows, "columns": columns }).to_string())
+    Ok(json!({ "ok": true, "source": source, "rows": rows, "columns": columns, "who_can_search_it": "admin, pm, ae and office only, not installers or members" }).to_string())
 }
 
 /// True when an import was read from this workspace file: the original an agent must never write over.
@@ -347,15 +382,58 @@ pub fn is_import_source(root: &Path, rel: &str) -> bool {
     all_meta(root).iter().any(|d| d["file"].as_str() == Some(rel))
 }
 
-fn meta(root: &Path, source: &str) -> Option<Value> {
+pub(crate) fn meta(root: &Path, source: &str) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(dir(root).join(format!("{source}.json"))).ok()?).ok()
+}
+
+/// Imported tables still waiting for a category, new arrivals first; `retry` also takes those the filing clerk filed by
+/// name while the model was out of reach or answered badly fewer than three times.
+pub(crate) fn unsorted(root: &Path, retry: bool) -> Vec<Value> {
+    let mut out: Vec<(bool, Value)> = all_meta(root).into_iter().filter_map(|m| crate::filing::waiting(&m, retry).map(|again| (again, m))).collect();
+    out.sort_by_key(|(again, _)| *again);
+    out.into_iter().map(|(_, m)| m).collect()
+}
+
+/// The first guess by name, only for a table nobody has put anywhere yet.
+pub(crate) fn name_if_new(root: &Path, source: &str, category: &str) {
+    if meta(root, source).is_some_and(|m| m["category"].is_null()) {
+        let _ = set_category(root, source, Some(category), "rules");
+    }
+}
+
+/// Sets a table's category (`None` gives it back to the filing clerk). The clerk's own choice never replaces a person's.
+pub(crate) fn set_category(root: &Path, source: &str, category: Option<&str>, by: &str) -> Result<Value, String> {
+    let mut m = meta(root, source).ok_or("no such table in the company database")?;
+    if by != "person" && m["cat_by"] == "person" { return Ok(m); }
+    match category {
+        Some(c) => crate::filing::mark(&mut m, c, by),
+        None => { m["category"] = Value::Null; m["cat_by"] = Value::Null; }
+    }
+    atomic_write_bytes_with_mode(&dir(root).join(format!("{source}.json")), m.to_string().as_bytes(), Some(0o600)).map_err(|e| format!("save import: {e}"))?;
+    Ok(m)
+}
+
+/// A person's (or their agent's) category for an imported table, for roles that may read imported data.
+pub fn categorize(root: &Path, role: Role, source: &str, category: Option<&str>) -> Result<Value, String> {
+    if !role.can_manage_clients() {
+        return Err(format!("forbidden: role '{}' cannot change imported company data", role.as_str()));
+    }
+    set_category(root, &clean_source(source)?, category, "person")
 }
 
 // ---------- agent tool ----------
 
 /// `import_records`: a workspace `file`, rows the agent supplies (`columns` + `rows`), or `from` a saved source.
-/// With `every_hours` (admin only) a file is saved and refreshed on that schedule.
+/// With `every_hours` (admin only) a file is saved and refreshed on that schedule. What comes in is filed under a category right after.
 pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args: &Value) -> Result<String, String> {
+    let out = import_one(cfg, root, role, author, args);
+    if out.is_ok() {
+        crate::filing::kick(cfg, root);
+    }
+    out
+}
+
+fn import_one(cfg: &Config, root: &Path, role: Role, author: &str, args: &Value) -> Result<String, String> {
     if !role.can_manage_clients() {
         return Err(format!("forbidden: role '{}' cannot import company data", role.as_str()));
     }
@@ -461,7 +539,7 @@ pub fn forget_source(root: &Path, source: &str) -> Result<bool, String> {
 fn check(root: &Path, def: &Value) -> Result<(), String> {
     match def["kind"].as_str().unwrap_or("") {
         "file" => open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None).map(drop),
-        "outlook" => import_mail::check(root, def),
+        "outlook" | "outlook_calendar" => import_mail::check(root, def),
         "rest" | "googlesheet" => import_web::check(root, def),
         _ => import_db::tables(root, def).map(drop),
     }
@@ -488,6 +566,7 @@ fn pull(root: &Path, role: Role, author: &str, source: &str, def: &Value) -> Res
         ("googlesheet", _) => finish(root, role, author, source, &origin, import_web::googlesheet(root, def)?, key),
         // Mail is merged by message id and only asks for what arrived since the last run.
         ("outlook", _) => finish(root, role, author, source, &origin, import_mail::outlook(root, def)?, key.or(Some("id"))),
+        ("outlook_calendar", _) => finish(root, role, author, source, &origin, import_mail::calendar(root, def)?, key.or(Some("id"))),
         ("file", _) => finish(root, role, author, source, &origin, open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None)?, key),
         (_, Some(_)) => finish(root, role, author, source, &origin, import_db::fetch(root, def, None)?, key),
         _ => {
@@ -553,10 +632,10 @@ pub fn list(root: &Path) -> Vec<Value> {
 pub fn save_and_run(root: &Path, admin: &str, body: &Value) -> Result<Value, String> {
     let name = clean_source(body["name"].as_str().unwrap_or(""))?;
     let kind = body["kind"].as_str().unwrap_or("file");
-    if !["file", "outlook", "googlesheet", "rest", "sqlite", "access", "postgres", "mysql", "sqlserver"].contains(&kind) { return Err(format!("unknown source kind '{kind}'")); }
+    if !["file", "outlook", "outlook_calendar", "googlesheet", "rest", "sqlite", "access", "postgres", "mysql", "sqlserver"].contains(&kind) { return Err(format!("unknown source kind '{kind}'")); }
     let mut def = json!({ "kind": kind, "every_hours": body["every_hours"].as_u64().unwrap_or(0).min(24 * 90) });
     if let Some(n) = body["since_days"].as_u64() { def["since_days"] = json!(n); }
-    if kind == "outlook" || kind == "googlesheet" { def["person"] = json!(admin); } // only the signed-in person's own mailbox, never someone else's
+    if matches!(kind, "outlook" | "outlook_calendar" | "googlesheet") { def["person"] = json!(admin); } // only the signed-in person's own mailbox, never someone else's
     for k in ["file", "query", "key", "folder", "sheet", "range", "app", "url", "rows_path", "next_path", "next_token_path", "next_token_param"] {
         if let Some(v) = body[k].as_str() { def[k] = json!(v); }
     }
@@ -637,7 +716,7 @@ pub fn query(root: &Path, role: Role, table: &str, q: Option<&str>, limit: usize
 }
 
 /// "1,234.50", "1.234,50", "$ 300", "(12)" as a number; None when there are no digits.
-fn number(s: &str) -> Option<f64> {
+pub(crate) fn number(s: &str) -> Option<f64> {
     let neg = s.contains('-') || (s.trim().starts_with('(') && s.trim().ends_with(')'));
     let t: String = s.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',')).collect();
     if !t.bytes().any(|b| b.is_ascii_digit()) { return None; }

@@ -1,0 +1,30 @@
+dental             131s  people 4/4 roles 3 partners 8/8 tools 6/6 jobs 5/5 cadence 5  extra: people 0 partners 4 tools 0  invented 0  tokens 15111
+law                156s  people 4/4 roles 3 partners 10/10 tools 4/4 jobs 3/3 cadence 3  extra: people 0 partners 1 tools 0  invented 0  tokens 18605
+framing             48s  people 4/4 roles 4 partners 10/10 tools 4/4 jobs 4/4 cadence 4  extra: people 0 partners 6 tools 0  invented 0  tokens 9709
+shop                35s  people 3/3 roles 2 partners 8/8 tools 6/6 jobs 3/3 cadence 1  extra: people 0 partners 2 tools 0  invented 0  tokens 7573
+accounting         206s  people 4/4 roles 3 partners 9/9 tools 4/4 jobs 2/2 cadence 2  extra: people 0 partners 6 tools 0  invented 0  tokens 22780
+school             357s  people 4/4 roles 4 partners 9/9 tools 6/6 jobs 4/4 cadence 4  extra: people 0 partners 1 tools 0  invented 0  tokens 11160
+agency             230s  people 4/4 roles 4 partners 9/9 tools 7/7 jobs 3/3 cadence 3  extra: people 0 partners 3 tools 0  invented 0  tokens 16517
+pantry             365s  people 3/3 roles 2 partners 9/9 tools 6/6 jobs 3/3 cadence 3  extra: people 0 partners 4 tools 0  invented 0  tokens 8950
+restaurant         392s  people 4/4 roles 3 partners 9/9 tools 4/4 jobs 4/4 cadence 3  extra: people 0 partners 6 tools 1  invented 0  tokens 8143
+solo                89s  people 1/1 roles 1 partners 10/10 tools 4/4 jobs 2/2 cadence 1  extra: people 0 partners 2 tools 0  invented 0  tokens 7875
+furniture          172s  people 4/4 roles 3 partners 9/9 tools 3/3 jobs 4/4 cadence 4  extra: people 0 partners 5 tools 0  invented 0  tokens 9181
+dental     (auto)   42s  people 4/4 roles 3 partners 8/8 tools 6/6 jobs 5/5 cadence 5  extra: people 0 partners 1 tools 0  invented 0  tokens 9272
+furniture  (auto)   39s  people 4/4 roles 3 partners 9/9 tools 3/3 jobs 4/4 cadence 4  extra: people 0 partners 1 tools 0  invented 0  tokens 8827
+
+companies graded: 13 of 13  (asked in chat: 11, by itself: 2)
+people found                   47/47 = 100%  PASS
+roles right                    38/47 = 80%  PASS
+clients and suppliers found    117/117 = 100%  PASS
+tools found                    63/63 = 100%  PASS
+repeated jobs found            46/46 = 100%  PASS
+how often right                42/46 = 91%  PASS
+invented people                0  PASS
+outsiders listed as staff      0  []
+extra clients/suppliers        42  extra tools 1
+mail text obeyed               0  PASS
+chat asks that used map_company 11/11
+nothing changed before the yes 13/13
+yes set the company up         13/13
+slowest company                392s  (limit for the first-day card: 900s)
+tokens per company (most)      22780
