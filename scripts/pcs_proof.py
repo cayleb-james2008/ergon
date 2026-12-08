@@ -67,7 +67,8 @@ def box(binary, key):
 
 
 def ask(e, thread, text):
-    st, js = e.call("POST", "/api/chat", {"thread_id": thread, "message": text})
+    # Every run is a fresh company box, so the person's main chat is clean; `thread` only names the question.
+    st, js = e.call("POST", "/api/chat", {"thread_id": "main", "message": text})
     msgs = js.get("messages", []) if isinstance(js, dict) else []
     return next((m["content"] for m in reversed(msgs) if m.get("role") in ("assistant", "error")), str(js)[:600])
 
