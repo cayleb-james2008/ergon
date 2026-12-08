@@ -140,6 +140,20 @@ pub(crate) fn tokenize(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Postgres's `english` stop words, which Hindsight's text search drops from the question and the memories alike.
+/// Without them "what is the ..." matches every memory that has an "is".
+const STOP_WORDS: &str = "i me my myself we our ours ourselves you your yours yourself yourselves he him his himself she her hers herself it its itself they them their theirs themselves what which who whom this that these those am is are was were be been being have has had having do does did doing a an the and but if or because as until while of at by for with about against between into through during before after above below to from up down in out on off over under again further then once here there when where why how all any both each few more most other some such no nor not only own same so than too very s t can will just don should now";
+
+pub(crate) fn is_stop_word(word: &str) -> bool {
+    static SET: std::sync::OnceLock<HashSet<&'static str>> = std::sync::OnceLock::new();
+    SET.get_or_init(|| STOP_WORDS.split(' ').collect()).contains(word)
+}
+
+/// The words that carry meaning: `tokenize` without the stop words.
+pub(crate) fn content_words(text: &str) -> Vec<String> {
+    tokenize(text).into_iter().filter(|w| !is_stop_word(w)).collect()
+}
+
 fn fnv1a_64(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for &b in bytes {
@@ -151,7 +165,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 
 pub(crate) fn embed_256d(text: &str) -> [f32; EMBED_DIM] {
     let mut vec = [0.0_f32; EMBED_DIM];
-    let tokens = tokenize(text);
+    let tokens = content_words(text);
     for tok in &tokens {
         let h = fnv1a_64(tok.as_bytes());
         let idx = (h as usize) % EMBED_DIM;
@@ -175,10 +189,6 @@ pub(crate) fn embed_256d(text: &str) -> [f32; EMBED_DIM] {
         }
     }
     vec
-}
-
-pub(crate) fn cosine_sim(a: &[f32; EMBED_DIM], b: &[f32; EMBED_DIM]) -> f32 {
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum::<f32>()
 }
 
 fn maybe_mirror_hindsight(person_data_dir: &Path, item: &HindsightItem) {
@@ -392,7 +402,7 @@ pub fn memory_recall(
         items.truncate(cap);
         return items;
     }
-    crate::hindsight_recall::rank(items, query, now_millis(), cap)
+    crate::hindsight_recall::rank(items, query, now_millis(), cap, &crate::embed_model::current())
 }
 
 /// Every memory, including ones a newer belief replaced: the brain map draws the whole history.
@@ -403,23 +413,19 @@ pub fn memory_all(person_data_dir: &Path) -> Vec<HindsightItem> {
 
 /// Hindsight's temporal link: memories made within a day of each other, weight `1 - gap/24h` but never below 0.3.
 pub(crate) const TEMPORAL_WINDOW_MS: u64 = 24 * 3_600_000;
-/// Hindsight asks 0.7 of its neural embeddings. Ergon's hashed 256-d vectors sit lower, so the floor is lower.
-pub(crate) const SEMANTIC_LINK_MIN: f32 = 0.35;
 
 /// Links between memories as Hindsight builds them: `semantic` (similar wording) and `temporal` (made close in time).
 /// Each memory keeps its `per_unit` strongest links of each kind, as Hindsight caps links per memory.
 pub fn memory_links(items: &[HindsightItem], per_unit: usize) -> Vec<Value> {
-    let vecs: Vec<[f32; EMBED_DIM]> = items
-        .iter()
-        .map(|i| embed_256d(&format!("{} {}", i.entities.join(" "), i.content)))
-        .collect();
+    let emb = crate::embed_model::current();
+    let vecs: Vec<Vec<f32>> = items.iter().map(|i| emb.vec(&format!("{} {}", i.entities.join(" "), i.content))).collect();
     let n = items.len();
     let mut sem: Vec<Vec<(usize, f32)>> = vec![Vec::new(); n];
     let mut time: Vec<Vec<(usize, f32)>> = vec![Vec::new(); n];
     for i in 0..n {
         for j in i + 1..n {
-            let sim = cosine_sim(&vecs[i], &vecs[j]);
-            if sim >= SEMANTIC_LINK_MIN {
+            let sim = crate::embed_model::cosine(&vecs[i], &vecs[j]);
+            if sim >= emb.cut().link {
                 sem[i].push((j, sim));
                 sem[j].push((i, sim));
             }

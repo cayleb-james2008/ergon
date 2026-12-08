@@ -463,6 +463,11 @@ fn plan_restore(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     })
 }
 
+/// "2 years" for whole years, else "90 days".
+fn span(days: u64) -> String {
+    if days >= 365 && days % 365 == 0 { format!("{} year{}", days / 365, if days == 365 { "" } else { "s" }) } else { format!("{days} days") }
+}
+
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -514,7 +519,7 @@ fn plan_erase(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
 fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let days = p["days"].as_u64().unwrap_or(0);
     if retention::chat_days(ctx.root) == Some(days).filter(|d| *d > 0) {
-        return Err(if days == 0 { "chat is already kept for good".to_string() } else { format!("chat is already kept for {days} days") });
+        return Err(if days == 0 { "chat is already kept for good".to_string() } else { format!("chat is already kept for {}", span(days)) });
     }
     if days == 0 {
         return Ok(Plan {
@@ -528,11 +533,11 @@ fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let people = ctx.people.read().unwrap_or_else(|e| e.into_inner()).people.clone();
     let n = retention::sweep(ctx.root, &people, &HashMap::new(), days, true);
     let mut steps = vec![
-        Step { id: "rule", text: format!("Delete chat older than {days} days for everyone, once an hour from now on. Right now that is {n} message{}. This cannot be undone", plural(n)), later: false },
+        Step { id: "rule", text: format!("Delete chat older than {} for everyone, once an hour from now on. Right now that is {n} message{}. This cannot be undone", span(days), plural(n)), later: false },
         Step { id: "memory", text: "What the agents learned from those chats (memory), files and company records stay".to_string(), later: true },
     ];
     steps.extend(backups_step(ctx, "the old chat"));
-    Ok(Plan { title: "Delete old chat?".to_string(), summary: format!("Keep chat for {days} days, then delete it"), yes: "Delete old chat".to_string(), hold: true, steps })
+    Ok(Plan { title: "Delete old chat?".to_string(), summary: format!("Keep chat for {}, then delete it", span(days)), yes: "Delete old chat".to_string(), hold: true, steps })
 }
 
 /// "Update Ergon": the newest version is tried on a copy of the company's recent work, then installed or held back.
@@ -698,8 +703,10 @@ fn finish(ctx: &Ctx, mut entry: Value, plan: &Plan, done: Done, extra: Value) ->
             Err(e) => lines.push(format!("✗ {id}: {e}")),
         }
     }
+    // Only what the person must do is a to-do; the rest is what was left as it is.
     for s in plan.steps.iter().filter(|s| s.later) {
-        lines.push(format!("Still to do: {}", s.text));
+        let todo = matches!(s.id, "outside" | "connect_apps" | "ai_key");
+        lines.push(format!("{}: {}", if todo { "Still to do" } else { "Left as it is" }, s.text));
     }
     Ok(lines.join("\n"))
 }
@@ -938,7 +945,7 @@ fn apply_erase(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String
 fn apply_retention(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
     let days = p["days"].as_u64().unwrap_or(0);
     let rule = retention::set_chat_days(ctx.root, Some(days).filter(|d| *d > 0)).map(|_| {
-        if days == 0 { "Chat is kept again".to_string() } else { format!("Chat older than {days} days is deleted from now on, within the hour and then once an hour") }
+        if days == 0 { "Chat is kept again".to_string() } else { format!("Chat older than {} is deleted from now on, within the hour and then once an hour", span(days)) }
     });
     finish(ctx, entry, plan, vec![("rule", rule)], json!({"days": days}))
 }
