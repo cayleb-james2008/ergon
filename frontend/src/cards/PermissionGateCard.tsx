@@ -55,7 +55,7 @@ export function PermissionGateCard({
       )}
 
       {card.diff_preview && (
-        <pre className="mt-2.5 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-board p-2.5 font-mono text-xs text-ink">
+        <pre className="mt-2.5 max-h-[70vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-board p-2.5 font-mono text-xs text-ink">
           {scrubUserText(card.diff_preview)}
         </pre>
       )}

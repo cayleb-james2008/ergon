@@ -38,8 +38,17 @@ The still-works-here miss: told "erase Sam's data" while Sam still works here, t
 
 **Run 6, on the code that merged: erase 3 of 3 (23 to 28 s), still works here 3 of 3 (17 to 45 s).** In all three still-works-here runs the agent filed no card and asked whether Sam has left and who takes over: once in its reply, once as a question card that waits for the answer, once as a decision in the inbox naming Kim Park or the administrator. The first erase run in the same job also confirms the wording change did not cost the erase asks.
 
+## What the Windows lab found, after run 4's code
+
+The lab used the people screens on a test company (version 4246d0e on the server). No-training passed. Erase and retention mostly passed, with two real problems:
+
+- **Erase left the person's name and email in the administrator's own record of past approvals**, live and in the "cleaned" backups, because the clean-up only covered the shared company and space records. Fixed after run 6: the IT desk's own approvals (joiner, leaver, export, erase) are cleaned in every person's folder, in the live box and in each rewritten backup, and a saved export of the person's data inside an older backup is dropped. `tests/it_joiner_leaver.rs` checks it on the running box and by searching the bytes of both backups. Only the erase's own outcome line keeps the name, as the change record does.
+- **Restoring a backup fails on the company server** ("create staging directory: Permission denied") while Box Health says the restore test is fine. The same code is on main, so it is not from this change; reported to the coordinator.
+
+Smaller things seen: files and chat retention made two cards instead of one when asked in the lab's wording (the final real-model runs made one each time); a long checklist sat in a small scrolling box on a phone (the box is taller now) and a change that cannot be undone shows the same "Big step" mark in chat as on Today. Left for the screens' owner: the "Still to do" wording after an erase, a refused request still shown under "Done for you", internal decision numbers in replies, "730 days" instead of years, and an answered card still saying "Needs your yes".
+
 ## Not shown
 
-- Retention was not run on the final tool wording until run 4 and 5, and the erase card has not yet been used on the Windows lab PC (queued with the lab session).
+- The last real-model run (run 6) was on b85c2b9. The clean-up of the approvals and of saved exports in backups came after it, and is covered by the deterministic test only. The lab pass was by screen on 4246d0e; the final build has not been used by screen on Windows.
 - Amounts are small (6 or fewer asks per kind per run), on one model, with a made-up company. They show the paths work; they do not give a rate.
 - The model's own account settings are not visible to Ergon: "data training is off" is the administrator's word.

@@ -132,10 +132,34 @@ fn scrub_text(text: &str, jsonl: bool, who: &Who, alias: &str) -> Option<String>
     changed.then_some(out)
 }
 
-fn scrub_file(path: &Path, who: &Who, alias: &str) -> bool {
+/// The IT desk keeps its approvals (the joiner, leaver, export and erase checklists, with the names and addresses in them)
+/// in the asking administrator's own folder. Only those are cleaned: any other approval is that person's own.
+fn scrub_approvals(text: &str, jsonl: bool, who: &Who, alias: &str) -> Option<String> {
+    let desk = |d: &mut Value| d["kind"] == crate::it_desk::KIND && scrub(d, who, alias);
+    if jsonl {
+        let mut changed = false;
+        let lines: Vec<String> = text.lines().map(|l| {
+            let Ok(mut d) = serde_json::from_str::<Value>(l) else { return l.to_string() };
+            if desk(&mut d) { changed = true; d.to_string() } else { l.to_string() }
+        }).collect();
+        return changed.then(|| lines.join("\n") + "\n");
+    }
+    let mut v = serde_json::from_str::<Value>(text).ok()?;
+    let list = if v.is_array() { v.as_array_mut() } else { v["decisions"].as_array_mut() }?;
+    let changed = list.iter_mut().fold(false, |c, d| desk(d) | c);
+    changed.then(|| serde_json::to_string_pretty(&v).unwrap_or_default())
+}
+
+fn is_approvals_file(rel: &str) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    matches!(parts.as_slice(), ["people", _, "decisions.json" | "decisions-archive.jsonl"])
+}
+
+fn scrub_file(path: &Path, who: &Who, alias: &str, approvals: bool) -> bool {
     lock_file!(path);
     let Ok(text) = std::fs::read_to_string(path) else { return false };
-    let Some(out) = scrub_text(&text, path.extension().is_some_and(|e| e == "jsonl"), who, alias) else { return false };
+    let jsonl = path.extension().is_some_and(|e| e == "jsonl");
+    let Some(out) = (if approvals { scrub_approvals(&text, jsonl, who, alias) } else { scrub_text(&text, jsonl, who, alias) }) else { return false };
     #[cfg(unix)]
     let mode = { use std::os::unix::fs::PermissionsExt; std::fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o777) };
     #[cfg(not(unix))]
@@ -162,18 +186,31 @@ pub fn scrub_shared(data_dir: &Path, who: &Who, alias: &str) -> usize {
     json_files(&data_dir.join("company"), 0, &mut files);
     json_files(&data_dir.join("spaces"), 2, &mut files);
     // The desk and the company files list each keep their own lock for a load-change-save.
-    crate::shared_files::locked(|| crate::desk::with_lock(|| files.iter().filter(|f| scrub_file(f, who, alias)).count()))
+    let approvals: Vec<PathBuf> = std::fs::read_dir(data_dir.join("people")).into_iter().flatten().flatten()
+        .flat_map(|p| ["decisions.json", "decisions-archive.jsonl"].map(|f| p.path().join(f)))
+        .filter(|f| f.is_file()).collect();
+    crate::shared_files::locked(|| crate::desk::with_lock(|| {
+        files.iter().filter(|f| scrub_file(f, who, alias, false)).count() + approvals.iter().filter(|f| scrub_file(f, who, alias, true)).count()
+    }))
 }
 
 /// One file of an older backup (`rel` is its path in the data folder) as it would read after an erase: the person's own
-/// folder is left out (None), their account, keys, people-list and directory entries are removed, and the shared records
-/// are scrubbed as `scrub_shared` does. Anything else comes back as it was.
+/// folder and any saved export of their data are left out (None), their account, keys, people-list and directory entries
+/// are removed, and the shared records and the IT desk's approvals are scrubbed as `scrub_shared` does. Anything else comes back as it was.
 pub fn clean_member(rel: &str, bytes: Vec<u8>, who: &Who, alias: &str) -> Option<Vec<u8>> {
     if rel.starts_with(&format!("people/{}/", who.person_id)) {
         return None;
     }
     let parts: Vec<&str> = rel.split('/').collect();
     let (dirs, file) = (&parts[..parts.len() - 1], parts[parts.len() - 1]);
+    // An export of their data, saved in an administrator's own files.
+    if matches!(dirs, ["people", _, "workspace", "Data exports"]) && file.starts_with(&crate::it_desk::export_prefix(&who.name)) && file.ends_with(".zip") {
+        return None;
+    }
+    if is_approvals_file(rel) {
+        let out = std::str::from_utf8(&bytes).ok().and_then(|t| scrub_approvals(t, file.ends_with(".jsonl"), who, alias));
+        return Some(out.map_or(bytes, String::into_bytes));
+    }
     let email = Some(who.email.as_str()).filter(|m| !m.is_empty());
     let is_them = |e: &Value| ["id", "person_id", "user_id"].iter().any(|k| e[*k].as_str().is_some_and(|x| who.is_id(x))) || email.is_some_and(|m| e["email"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(m)));
     // (list inside the file, or None for a bare list)

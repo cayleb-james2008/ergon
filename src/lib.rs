@@ -82,6 +82,7 @@ pub mod plugins;
 pub mod preset;
 pub mod tool_registry;
 pub mod private_evals;
+pub mod phone;
 pub mod proactive_offers;
 pub mod quality_bar;
 pub mod readiness;
@@ -1856,6 +1857,16 @@ impl Store {
 // ---------------------------------------------------------------------------
 
 /// Whether this successful call left something for the person to decide.
+/// The id of the decision a tool's answer says it parked or raised ("(decision d17-3): ..." or "raised as decision d17-3 in ..."), or "".
+fn decision_id_in(text: &str) -> &str {
+    text.match_indices("decision d")
+        .find_map(|(i, _)| {
+            let id = &text[i + "decision ".len()..];
+            Some(&id[..id.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(id.len())]).filter(|id| id.len() > 2 && id.bytes().any(|b| b.is_ascii_digit()))
+        })
+        .unwrap_or("")
+}
+
 fn offers_a_decision(tool: &str, result_text: &str) -> bool {
     tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
@@ -4439,7 +4450,7 @@ fn run_loop(
                 &notif_title,
                 &truncate(&result_text, 200),
                 "decision",
-                "",
+                decision_id_in(&result_text),
             );
         }
 
@@ -4560,9 +4571,14 @@ fn run_loop(
                 ),
             };
             let (mut question, mut detail) = plain_ask(&tool, &args, &result_text);
+            let mut risk_tier = risk_tier;
             // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
             if tool == "request_it_change" {
                 if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    // A change that cannot be undone (an erase) shows the "Big step" mark, as the Today card does.
+                    if d["hold"] == true || d["payload"]["hold"] == true {
+                        risk_tier = "high";
+                    }
                     if let Some(t) = d["payload"]["title"].as_str().or_else(|| d["title"].as_str()).filter(|t| !t.trim().is_empty()) {
                         question = t.to_string();
                     }
@@ -7838,6 +7854,13 @@ mod answer_source_tests {
         let (question, extra) = plain_ask("run_plugin_action", &args, "parked for your person's approval (decision d1-1): x");
         assert_eq!(question, "To: pat@demo.example\nSubject: Delivery\n\nHello,\nSee you Friday.");
         assert_eq!(extra, None);
+    }
+
+    #[test]
+    fn the_decision_a_tool_raised_is_found_in_either_wording() {
+        assert_eq!(decision_id_in("parked for your person's approval (decision d1796-3): send it"), "d1796-3");
+        assert_eq!(decision_id_in("raised as decision d1796698408687-0 in your person's decisions inbox"), "d1796698408687-0");
+        assert_eq!(decision_id_in("the decision to wait stands"), "");
     }
 
     #[test]

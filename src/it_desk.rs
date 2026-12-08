@@ -519,7 +519,7 @@ fn backups_holding(root: &Config, person_id: &str) -> usize {
 }
 
 /// The start of the name every export of this person's data carries.
-fn export_prefix(name: &str) -> String {
+pub(crate) fn export_prefix(name: &str) -> String {
     format!("{} data ", flat(name, 60).replace(['/', '\\'], "-"))
 }
 

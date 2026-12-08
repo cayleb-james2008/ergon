@@ -633,7 +633,6 @@ fn erasing_a_person_clears_shared_records_exports_and_older_backups_and_a_restor
     // Backups taken while Lee was here, and an export of Lee's data in the admin's own files.
     let cfg = ergon_rs::backup::BackupConfig::default();
     let first = ergon_rs::backup::run_backup_with_config(&root, &cfg, None).unwrap();
-    let second = ergon_rs::backup::run_backup_with_config(&root, &cfg, None).unwrap();
     let keep = std::env::temp_dir().join(format!("ergon-erase-reach-keep-{}", std::process::id()));
     std::fs::create_dir_all(&keep).unwrap();
     std::fs::copy(&first.path, keep.join("old.zip")).unwrap();
@@ -642,6 +641,8 @@ fn erasing_a_person_clears_shared_records_exports_and_older_backups_and_a_restor
     assert!(w.answer(&id, true).starts_with("Done."));
     let exports = w.cfg.person_config(&w.admin).workspace_dir.join("Data exports");
     assert_eq!(std::fs::read_dir(&exports).unwrap().count(), 1);
+    // A later backup holds the export and the administrator's approval of it, both naming Lee.
+    let second = ergon_rs::backup::run_backup_with_config(&root, &cfg, None).unwrap();
     // Lee leaves, then is erased.
     w.ask(&w.admin, json!({"kind": "leaver", "user": "lee@demo.example", "successor": "sam@demo.example"})).unwrap();
     let id = w.pending()[0]["id"].as_str().unwrap().to_string();
@@ -673,6 +674,17 @@ fn erasing_a_person_clears_shared_records_exports_and_older_backups_and_a_restor
     assert!(log.iter().any(|c| c["kind"] == "erase" && c["state"] == "done" && c["decided_by"] == w.admin.id.as_str()));
     assert!(!log.iter().find(|c| c["kind"] == "leaver").unwrap().to_string().contains("Lee Leaver"));
     assert!(!exports.read_dir().unwrap().any(|_| true), "the export is gone");
+    // The administrator's own record of past approvals (the leaver and the export were approved there) no longer names Lee
+    // either; only the erase's own outcome line does, as the change record's does.
+    let admin_dir = w.cfg.person_config(&w.admin).data_dir;
+    let approvals: Vec<Value> = serde_json::from_slice::<Value>(&std::fs::read(admin_dir.join("decisions.json")).unwrap()).map(|v| v["decisions"].as_array().cloned().or(v.as_array().cloned()).unwrap_or_default()).unwrap();
+    assert!(approvals.iter().filter(|d| d["kind"] == "it_change").count() >= 3, "the three approvals are still there");
+    for d in &approvals {
+        let mut d = d.clone();
+        d.as_object_mut().unwrap().remove("outcome");
+        let text = d.to_string();
+        assert!(!text.contains("lee@demo.example") && !text.contains(&lee.id) && !text.contains("Lee Leaver"), "an approval still names Lee:\n{text}");
+    }
 
     // Both earlier backups are still there as restore points, they verify, and neither holds anything of Lee's.
     let dir = root.join("backups");
