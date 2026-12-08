@@ -480,6 +480,26 @@ fn tidy_rune(source: &str) -> String {
     source.lines().filter(|l| !l.trim_start().starts_with("import ")).collect::<Vec<_>>().join("\n").replace("let mut ", "let ").replace("return `", "return \"\" + `")
 }
 
+/// A call's arguments as the texts a saved tool takes, in its parameter order. A list (two file
+/// names, say) is joined by commas, and a misnamed argument is said out loud: either one handed on
+/// as "" had the tool quietly make nothing.
+fn tool_values(params: &[String], args: &Value) -> Result<Vec<String>, String> {
+    let text = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    };
+    let stray = args.as_object().is_some_and(|o| o.keys().any(|k| !k.starts_with('_') && !params.contains(k)));
+    if stray && params.iter().any(|p| args[p.as_str()].is_null()) {
+        return Err(format!("this tool takes: {}. Call it again with exactly those names.", params.join(", ")));
+    }
+    Ok(params.iter().map(|p| match &args[p.as_str()] {
+        Value::Array(a) => a.iter().map(text).collect::<Vec<_>>().join(","),
+        v => text(v),
+    }).collect())
+}
+
 pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
     let spec = `{"path": "${path}", "group_by": ["rep"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "total", "dir": "desc"}}`;
     let by_rep = host_query_table(spec);
@@ -498,6 +518,7 @@ pub const LEARN_EXAMPLE_ROWS: &str = r#"pub fn main(slip_file) {
     let out = "Condition,PO number,Item,Qty received\n";
     let n = 0;
     for r in rows {
+        if r[0].starts_with("error:") { return r[0]; }
         if r[0] == "PO" || r.len() < 4 { continue; }
         let note = r[3].to_lowercase();
         let cond = "OK";
@@ -514,9 +535,9 @@ const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example s
 
 pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
 1. browse_library once, and check list_plugins and the connectors named in your instructions. If a tool, connector or plugin already does this, use it and stop here; learn only what nothing covers.
-2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. Do not build in that reply.
+2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. A field of the app that no column of their file fills (a condition or status, say) is not answered yet: ask what goes in it, never guess. Do not build in that reply.
 3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
-4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. Use clicks (desktop_action) only when no route was found. Save the confirmed steps with record_workflow so next time follows them.
+4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's Approve by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which). Quote counts and totals from the tool's answer; never count rows yourself.
 6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
 7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction and carries the SAME name as the older test it replaces (a new name is added beside the old test, which then fails on the new result), then improve_library_item with the fixed source, and update_memory with the preference.
@@ -664,7 +685,7 @@ pub fn inspect_site(cfg: &Config, url: &str) -> String {
     };
     let html = match get(url) {
         Ok(h) => h,
-        Err(e) => return format!("Could not read {url}: {e}. Ask your person for the app's own API or an export instead."),
+        Err(e) => return format!("Could not read {url}: {e}. If it is an app on their computer, work in it with desktop_action (windows, open_app, read_window, type_text, click)."),
     };
     let origin = url.split_once("://").map(|(sch, rest)| format!("{sch}://{}", rest.split('/').next().unwrap_or(""))).unwrap_or_default();
     let base = url.rsplit_once('/').filter(|(h, _)| h.contains("://")).map(|(h, _)| h.to_string()).unwrap_or_else(|| url.to_string());
@@ -721,7 +742,7 @@ pub fn inspect_site(cfg: &Config, url: &str) -> String {
     calls.dedup();
     out.extend(calls);
     if out.is_empty() {
-        out.push("no forms or calls found in the page or its scripts (the app may build them in a bundle or load them later): ask your person for the app's API, an export or a screen recording".into());
+        out.push("no forms or calls found in the page or its scripts (the app may build them in a bundle or load them later): work in the app itself with desktop_action (windows, open_app, read_window, type_text, click)".into());
     }
     truncate(&out.join("\n"), 3000)
 }
@@ -2879,7 +2900,11 @@ pub fn execute_tool_full(
                     return Ok("That step already happened when your person said yes, so it was not done again. Go on with the next one; send it again only if they asked for it twice.".to_string());
                 }
                 let out = crate::desktop_control::execute_desktop_action(&ctx.root_data_dir, &ctx.person_id, admin, node_id, &method, args)
-                    .map_err(|e| e.message().to_string())?;
+                    .map_err(|e| match e.message() {
+                        // A slow press can still land: pressing again would enter the row twice.
+                        m if m.contains("timed out") && matches!(action, "click" | "press") => format!("{m}. It may still have happened: read_window and check before pressing again."),
+                        m => m.to_string(),
+                    })?;
                 if let Some(question) = out.result["needs_yes"].as_str() {
                     if crate::desktop_control::was_refused(&answered, chat, &method, args, Some(question)) {
                         return Err(REFUSED.to_string());
@@ -2903,7 +2928,7 @@ pub fn execute_tool_full(
                             serde_json::json!({ "payload": payload }),
                         )
                     });
-                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} This step has NOT happened, and it will happen by itself when they say yes. Do not try another way (another click or a key) and do not ask again: finish now and say in one sentence what is waiting."));
+                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} This step has NOT happened, and it will happen by itself when they say yes, on whatever the window holds then, so change nothing more in that window. Do not try another way (another click or a key) and do not ask again: finish now and say in one sentence what is waiting."));
                 }
                 return Ok(match out.result["screen"].as_str() {
                     Some(screen) => screen.to_string(),
@@ -3013,7 +3038,7 @@ pub fn execute_tool_full(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|s| format!("- {}{}", if s["later"] == true { "Later: " } else { "" }, s["text"].as_str().unwrap_or("")))
+                .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or("")))
                 .collect();
             Ok(format!(
                 "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on their Today list. Checklist they see:\n{}",
@@ -3104,16 +3129,7 @@ pub fn execute_tool_full(
                         && lib_version.is_none_or(|v| s.version > v)
                 });
             if let Some(ov) = overlay {
-                let values: Vec<String> = ov
-                    .params
-                    .iter()
-                    .map(|p| match &args[p.as_str()] {
-                        Value::String(s) => s.clone(),
-                        Value::Number(n) => n.to_string(),
-                        Value::Bool(b) => b.to_string(),
-                        _ => String::new(),
-                    })
-                    .collect();
+                let values = tool_values(&ov.params, args)?;
                 let res = skills::run_library_skill(cfg, &ov.source, &values);
                 match &res {
                     Ok(_) => {
@@ -3151,16 +3167,7 @@ pub fn execute_tool_full(
                     let lib = ctx.library.lock().unwrap();
                     lib.get(name).and_then(|item| {
                         if matches!(item.kind.as_str(), "skill" | "tool") && !item.builtin {
-                            let values: Vec<String> = item
-                                .params
-                                .iter()
-                                .map(|p| match &args[p.as_str()] {
-                                    Value::String(s) => s.clone(),
-                                    Value::Number(n) => n.to_string(),
-                                    Value::Bool(b) => b.to_string(),
-                                    _ => String::new(),
-                                })
-                                .collect();
+                            let values = tool_values(&item.params, args);
                             Some((item.source.clone(), values))
                         } else {
                             None
@@ -3168,7 +3175,7 @@ pub fn execute_tool_full(
                     })
                 };
                 if let Some((source, values)) = runnable {
-                    return skills::run_library_skill(cfg, &source, &values);
+                    return skills::run_library_skill(cfg, &source, &values?);
                 }
             }
             // A coworker's tool from the company library: say how to get it rather than "unknown tool".
@@ -3623,6 +3630,15 @@ pub fn verify_text_citations(workspace_dir: &Path, text: &str) -> CitationReport
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_list_given_to_a_saved_tool_reaches_it_as_names() {
+        let args = serde_json::json!({"files": ["a.xlsx", "b.xlsx"], "n": 2});
+        assert_eq!(super::tool_values(&["files".into(), "n".into()], &args).unwrap(), ["a.xlsx,b.xlsx", "2"]);
+        // Left out is fine; called something else is not.
+        assert_eq!(super::tool_values(&["files".into(), "n".into(), "month".into()], &args).unwrap()[2], "");
+        assert!(super::tool_values(&["slip_files".into()], &args).unwrap_err().contains("slip_files"));
+    }
+
     #[test]
     fn a_nameless_test_is_named_by_its_place() {
         let tests = super::parse_tool_tests(&serde_json::json!([{"args": ["a.csv"], "expect_output_contains": "x"}])).unwrap();

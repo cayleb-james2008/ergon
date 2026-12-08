@@ -17,6 +17,10 @@ itself from the newest release (see README, "Versions and updates").
 ### Changed
 - **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, compares it with the rows none of the ideas used, and turns down a figure that does not match the data. Idea tests can also be started over the web.
 
+### Changed
+- **A row's approval card shows the row.** Five rows going to a web app no longer read as five identical cards: each says what it sends ("Send to receiving: po PO-7, qty 3").
+- **Apps with no web address to post to are learned by clicking.** "Remember how, for me next time" now starts learning instead of typing straight into the app, and when the site reader finds no route your agent enters the rows through background computer use (windows, controls, one row at a time), asking before any button that sends. The route cards and wording are checked on the real AI; the click path on a Windows program is tried on the lab PC and is not yet shown as done.
+
 ### Fixed
 - **Idea test results stay with you until your yes**: your agent can no longer put them on the shared drive, in a shared helper or in a shared space either, and the result card appears in the chat that asked.
 - **Big spreadsheets no longer stop partway**: cleaning and reconciling now get through tens of thousands of rows, a filter on numbers no longer counts "n/a" as one, and a second wait for a busy AI shows on screen.
@@ -43,7 +47,11 @@ itself from the newest release (see README, "Versions and updates").
 ### Changed
 - **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
 
+- **Data rules now cover mail and files, and erase goes all the way.** The company can say how many days to keep chat, mail copies and files, each through the same one-card change; the box deletes older ones every hour (a file someone changed since the cut-off stays). "Erase this person's data" now also takes their name, email and ID out of the shared company records and out of the administrators' own earlier approvals, takes them out of every earlier backup (each backup is rewritten without their folder, account and name, so every restore point is kept and a restored backup is cleaned again), and removes their saved export (also from the older backups). Copies already handed to a colleague, the audit line, mail pulled in by an import and backups in an S3 bucket stay, and the card says so. Mail ids no longer collide after a deletion.
+- **"No training" is something an administrator confirms.** Box Health shows "AI provider privacy" amber until an administrator presses "Data training is off" or asks the agent, which makes one yes card (it asks again after a year or when the service changes). "Zero Data Retention" in the routing policy only counts once that is confirmed.
+
 ### Fixed
+- **A card the agent made without every field no longer drops the whole request.** When the agent drew an approval, setup, file, table, progress or help card and left out a choice field (risk level, status, kind, format), the server crashed that request and the chat got no answer at all; the card now takes its usual value. Found by the real-model data-rules run.
 - **IT-desk requests read clean in chat.** The approval for a people change or update shows its own question and checklist, as it does on Today, instead of the tool's internal note.
 - **An answer written before any lookup is shown once checked.** A first reply with nothing behind it appears when the server's check passes, not as it is being written, so an invented table can never flash on screen.
 - **A made-up draft reply never stays on screen.** When Ergon turns down a reply it had started to show (nothing behind it, or a file that doesn't exist), the draft is taken off the screen at once instead of sitting there as if it were the answer while the AI is busy.
