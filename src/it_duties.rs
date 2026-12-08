@@ -117,7 +117,7 @@ pub(crate) fn admin_dirs(ctx: &Ctx) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-fn post_finding(dir: &std::path::Path, title: &str, summary: &str, lines: &[String], fingerprint: &str) -> String {
+pub(crate) fn post_finding(dir: &std::path::Path, title: &str, summary: &str, lines: &[String], fingerprint: &str) -> String {
     let steps: Vec<Value> = lines.iter().enumerate().map(|(i, l)| json!({"id": format!("f{i}"), "text": l, "later": false})).collect();
     records::add_decision_with(
         dir,
@@ -127,6 +127,30 @@ fn post_finding(dir: &std::path::Path, title: &str, summary: &str, lines: &[Stri
         "",
         json!({"title": title, "steps": steps, "yes": "Got it", "no": "Remind me later", "fingerprint": fingerprint}),
     )
+}
+
+/// Posts a finding card, unless the same findings are already waiting, were acknowledged, or were put off within the last week.
+/// `on_new` is told the summary of a card that was posted, so the admin's phone can ping.
+pub(crate) fn raise_finding(dir: &std::path::Path, title: &str, summary: &str, lines: &[String], fingerprint: &str, now: u64, on_new: impl FnOnce(&str)) {
+    let already = records::load_decisions(dir).iter().any(|d| {
+        d["kind"] == "it_finding"
+            && d["fingerprint"] == fingerprint
+            && match d["status"].as_str() {
+                Some("denied") => now.saturating_sub(d["resolved_ts"].as_u64().unwrap_or(0)) < REPEAT_QUIET_DAYS * DAY_MS,
+                _ => true,
+            }
+    });
+    if !already {
+        post_finding(dir, title, summary, lines, fingerprint);
+        on_new(summary);
+    }
+}
+
+/// The IT desk's PC patching (`pc_inventory`): starts due patch jobs, tells admins how they went and offers updates
+/// for PCs that are behind. It runs on every watch tick because it dispatches jobs and judges fresh PC reports; it is
+/// the box's own plumbing, not work a person would schedule, so it is not a routine.
+pub fn run_pcs(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) {
+    crate::pc_inventory::duty(ctx, now, &mut notify);
 }
 
 /// The weekly access review. When it runs is its routine's schedule (`company_routines.rs`), not a clock in here;
@@ -145,19 +169,7 @@ pub fn run(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Vec
         let lines: Vec<String> = findings.iter().map(|f| f.line.clone()).collect();
         let summary = format!("Access review: {} thing{} to look at", lines.len(), if lines.len() == 1 { "" } else { "s" });
         for (pid, dir) in admin_dirs(ctx) {
-            // The same findings are not raised again while the card waits, after "Got it", or within a week of "Remind me later".
-            let already = records::load_decisions(&dir).iter().any(|d| {
-                d["kind"] == "it_finding"
-                    && d["fingerprint"] == fingerprint.as_str()
-                    && match d["status"].as_str() {
-                        Some("denied") => now.saturating_sub(d["resolved_ts"].as_u64().unwrap_or(0)) < REPEAT_QUIET_DAYS * DAY_MS,
-                        _ => true,
-                    }
-            });
-            if !already {
-                post_finding(&dir, "Worth a look: who has access", &summary, &lines, &fingerprint);
-                notify(&pid, &summary, &lines.join(". "));
-            }
+            raise_finding(&dir, "Worth a look: who has access", &summary, &lines, &fingerprint, now, |_| notify(&pid, &summary, &lines.join(". ")));
         }
     }
     update_state(ctx.root, |st| {
@@ -254,8 +266,8 @@ pub fn settle(root: &Config, decision: &Value, approve: bool) -> Option<String> 
 // Coverage
 // ---------------------------------------------------------------------------
 
-/// What Box Health says about two IT areas, from what the duties have really done.
-pub fn coverage(data_dir: &std::path::Path, now: u64) -> [(&'static str, &'static str, String); 2] {
+/// What Box Health says about three IT areas, from what the duties have really done.
+pub fn coverage(data_dir: &std::path::Path, now: u64) -> [(&'static str, &'static str, String); 3] {
     let root = &Config { data_dir: data_dir.to_path_buf(), workspace_dir: data_dir.join("workspace"), memory_path: data_dir.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
     let st = state(root);
     let inbox_on = crate::desk::inbox::status(root)["enabled"] == true;
@@ -278,7 +290,7 @@ pub fn coverage(data_dir: &std::path::Path, now: u64) -> [(&'static str, &'stati
             days_since(now, t), a["findings"].as_u64().unwrap_or(0))),
         None => ("Accounts and access", "partly", "Admins add people, reset passwords and turn accounts off, and joiner and leaver changes need one approval. The weekly access review has not run yet. Ergon cannot see accounts inside Microsoft, Google or other apps.".to_string()),
     };
-    [access, mail]
+    [access, mail, crate::pc_inventory::coverage(data_dir, now)]
 }
 
 #[cfg(test)]
@@ -290,7 +302,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ergon-duties-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let cfg = Config { data_dir: root.clone(), workspace_dir: root.join("w"), memory_path: root.join("m.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
-        let [access, mail] = coverage(&cfg.data_dir, now_millis());
+        let [access, mail, pcs] = coverage(&cfg.data_dir, now_millis());
+        assert_eq!(pcs.1, "partly");
         assert_eq!(access.1, "partly");
         assert_eq!(mail.1, "not_covered");
     }

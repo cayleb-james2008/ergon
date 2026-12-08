@@ -105,7 +105,7 @@ fn a_fake_email_is_held_for_a_yes_or_no_and_a_real_one_is_routed() {
     assert_eq!(call(addr, "POST", "/api/desk/demo/seed", &seed).0, 201);
     // Before anything is on, the list says so plainly.
     let mail_row = || {
-        let [_, (_, status, detail)] = ergon_rs::it_duties::coverage(&cfg.data_dir, ergon_rs::records::now_millis());
+        let [_, (_, status, detail), _] = ergon_rs::it_duties::coverage(&cfg.data_dir, ergon_rs::records::now_millis());
         json!({"status": status, "detail": detail})
     };
     assert_eq!(mail_row()["status"], "not_covered");
@@ -199,7 +199,7 @@ fn the_weekly_access_review_posts_one_card_for_real_findings_and_stays_quiet_aft
     ergon_rs::it_duties::run(&ctx, now + 8 * 86_400_000, |_, _, _| {});
     assert_eq!(ergon_rs::records::load_decisions(&admin_dir).iter().filter(|d| d["kind"] == "it_finding").count(), 1);
     // The coverage list says what really ran.
-    let [access, _] = ergon_rs::it_duties::coverage(&cfg.data_dir, now + 8 * 86_400_000);
+    let [access, _, _] = ergon_rs::it_duties::coverage(&cfg.data_dir, now + 8 * 86_400_000);
     assert!(access.2.contains("last run 0 days ago") && access.2.contains("found"), "{}", access.2);
     // The card is acknowledged with a tap.
     assert_eq!(ergon_rs::it_duties::settle(&cfg, &cards[0], true).as_deref(), Some("Noted."));

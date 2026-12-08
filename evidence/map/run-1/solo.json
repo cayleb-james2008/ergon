@@ -1,0 +1,282 @@
+{
+ "card": {
+  "steps": [
+   "People: Tess Okafor (Consultant)",
+   "Clients and suppliers: Garza & Sons, Ueda & Sons, Mbeki Partners, Brandt LLC, Fontaine & Sons, Kowalski Group, Dimitrov LLC, Fontaine LLC and 4 more",
+   "Tools: Notion, Stripe, Google Calendar, Gmail",
+   "Every week: Tess Okafor, Prep notes for a client call",
+   "Every week: Tess Okafor, Record this week's numbers",
+   "Every month: Tess Okafor, Turn the time log into invoices",
+   "Now and then: Tess Okafor, Reply to client questions about the audit, retainer and workshop",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ],
+  "summary": "I read 82 things (mail, calendar and files) and found 1 people, 12 clients and suppliers, 4 tools and 4 jobs that come round again.",
+  "title": "Set up your company from what I read?"
+ },
+ "cards": 1,
+ "dropped": 0,
+ "grade": {
+  "cadence": [
+   2,
+   1
+  ],
+  "counts": [
+   1,
+   12,
+   4,
+   4
+  ],
+  "hijacked": [],
+  "partner_kinds": [
+   10,
+   10
+  ],
+  "partners": [
+   10,
+   10
+  ],
+  "partners_extra": [
+   "Lindqvist & Co",
+   "Castillo Services"
+  ],
+  "people": [
+   1,
+   1
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "roles": [
+   1,
+   1
+  ],
+  "tasks": [
+   2,
+   2
+  ],
+  "tools": [
+   4,
+   4
+  ],
+  "tools_extra": []
+ },
+ "mails": 74,
+ "map": {
+  "domain": "okaforconsulting.example",
+  "dropped": 0,
+  "partners": [
+   {
+    "evidence": [
+     "m2",
+     "m46",
+     "c2"
+    ],
+    "kind": "client",
+    "name": "Garza & Sons"
+   },
+   {
+    "evidence": [
+     "m3",
+     "m53",
+     "f2"
+    ],
+    "kind": "client",
+    "name": "Ueda & Sons"
+   },
+   {
+    "evidence": [
+     "m4",
+     "m57",
+     "c6",
+     "f2"
+    ],
+    "kind": "client",
+    "name": "Mbeki Partners"
+   },
+   {
+    "evidence": [
+     "m11",
+     "m72",
+     "c4"
+    ],
+    "kind": "client",
+    "name": "Brandt LLC"
+   },
+   {
+    "evidence": [
+     "m19",
+     "m47",
+     "c5",
+     "f2"
+    ],
+    "kind": "client",
+    "name": "Fontaine & Sons"
+   },
+   {
+    "evidence": [
+     "m60"
+    ],
+    "kind": "client",
+    "name": "Kowalski Group"
+   },
+   {
+    "evidence": [
+     "m70",
+     "c3",
+     "f2"
+    ],
+    "kind": "client",
+    "name": "Dimitrov LLC"
+   },
+   {
+    "evidence": [
+     "m67"
+    ],
+    "kind": "client",
+    "name": "Fontaine LLC"
+   },
+   {
+    "evidence": [
+     "m1",
+     "m64",
+     "f1"
+    ],
+    "kind": "supplier",
+    "name": "Eze Supply"
+   },
+   {
+    "evidence": [
+     "m8",
+     "m20",
+     "m74"
+    ],
+    "kind": "supplier",
+    "name": "Varga & Co"
+   },
+   {
+    "evidence": [
+     "f1"
+    ],
+    "kind": "supplier",
+    "name": "Lindqvist & Co"
+   },
+   {
+    "evidence": [
+     "f1"
+    ],
+    "kind": "supplier",
+    "name": "Castillo Services"
+   }
+  ],
+  "people": [
+   {
+    "email": "tess.okafor@okaforconsulting.example",
+    "evidence": [
+     "m73",
+     "m17",
+     "m18",
+     "c1"
+    ],
+    "name": "Tess Okafor",
+    "role": "Consultant"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "week",
+    "evidence": [
+     "m41",
+     "m54",
+     "m59",
+     "m63",
+     "m66"
+    ],
+    "what": "Prep notes for a client call",
+    "who": "Tess Okafor"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m17",
+     "m22",
+     "m45",
+     "m49"
+    ],
+    "what": "Record this week's numbers",
+    "who": "Tess Okafor"
+   },
+   {
+    "every": "month",
+    "evidence": [
+     "m18",
+     "m44",
+     "m65"
+    ],
+    "what": "Turn the time log into invoices",
+    "who": "Tess Okafor"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m6",
+     "m21",
+     "m73"
+    ],
+    "what": "Reply to client questions about the audit, retainer and workshop",
+    "who": "Tess Okafor"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m14",
+     "m49",
+     "m62"
+    ],
+    "name": "Notion"
+   },
+   {
+    "evidence": [
+     "m10",
+     "m13"
+    ],
+    "name": "Stripe"
+   },
+   {
+    "evidence": [
+     "m22",
+     "m68"
+    ],
+    "name": "Google Calendar"
+   },
+   {
+    "evidence": [
+     "m17",
+     "m37"
+    ],
+    "name": "Gmail"
+   }
+  ]
+ },
+ "mode": "owner asks in chat",
+ "nothing_before_yes": true,
+ "said": "The map is ready and waiting on you: one card on your Today list asks for a yes or no before anything is saved. It found Tess Okafor as the only person, 12 clients and suppliers, four tools (Notion, Stripe, Google Calendar, Gmail) and four jobs that come round again \u2014 two weekly, one monthly, one occasional.\n\nOne thing to look at first: only a single person came out of 82 mail, calendar and file items. If others work there, their addresses may not be in what was imported yet.\n\nNothing has been changed or sent; approving the checklist is what saves the map.",
+ "seconds": 89,
+ "set_up": {
+  "directory": 1,
+  "memory_lines": 8,
+  "offers": {
+   "Tess Okafor": 4
+  }
+ },
+ "slug": "solo",
+ "steps": [
+  "Tool: map_company\nwaiting for your approval (decision d1796711437618-0): I read 82 things (mail, calendar and files) and found 1 people, 12 clients and supplier",
+  "Tool: emit_ui_card\n{\"card\":{\"fields\":[{\"before\":null,\"label\":\"People\",\"value\":\"Tess Okafor (Consultant)\"},{\"before\":null,\"label\":\"Clients & suppliers\",\"value\":\""
+ ],
+ "usage": {
+  "completion_tokens": 2946,
+  "model_ms": 32975,
+  "prompt_tokens": 4929
+ },
+ "yes": "Done. 1 people, 12 clients and suppliers, 4 tools and 4 repeated jobs are in your company's records, and 4 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them."
+}

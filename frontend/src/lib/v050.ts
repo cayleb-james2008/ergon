@@ -370,7 +370,8 @@ export type ChatMessageEntry = {
  */
 export function savedChatMessages(list: ChatMessageEntry[]): ChatMessageEntry[] {
   return list
-    .filter((m) => !(String(m.role) === "step" && m.content?.startsWith("Tool: ")))
+    // The thread's own bookkeeping ("Decision settled…", "Checkpoint settled…") is for the agent: the card already shows the answer.
+    .filter((m) => !(String(m.role) === "step" && /^(Tool: |Decision settled — |Checkpoint settled \()/.test(m.content ?? "")))
     .map((m, i) => ({
       ...m,
       id: m.id || `saved-msg-${i}`,

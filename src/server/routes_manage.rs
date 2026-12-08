@@ -97,10 +97,24 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
                 }
             }
         });
-        // The duties themselves are routines now (company/routines.json), run by the scheduler like any other.
+        // The office duties and the weekly access review are routines now (company/routines.json), run by the scheduler
+        // like any other. PC patching stays here: it dispatches jobs and judges fresh PC reports on every tick.
+        let duties = crate::it_duties::Ctx { root: &st.cfg, auth: &st.auth, people: &st.people };
+        crate::it_duties::run_pcs(&duties, now, |pid, title, body| {
+            let person = st.people.read().unwrap().people.iter().find(|p| p.id == pid).cloned();
+            if let Some(p) = person {
+                watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), pid, "it_duty", title, body);
+            }
+        });
         let office = crate::duties::Ctx { root: &st.cfg, auth: &st.auth, people: &st.people };
         crate::duties::improve_cycle(&office, now);
         super::routes_improve::library_cycle(&st, now, false);
+        if let Some(admin) = admins.first().and_then(|u| st.people.read().unwrap().people.iter().find(|p| p.id == u.person_id).cloned()) {
+            let (rt, root) = (runtime_for(&st, &admin), effective_cfg(&st, &runtime_for(&st, &Person { id: "default".into(), name: String::new(), role: String::new() })));
+            if let Some((title, body)) = crate::company_map::first_day(&root, &st.cfg.data_dir, &rt.cfg.data_dir, now) {
+                watch::notify_admin(&rt.cfg.data_dir, Some(&st.events), &admin.id, "company_map", &title, &body);
+            }
+        }
         // Anything that arrived while no one was looking (or that the model could not file earlier) gets its category.
         let mut model = st.cfg.clone();
         {

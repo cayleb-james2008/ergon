@@ -36,6 +36,6 @@ Agent tool prompt: 18,225 bytes, against a ceiling of 19,500 that a test (`tool_
 ### Recurring work: what is and is not on the one engine
 
 On it: personal routines (pipelines were already routines), the four company jobs, one routine per active growth priority. Goals stay goals (they run until done, not on a clock) and show in the same Background work tray beside the routines. An idea test still runs once; the priority that keeps asking for new ones is the routine.
-Not on it: the box's own plumbing timers (backup tick, desk inbox poll, box watch and restore drill, import sync, the weekly improve cycle, filing). They are not work a person would ask for.
+Not on it: the box's own plumbing timers (backup tick, desk inbox poll, box watch and restore drill, import sync, the weekly improve cycle, filing, and the PC patching tick that dispatches patch jobs and judges fresh PC reports every few minutes). They are not work a person would ask for.
 Limits: only the company's admins can pause or retime the company jobs; wall-clock cadences (`daily 08:30`, `weekdays 08:30`) run in UTC unless a cron time zone is given; a stored growth priority becomes a routine the next time it is saved, not at boot. Switching the scheduler off (an operator setting) now stops the company jobs along with every other routine; before, they kept running.
 Found on the way: `weekdays 08:30` was accepted and stored but never ran. It does now.
