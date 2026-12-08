@@ -174,7 +174,17 @@ Before a new Ergon build swaps in, the box restores a **scratch copy** of the co
 
 Code: `src/update_replay.rs` (the check), `src/update.rs` (when it runs, the held state), `scripts/update_replay_proof.py` (the real-model proof). Tests: `tests/update_one_click.rs`, which runs the real program as a separate process, once with a build that makes every task worse (held, file untouched), once with a clean build (installs), and with the AI down.
 
-**Not proven yet:** the Windows service-restart path of this check, and a held build on a company with many people (the check runs each person's tasks as that person on the copy, but only 2 at a time).
+**Real-model proof** (`scripts/update_replay_proof.py`, run on GitHub with DeepSeek V4.1 Flash, on a company of 9 finished tasks made with the real AI): two planted faults, one in reading (`read_file` shows only the first 3 lines) and one in saving (`write_file` keeps only the first 2 lines), each offered twice, and a clean build offered twice, all through the real update route with only GitHub stood in for.
+
+| Offered | Result |
+|---|---|
+| Fault in reading, twice | Held both times (2 of 9 and 1 of 9 tasks worse); file untouched, scratch copy gone |
+| Fault in saving, twice | Held both times (1 of 9 tasks worse, both times the meeting summary, which lost its figures) |
+| Clean, twice | Installed both times ("Tried on 9 of your recent tasks: none got worse."); no false hold |
+
+Time: 140 to 180 seconds for a clean build, 330 to 640 seconds when held (the held ones are tried twice and rerun on the running build). AI use: about 42 calls and 200,000 tokens for a clean check, 55 to 97 calls and 310,000 to 570,000 tokens when held; at the per-task cost measured earlier for this model that is roughly 4 cents and up to about 10 cents (an estimate, not a bill). Small numbers: 6 trials, one company, one AI; times move with how busy the shared AI line is. An earlier run, before the check looked at the figures in saved files, held the reading fault only 1 of 2 times: the AI worked around it with twice the steps and landed on the same figures, which is why saved files are now checked and why "same answers, far more steps" is listed above as not held.
+
+**Not proven yet:** the Windows service-restart path of this check (a by-screen run on the lab PC is in progress), and a held build on a company with many people (the check runs each person's tasks as that person on the copy, but only 2 at a time).
 
 ## What is deliberately not built
 
