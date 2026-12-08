@@ -425,6 +425,8 @@ enum FilterOp {
     In,
     Neq,
     Contains,
+    /// Holds a number: how to leave "n/a" and blanks out of a sum.
+    Number,
     Gt,
     Gte,
     Lt,
@@ -476,6 +478,7 @@ impl CompiledFilter {
             }
             FilterOp::In => self.any_of.iter().any(|f| f.matches(row)),
             FilterOp::Contains => ascii_contains_ignore_case(cell, &self.lower_val),
+            FilterOp::Number => parse_decimal(cell_t).is_some(),
             FilterOp::Gt | FilterOp::Gte | FilterOp::Lt | FilterOp::Lte => {
                 let ord = match (parse_decimal(cell_t), self.dec_val) {
                     (Some(a), Some(b)) => a.cmp(&b),
@@ -550,7 +553,7 @@ impl AggState {
             AggFn::Count => Ok(()),
             AggFn::Sum | AggFn::Avg => {
                 let d = parse_decimal(t).ok_or_else(|| {
-                    format!("cannot aggregate non-numeric value '{t}' in column '{col_name}'. To leave such rows out, add {{\"col\": \"{col_name}\", \"op\": \"gte\", \"value\": -999999999999}} to \"where\", and say how many were left out.")
+                    format!("cannot aggregate non-numeric value '{t}' in column '{col_name}'. To leave such rows out, add {{\"col\": \"{col_name}\", \"op\": \"number\"}} to \"where\", and say how many were left out.")
                 })?;
                 self.sum = self
                     .sum
@@ -714,13 +717,14 @@ fn run_table_pipeline(
                 "in" => FilterOp::In,
                 "neq" | "ne" | "!=" | "<>" => FilterOp::Neq,
                 "contains" => FilterOp::Contains,
+                "number" => FilterOp::Number,
                 "gt" | ">" => FilterOp::Gt,
                 "gte" | ">=" => FilterOp::Gte,
                 "lt" | "<" => FilterOp::Lt,
                 "lte" | "<=" => FilterOp::Lte,
                 other => {
                     return Err(format!(
-                        "unknown where operator '{other}' (use eq, in, neq, contains, gt, gte, lt, lte)"
+                        "unknown where operator '{other}' (use eq, in, neq, contains, gt, gte, lt, lte, number)"
                     ))
                 }
             };
@@ -1486,9 +1490,10 @@ mod tests {
     #[test]
     fn a_number_filter_leaves_words_out() {
         let row = |v: &str| vec![v.to_string()];
-        let f = CompiledFilter::new(0, FilterOp::Gte, &json!(-999999999999i64));
-        assert!(f.matches(&row("$233.86")) && f.matches(&row("(4.00)")));
-        assert!(!f.matches(&row("n/a")) && !f.matches(&row("TBC")) && !f.matches(&row("")));
+        for f in [CompiledFilter::new(0, FilterOp::Number, &Value::Null), CompiledFilter::new(0, FilterOp::Gte, &json!(-999999999999i64))] {
+            assert!(f.matches(&row("$233.86")) && f.matches(&row("(4.00)")));
+            assert!(!f.matches(&row("n/a")) && !f.matches(&row("TBC")) && !f.matches(&row("")));
+        }
         // Dates still compare as text.
         assert!(CompiledFilter::new(0, FilterOp::Gt, &json!("2026-11-01")).matches(&row("2026-11-02")));
     }

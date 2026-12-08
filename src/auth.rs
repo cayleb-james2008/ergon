@@ -5,10 +5,10 @@
 use crate::records::now_millis;
 use crate::tools::atomic_write_bytes_with_mode;
 use crate::tripwire;
-use crate::{Config, PeopleState};
+use crate::{secret_store, Config, PeopleState};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
@@ -21,6 +21,11 @@ const MIN_SESSION_TTL_SECS: u64 = 300;
 const MAX_SESSION_TTL_SECS: u64 = 30 * 86_400;
 const OIDC_PENDING_TTL_MS: u64 = 10 * 60 * 1000;
 const MAX_PENDING_OIDC: usize = 256;
+/// Vault keys: the company provider's client secret, and each company sign-in's refresh token (named by session).
+const OIDC_SECRET_KEY: &str = "oidc:client_secret";
+const SSO_REFRESH_PREFIX: &str = "oidc_refresh:";
+/// A provider that gives no refresh token cannot be asked again whether someone left, so such a session is short.
+const SSO_NO_REFRESH_TTL_MS: u64 = 3_600_000;
 /// Short-lived cookie holding sha256(state), so a callback only completes in the browser
 /// that started the sign-in (no login CSRF with an attacker's own state).
 pub const OIDC_STATE_COOKIE: &str = "ergon_oidc";
@@ -303,7 +308,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
     match (method, path) {
         // Static UI shell (renders login/setup screen when unauthenticated; zero user data)
         ("GET" | "HEAD", "/" | "/phone" | "/manage") => RouteAccess::Public,
-        ("GET" | "HEAD", p) if p.starts_with("/chunks/") => RouteAccess::Public,
+        ("GET" | "HEAD", p) if p.starts_with("/chunks/") || crate::phone::asset(p).is_some() => RouteAccess::Public,
         // Cryptographically signed node-to-hub WebSocket tunnel (Ed25519 + timestamp + nonce verified in handler)
         ("GET", "/api/tunnel/ws") => RouteAccess::Public,
 
@@ -315,7 +320,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         ("POST", "/api/auth/setup") => RouteAccess::PublicSetupOnly,
 
         // Authenticated self password change & per-person plugins catalog
-        ("POST", "/api/auth/password") => RouteAccess::AuthenticatedSelf,
+        ("POST", "/api/auth/password" | "/api/auth/phone-link") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/auth/two-step") => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/auth/two-step/begin" | "/api/auth/two-step/confirm" | "/api/auth/two-step/disable") => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/auth/two-step/reset") => RouteAccess::RequireAdmin,
@@ -808,6 +813,8 @@ pub struct OidcConfig {
     pub auto_provision: bool,
     /// When non-empty, new SSO accounts are only created for verified emails in these domains.
     pub allowed_email_domains: Vec<String>,
+    /// Provider group or role name (lower case) to Ergon role. When set it alone decides roles at every sign-in.
+    pub role_map: BTreeMap<String, Role>,
 }
 
 impl Default for OidcConfig {
@@ -824,6 +831,7 @@ impl Default for OidcConfig {
             // Off unless an administrator turns it on: any account at the IdP would get in.
             auto_provision: false,
             allowed_email_domains: Vec::new(),
+            role_map: BTreeMap::new(),
         }
     }
 }
@@ -846,7 +854,12 @@ impl OidcConfig {
             "role_claim": self.role_claim,
             "auto_provision": self.auto_provision,
             "allowed_email_domains": self.allowed_email_domains,
+            "role_map": self.role_map_json(),
         })
+    }
+
+    fn role_map_json(&self) -> Value {
+        Value::Object(self.role_map.iter().map(|(k, r)| (k.clone(), json!(r.as_str()))).collect())
     }
 
     fn to_storage_json(&self) -> Value {
@@ -861,6 +874,7 @@ impl OidcConfig {
             "role_claim": self.role_claim,
             "auto_provision": self.auto_provision,
             "allowed_email_domains": self.allowed_email_domains,
+            "role_map": self.role_map_json(),
         })
     }
 
@@ -900,6 +914,7 @@ impl OidcConfig {
             cfg.auto_provision = b;
         }
         cfg.allowed_email_domains = parse_email_domains(&v["allowed_email_domains"]);
+        cfg.role_map = parse_role_map(&v["role_map"]).unwrap_or_default();
         cfg
     }
 
@@ -945,6 +960,9 @@ impl OidcConfig {
             if !trimmed.is_empty() {
                 self.role_claim = trimmed;
             }
+        }
+        if let Some(m) = std::env::var("ERGON_OIDC_ROLE_MAP").ok().and_then(|s| parse_role_map(&Value::String(s)).ok()) {
+            self.role_map = m;
         }
         if let Ok(ap) = std::env::var("ERGON_OIDC_AUTO_PROVISION") {
             let low = ap.trim().to_ascii_lowercase();
@@ -1010,6 +1028,58 @@ fn parse_email_domains(v: &Value) -> Vec<String> {
         .map(|d| d.trim().trim_start_matches('@').to_ascii_lowercase())
         .filter(|d| !d.is_empty())
         .collect()
+}
+
+/// "group=role" pairs from a JSON object or a comma list, group names lower-cased. A role Ergon does not have is refused.
+pub fn parse_role_map(v: &Value) -> Result<BTreeMap<String, Role>, String> {
+    let pairs: Vec<(String, String)> = match v {
+        Value::Object(o) => o.iter().map(|(k, r)| (k.clone(), r.as_str().unwrap_or("").to_string())).collect(),
+        Value::String(s) => s.split(',').filter_map(|p| p.split_once('=')).map(|(k, r)| (k.to_string(), r.to_string())).collect(),
+        _ => Vec::new(),
+    };
+    pairs
+        .into_iter()
+        .filter(|(k, _)| !k.trim().is_empty())
+        .map(|(k, r)| {
+            let role = Role::parse_strict(&r).ok_or_else(|| format!("'{r}' is not a role: use one of {}", Role::ALL.join(", ")))?;
+            Ok((k.trim().to_ascii_lowercase(), role))
+        })
+        .collect()
+}
+
+/// What a claim holds at `path` ("groups", or "realm_access.roles" for a nested one), whether one string or a list.
+fn claim_values(claims: &Value, path: &str) -> Vec<String> {
+    let found = claims.get(path).or_else(|| path.split('.').try_fold(claims, |v, k| v.get(k)));
+    match found {
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The role the provider gives: the highest one among the groups it lists. With a role map, a person in none of
+/// the mapped groups gets the default role (the provider decides); without one, only a claim naming a role counts.
+fn role_from_values(cfg: &OidcConfig, values: &[String]) -> Option<Role> {
+    let best = values
+        .iter()
+        .filter_map(|v| if cfg.role_map.is_empty() { Role::parse_strict(v) } else { cfg.role_map.get(&v.trim().to_ascii_lowercase()).copied() })
+        .min_by_key(|r| Role::ALL.iter().position(|a| *a == r.as_str()));
+    best.or_else(|| (!cfg.role_map.is_empty()).then_some(cfg.default_role))
+}
+
+/// Some providers (Microsoft Entra) never send `email_verified`; inside one company's own directory the
+/// address is the company's. Never for the shared `common`, `organizations` or `consumers` endpoints.
+fn issuer_vouches_for_email(issuer: &str) -> bool {
+    issuer
+        .strip_prefix("https://login.microsoftonline.com/")
+        .and_then(|r| r.split('/').next())
+        .is_some_and(|t| !matches!(t, "" | "common" | "organizations" | "consumers"))
+}
+
+/// Whether the provider answers as an OpenID server at `issuer`, in plain words when it does not.
+pub fn check_oidc_provider(issuer: &str) -> Result<(), String> {
+    validate_oidc_issuer_url(issuer)?;
+    fetch_oidc_discovery(issuer).map(|_| ()).map_err(|e| format!("the provider did not answer as expected: {e}"))
 }
 
 pub fn sanitize_redirect_after(raw: &str) -> String {
@@ -1201,7 +1271,7 @@ impl AuthStore {
         let mut sessions = Self::load_sessions_file(&Self::sessions_path(root_data_dir));
         sessions.retain(|_, s| s.expires_at_ms > now);
 
-        let mut oidc = Self::load_oidc_file(&Self::oidc_path(root_data_dir));
+        let mut oidc = Self::load_oidc_file(root_data_dir);
         oidc.apply_env_overrides();
 
         Self {
@@ -1253,14 +1323,19 @@ impl AuthStore {
         out
     }
 
-    fn load_oidc_file(path: &Path) -> OidcConfig {
-        let Ok(text) = std::fs::read_to_string(path) else {
+    fn load_oidc_file(root_data_dir: &Path) -> OidcConfig {
+        let Ok(text) = std::fs::read_to_string(Self::oidc_path(root_data_dir)) else {
             return OidcConfig::default();
         };
         let Ok(v) = serde_json::from_str::<Value>(&text) else {
             return OidcConfig::default();
         };
-        OidcConfig::from_storage_json(&v)
+        let mut cfg = OidcConfig::from_storage_json(&v);
+        // The secret lives in the encrypted vault; an older file that still holds it in plain text is moved on the next save.
+        if cfg.client_secret.as_deref().is_some_and(secret_store::is_vault_ref) {
+            cfg.client_secret = secret_store::get_secret(root_data_dir, OIDC_SECRET_KEY).ok().flatten();
+        }
+        cfg
     }
 
     fn persist_users_locked(&self, inner: &AuthInner) -> Result<(), String> {
@@ -1290,7 +1365,17 @@ impl AuthStore {
     }
 
     fn persist_oidc_locked(&self, inner: &AuthInner) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&inner.oidc.to_storage_json())
+        let mut stored = inner.oidc.to_storage_json();
+        match inner.oidc.client_secret.as_deref() {
+            Some(secret) => {
+                secret_store::set_secret(&self.root_data_dir, OIDC_SECRET_KEY, secret)?;
+                stored["client_secret"] = json!(secret_store::vault_ref(OIDC_SECRET_KEY));
+            }
+            None => {
+                secret_store::delete_secret(&self.root_data_dir, OIDC_SECRET_KEY)?;
+            }
+        }
+        let bytes = serde_json::to_vec_pretty(&stored)
             .map_err(|e| format!("serialize oidc config: {e}"))?;
         atomic_write_bytes_with_mode(&Self::oidc_path(&self.root_data_dir), &bytes, Some(0o600))
             .map_err(|e| format!("save oidc_config.json: {e}"))
@@ -1460,6 +1545,9 @@ impl AuthStore {
         }
         if !body["allowed_email_domains"].is_null() {
             next.allowed_email_domains = parse_email_domains(&body["allowed_email_domains"]);
+        }
+        if !body["role_map"].is_null() {
+            next.role_map = parse_role_map(&body["role_map"]).map_err(|e| (400, e))?;
         }
         if next.enabled && (next.issuer.is_empty() || next.client_id.is_empty()) {
             return Err((
@@ -1993,8 +2081,14 @@ impl AuthStore {
             }
         };
 
-        // Unknown and SSO-only accounts look exactly like a wrong password, timing included.
-        let Some(stored_hash) = candidate.as_ref().and_then(|u| u.password_hash.clone()) else {
+        // Unknown and SSO-only accounts look exactly like a wrong password, timing included. Once company sign-in
+        // is on, someone who signs in through it has no password route left, so a leaver's old password is dead.
+        let sso_on = self.oidc_enabled();
+        let Some(stored_hash) = candidate
+            .as_ref()
+            .filter(|u| !(sso_on && u.oidc_sub.is_some()))
+            .and_then(|u| u.password_hash.clone())
+        else {
             let _ = pbkdf2_hmac_sha256(password.as_bytes(), b"ergon-dummy-salt", PBKDF2_ITERATIONS);
             return refuse(self);
         };
@@ -2193,6 +2287,68 @@ impl AuthStore {
     // OIDC Authorization Code + PKCE Flow
     // -----------------------------------------------------------------------
 
+    /// A company sign-in session. Its refresh token is kept (encrypted) so the provider can be asked later whether
+    /// the person is still allowed in; with none, the session is short instead.
+    fn create_sso_session(&self, user: &AuthUser, refresh_token: Option<&str>) -> Result<(String, u64), String> {
+        let (raw, mut expires_at_ms) = self.create_session(user, "oidc")?;
+        let hash = token_sha256(&raw);
+        if let Some(t) = refresh_token {
+            secret_store::set_secret(&self.root_data_dir, &format!("{SSO_REFRESH_PREFIX}{hash}"), t)?;
+        } else {
+            expires_at_ms = now_millis().saturating_add(SSO_NO_REFRESH_TTL_MS.min(self.session_ttl_ms));
+            let mut inner = self.inner.write().unwrap();
+            if let Some(s) = inner.sessions.get_mut(&hash) {
+                s.expires_at_ms = expires_at_ms;
+            }
+            self.persist_sessions_locked(&inner)?;
+        }
+        Ok((raw, expires_at_ms))
+    }
+
+    /// Asks the company provider whether each company sign-in is still allowed, with the refresh token kept at
+    /// sign-in. A refusal (account turned off or removed, sessions ended there) ends the Ergon session on the
+    /// spot. A provider that cannot be reached changes nothing. Returns how many sessions it ended.
+    pub fn recheck_sso_sessions(&self) -> usize {
+        let cfg = self.inner.read().unwrap().oidc.clone();
+        let Ok(kept) = secret_store::load_prefix_secrets(&self.root_data_dir, SSO_REFRESH_PREFIX) else { return 0 };
+        if !cfg.is_configured() || kept.is_empty() {
+            return 0;
+        }
+        let Ok(discovery) = fetch_oidc_discovery(&cfg.issuer) else { return 0 };
+        let mut ended = 0;
+        for (key, token) in kept {
+            let hash = key.trim_start_matches(SSO_REFRESH_PREFIX).to_string();
+            let live = self.inner.read().unwrap().sessions.get(&hash).is_some_and(|s| s.expires_at_ms > now_millis());
+            if !live {
+                let _ = secret_store::delete_secret(&self.root_data_dir, &key);
+                continue;
+            }
+            let mut form = vec![("grant_type", "refresh_token"), ("refresh_token", token.as_str()), ("client_id", cfg.client_id.as_str())];
+            if let Some(secret) = cfg.client_secret.as_deref() {
+                form.push(("client_secret", secret));
+            }
+            match oidc_http_agent().post(&discovery.token_endpoint).set("Accept", "application/json").send_form(&form) {
+                Ok(resp) => {
+                    // Some providers hand out a new refresh token each time and retire the old one.
+                    let newer = resp.into_string().ok().and_then(|b| serde_json::from_str::<Value>(&b).ok()).and_then(|v| v["refresh_token"].as_str().map(String::from));
+                    if let Some(n) = newer.filter(|n| *n != token) {
+                        let _ = secret_store::set_secret(&self.root_data_dir, &key, &n);
+                    }
+                }
+                Err(ureq::Error::Status(code, _)) if (400..500).contains(&code) && code != 429 => {
+                    let mut inner = self.inner.write().unwrap();
+                    inner.sessions.remove(&hash);
+                    let _ = self.persist_sessions_locked(&inner);
+                    drop(inner);
+                    let _ = secret_store::delete_secret(&self.root_data_dir, &key);
+                    ended += 1;
+                }
+                Err(_) => break,
+            }
+        }
+        ended
+    }
+
     /// Initiate OIDC Authorization Code + PKCE (`S256`) login. Returns the redirect URL and
     /// the `state`, which the caller binds to the browser (see `OIDC_STATE_COOKIE`).
     pub fn start_oidc_login(
@@ -2307,6 +2463,7 @@ impl AuthStore {
 
         let access_token = token_json["access_token"].as_str().map(str::trim);
         let id_token = token_json["id_token"].as_str().map(str::trim);
+        let refresh_token = token_json["refresh_token"].as_str().map(str::trim).filter(|s| !s.is_empty());
 
         let mut id_claims: Option<Value> = None;
         if let Some(jwt) = id_token.filter(|s| !s.is_empty()) {
@@ -2397,34 +2554,48 @@ impl AuthStore {
 
         let email = claim_str("email").map(|s| s.to_ascii_lowercase());
         // Only an email the provider vouches for may link to (or create) a local account.
-        let email_verified = userinfo_claims
+        let verified_claim = userinfo_claims
             .as_ref()
             .map(|c| &c["email_verified"])
             .filter(|v| !v.is_null())
             .or_else(|| id_claims.as_ref().map(|c| &c["email_verified"]))
-            .is_some_and(|v| v.as_bool() == Some(true) || v.as_str() == Some("true"));
+            .and_then(|v| v.as_bool().or_else(|| v.as_str().map(|s| s == "true")));
+        if email.is_some() && verified_claim == Some(false) {
+            return Err((
+                403,
+                "Your company account's email address is not confirmed yet, so Ergon cannot sign you in. Ask your administrator to confirm it.".to_string(),
+            ));
+        }
+        let email_verified = verified_claim.unwrap_or_else(|| issuer_vouches_for_email(&cfg.issuer));
         let display_name = claim_str("name")
             .or_else(|| claim_str("preferred_username"))
             .or_else(|| email.clone())
             .unwrap_or_else(|| sub.clone());
-        let raw_role = claim_str(&cfg.role_claim);
-        let mapped_role = raw_role
-            .as_deref()
-            .and_then(Role::parse_strict)
-            .unwrap_or(cfg.default_role);
+        let role_values = [userinfo_claims.as_ref(), id_claims.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|c| claim_values(c, &cfg.role_claim))
+            .find(|v| !v.is_empty())
+            .unwrap_or_default();
+        let provider_role = role_from_values(&cfg, &role_values);
 
-        let user = self.upsert_oidc_user(
+        let mut user = self.upsert_oidc_user(
             &sub,
             email.as_deref().filter(|_| email_verified),
             &display_name,
-            mapped_role,
+            provider_role.unwrap_or(cfg.default_role),
             &cfg,
             people,
             root_cfg,
         )?;
-        let (raw_token, expires_at_ms) = self
-            .create_session(&user, "oidc")
-            .map_err(|e| (500, e))?;
+        // The provider's groups are the truth at every sign-in. Never demoting the last administrator is
+        // `update_user`'s own rule, so the one account that can fix things keeps its role.
+        if let Some(role) = provider_role.filter(|r| *r != user.role) {
+            if let Ok(updated) = self.update_user(&user.id, &json!({"role": role.as_str()}), people, root_cfg) {
+                user = updated;
+            }
+        }
+        let (raw_token, expires_at_ms) = self.create_sso_session(&user, refresh_token).map_err(|e| (500, e))?;
         Ok((user, raw_token, expires_at_ms, pending.redirect_after))
     }
 

@@ -66,6 +66,7 @@ fn op_name(op: &str) -> Option<&'static str> {
         "eq" | "=" | "==" | "in" => "eq",
         "ne" | "neq" | "!=" | "<>" => "ne",
         "contains" => "contains",
+        "number" => "number",
         "gt" | ">" => "gt",
         "gte" | ">=" => "gte",
         "lt" | "<" => "lt",
@@ -96,7 +97,7 @@ fn filters(columns: &[String], list: &Value) -> Result<Vec<(usize, String, Vec<S
         .map(|f| {
             let col = column(columns, f["col"].as_str().ok_or("each filter needs a \"col\"")?)?;
             let asked = f["op"].as_str().unwrap_or("eq");
-            let op = op_name(asked).ok_or_else(|| format!("unknown filter op '{asked}' (eq, in, neq, contains, gt, gte, lt, lte)"))?.to_string();
+            let op = op_name(asked).ok_or_else(|| format!("unknown filter op '{asked}' (eq, in, neq, contains, gt, gte, lt, lte, number)"))?.to_string();
             let values = match &f["value"] {
                 Value::Array(a) => a.iter().map(cell_text).collect(),
                 v => vec![cell_text(v)],
@@ -116,6 +117,7 @@ fn keeps(cell: &str, op: &str, value: &str) -> bool {
     };
     match op {
         "contains" => !plain(value).is_empty() && plain(cell).contains(&plain(value)),
+        "number" => crate::import::number(cell).is_some(),
         "gt" => order().is_some_and(|o| o.is_gt()),
         "gte" => order().is_some_and(|o| o.is_ge()),
         "lt" => order().is_some_and(|o| o.is_lt()),
@@ -127,6 +129,11 @@ fn keeps(cell: &str, op: &str, value: &str) -> bool {
 /// Count, total or average the rows of `spec` that pass its own `where` and `pick`. With `per`, the figure is
 /// worked out for each value of that column first (each week, say) and then averaged.
 pub fn measure(cfg: &Config, root: &Path, role: Role, spec: &Value, pick: &Value) -> Result<Measured, String> {
+    measure_without(cfg, root, role, spec, pick, &[])
+}
+
+/// `measure`, leaving out every row that one of the `claimed` filter lists picks.
+pub fn measure_without(cfg: &Config, root: &Path, role: Role, spec: &Value, pick: &Value, claimed: &[Value]) -> Result<Measured, String> {
     let func = spec["fn"].as_str().unwrap_or("avg");
     if !["count", "sum", "avg"].contains(&func) {
         return Err(format!("measure \"fn\" is count, sum or avg, not '{func}'"));
@@ -136,12 +143,14 @@ pub fn measure(cfg: &Config, root: &Path, role: Role, spec: &Value, pick: &Value
     let per = spec["per"].as_str().map(|p| column(&columns, p)).transpose()?;
     let mut all = filters(&columns, &spec["where"])?;
     all.extend(filters(&columns, pick)?);
+    let claimed = claimed.iter().map(|c| filters(&columns, c)).collect::<Result<Vec<_>, _>>()?;
 
     let mut groups = std::collections::BTreeMap::<String, (f64, usize)>::new();
     let mut skipped = 0;
     for row in &rows {
         let cell = |i: usize| row.get(i).map(String::as_str).unwrap_or("");
-        if !all.iter().all(|(c, op, values)| if op == "ne" { values.iter().all(|v| keeps(cell(*c), op, v)) } else { values.iter().any(|v| keeps(cell(*c), op, v)) }) {
+        let passes = |set: &[(usize, String, Vec<String>)]| set.iter().all(|(c, op, values)| if op == "ne" { values.iter().all(|v| keeps(cell(*c), op, v)) } else { values.iter().any(|v| keeps(cell(*c), op, v)) });
+        if !passes(&all) || claimed.iter().any(|set| passes(set)) {
             continue;
         }
         let amount = match col {
@@ -182,6 +191,7 @@ pub fn picked(list: &Value) -> String {
         let op = match op_name(f["op"].as_str().unwrap_or("eq")) {
             Some("ne") => "is not",
             Some("contains") => "contains",
+            Some("number") => return format!("{} is a number", f["col"].as_str().unwrap_or("?")),
             Some("gt") => "is over",
             Some("gte") => "is at least",
             Some("lt") => "is under",
@@ -189,7 +199,11 @@ pub fn picked(list: &Value) -> String {
             _ => "is",
         };
         let value = match &f["value"] {
-            Value::Array(a) => a.iter().map(cell_text).collect::<Vec<_>>().join(" or "),
+            // Models list every spelling they saw; matching ignores case and spacing, so say each once.
+            Value::Array(a) => {
+                let mut seen = std::collections::HashSet::new();
+                a.iter().map(cell_text).filter(|v| seen.insert(plain(v))).map(|v| v.trim().to_string()).collect::<Vec<_>>().join(" or ")
+            }
             v => cell_text(v),
         };
         format!("{} {op} {}", f["col"].as_str().unwrap_or("?"), if value.is_empty() { "blank".to_string() } else { value })
@@ -235,9 +249,14 @@ mod tests {
         assert_eq!(run(&weekly, json!(null)).unwrap().value, 2.5);
         let either = run(&spec, json!([{"col": "Promo", "op": "in", "value": ["qr receipt", "none such"]}, {"col": "order total", "op": ">", "value": 900}])).unwrap();
         assert_eq!((either.value, either.rows), (1200.0, 1));
-        // The "leave non-numbers out" filter query_table suggests means the same here.
-        let numbers = run(&spec, json!([{"col": "order total", "op": "gte", "value": -999999999999i64}])).unwrap();
+        // The "leave non-numbers out" filter query_table suggests means the same here, and reads plainly.
+        let numbers = run(&spec, json!([{"col": "order total", "op": "number"}])).unwrap();
         assert_eq!((numbers.rows, numbers.skipped), (3, 0));
+        assert_eq!(picked(&json!([{"col": "Total", "op": "number"}, {"col": "Promo", "value": ["QR", "qr ", "Qr", "flyer"]}])), "Total is a number and Promo is QR or flyer");
+        // "Normal" can be asked to leave out whatever the ideas claimed.
+        let claimed = [json!([{"col": "Promo", "value": "qr receipt"}])];
+        let rest = measure_without(&cfg, &dir, Role::Admin, &spec, &json!([]), &claimed).unwrap();
+        assert_eq!((rest.value, rest.rows), (100.5, 1));
         // The real model asked for "completed" on normal rows only; the idea's rows must meet it too.
         let normal = json!([{"col": "Status", "value": "completed"}, {"col": "Promo", "value": ""}]);
         let fair = like_for_like(&json!([{"col": "promo", "value": "qr receipt"}]), &normal);

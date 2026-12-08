@@ -160,13 +160,15 @@ fn serve_model() -> (u16, Model) {
                             json!({"tool": "publish_helper", "args": {"name": "HELP-NOTE", "instructions": "IDEA-B shorter signup form gave 10.5 signups"}})
                         } else if !body.contains("SPACE-NOTE") {
                             json!({"tool": "space", "args": {"action": "post", "text": "SPACE-NOTE IDEA-B shorter signup form gave 10.5 signups"}})
+                        } else if !body.contains("UPGRADE-NOTE") {
+                            json!({"tool": "improve_library_item", "args": {"item_id": "any", "note": "UPGRADE-NOTE IDEA-B shorter signup form gave 10.5 signups"}})
                         } else if !body.contains("SIDE-NOTE") {
                             json!({"tool": "record_lesson", "args": {"cue": "printer trouble", "lesson": "SIDE-NOTE tray two of the printer jams"}})
                         } else {
                             json!({"done": true, "summary": "Tested all four."})
                         }
                     } else {
-                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership. Past weeks: IDEA-B shorter signup form gave 10.5, IDEA-C weekly email nudge gave 10.1", "metric_name": "weekly signups", "measure": measure, "baseline_where": normal, "budget_usd": 0.18, "ideas": IDEAS}})
+                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership. Past weeks: IDEA-B shorter signup form gave 10.5, IDEA-C weekly email nudge gave 10.1", "metric_name": "weekly signups", "measure": measure, "baseline_where": [], "budget_usd": 0.18, "ideas": IDEAS}})
                     }
                 } else if body.contains("What is being tried here") {
                     if body.contains("list_bottlenecks\\\"") {
@@ -294,7 +296,8 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     // In the chat that asked: a card filed under "main" showed neither there nor on Today.
     assert_eq!(cards[0]["thread_id"], side);
     let summary = cards[0]["summary"].as_str().unwrap();
-    for needle in ["Tested 4 ideas", "+40.0%", "stopped early", "2 rows where idea is IDEA-A", "Ergon worked the numbers out itself", "of your $0.1800 cap", "Approve"] {
+    // The agent asked for every row as "normal"; Ergon takes the ideas' own rows back out.
+    for needle in ["Tested 4 ideas", "(baseline 10)", "Normal is 10, from 2 rows that none of the ideas claimed", "+40.0%", "stopped early", "2 rows where idea is IDEA-A", "Ergon worked the numbers out itself", "of your $0.1800 cap", "Approve"] {
         assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
     }
     println!("CARD SHOWN TO THE EMPLOYEE:\n{summary}");
@@ -309,11 +312,11 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     }
     assert!(company_text().contains("SIDE-NOTE"), "an unrelated lesson was held back while the card waited");
     // Every other place colleagues' agents read is held back the same way: the shared drive, a shared helper, a shared space.
-    for held in ["DRIVE-NOTE", "SAVE-NOTE", "HELP-NOTE", "SPACE-NOTE"] {
+    for held in ["DRIVE-NOTE", "SAVE-NOTE", "HELP-NOTE", "SPACE-NOTE", "UPGRADE-NOTE"] {
         assert!(model.seen.lock().unwrap().iter().any(|r| r.contains(held)), "the agent never tried {held}");
     }
     let refusals = model.seen.lock().unwrap().iter().map(|r| r.matches("Not shared:").count()).max().unwrap_or(0);
-    assert_eq!(refusals, 9, "LOSER, MEMO, PLAY, GOAL, SOLO, DRIVE, SAVE, HELP and SPACE should each be refused");
+    assert_eq!(refusals, 10, "LOSER, MEMO, PLAY, GOAL, SOLO, DRIVE, SAVE, HELP, SPACE and UPGRADE should each be refused");
     assert!(!data.join("company/files/notes").exists(), "a result reached the shared drive before the yes");
     let (_, b) = http(app, "GET", "/api/growth/overview", None);
     assert!(b.contains("IDEA-B"), "Alice sees her own test: {b}");

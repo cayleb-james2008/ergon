@@ -573,14 +573,7 @@ pub fn record_experiment_outcome(
         .find(|e| e.id == experiment_id.trim())
         .ok_or_else(|| format!("experiment '{experiment_id}' not found"))?;
 
-    let lift_pct = if exp.metric_before.abs() > 1e-9 {
-        ((metric_after - exp.metric_before) / exp.metric_before.abs()) * 100.0
-    } else if metric_after > 0.0 {
-        100.0
-    } else {
-        0.0
-    };
-    let rounded_lift = (lift_pct * 10.0).round() / 10.0;
+    let rounded_lift = lift(exp.metric_before, metric_after);
     exp.metric_after = Some(metric_after);
     exp.lift_pct = Some(rounded_lift);
     exp.verdict = norm_verdict.clone();
@@ -933,6 +926,12 @@ fn shareable_goal(exp: &GrowthExperiment, all: &[GrowthExperiment]) -> String {
     if names_a_loser { String::new() } else { short }
 }
 
+/// The change from `before` to `after`, in percent to one decimal.
+fn lift(before: f64, after: f64) -> f64 {
+    let pct = if before.abs() > 1e-9 { (after - before) / before.abs() * 100.0 } else if after > 0.0 { 100.0 } else { 0.0 };
+    (pct * 10.0).round() / 10.0
+}
+
 /// A goal's first sentence: models pack the other ideas' numbers into what follows.
 fn first_sentence(goal: &str) -> String {
     goal.split(['\n', ';']).next().unwrap_or("").split(". ").next().unwrap_or("").chars().take(120).collect()
@@ -965,7 +964,7 @@ pub fn may_share(root_data_dir: &Path, person_data_dir: &Path, person_id: &str, 
         })
     };
     if in_batch() || about_the_test() {
-        return Err("Not shared: idea test results stay with your person. Only the idea they approve on its card goes to the company, so don't put them anywhere else colleagues can read. If you need this later, keep it in your own notes with update_memory.".to_string());
+        return Err("Not shared: idea test results stay with your person. Only the idea they approve on its card goes to the company. Don't put them anywhere else colleagues can read, and don't ask for a yes to do it: a yes cannot lift this. If your person wants colleagues to read a file, they can file it themselves with \"Save to company files\" under it. Keep notes for later with update_memory.".to_string());
     }
     Ok(())
 }
@@ -1102,7 +1101,7 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
             let task = format!(
                 "Growth experiment {id} (goal: {goal}). Test this idea: {idea}\n\
                  The number is {metric}: {how}. Normally it is {metric_before} (Ergon worked that out). Look at that data, find the rows that belong to this idea, \
-                 then call growth_loop record_experiment_result with experiment_id \"{id}\", where: [{{\"col\": ..., \"value\": ...}}] picking those rows, \
+                 then call growth_loop record_experiment_result with experiment_id \"{id}\", where: [{{\"col\": ..., \"value\": ...}}] naming only what makes a row this idea's (no other conditions: every idea must be counted alike), \
                  verdict \"running\" and promote_to_playbook false, and finish. Ergon works out the number; do not send one. \
                  If no rows belong to this idea, finish and say so. Stay inside your budget of {cap}.",
                 idea = ideas[i],
@@ -1135,6 +1134,19 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
         }
     });
 
+    // "Normal" is what none of the ideas claimed: the agent's filters for it often let their rows back in.
+    let (mut metric_before, mut baseline_rows, mut apart) = (metric_before, baseline_rows, "");
+    let measured: Vec<GrowthExperiment> = experiment_snapshot(root, &ids).into_iter().filter(|e| e.metric_after.is_some()).collect();
+    if let Some(first) = measured.first() {
+        let claimed: Vec<Value> = measured.iter().map(|e| e.measure["where"].clone()).collect();
+        let role = crate::auth::resolve_person_role(root, &ctx.person_id);
+        if let Ok(rest) = crate::measure::measure_without(cfg, root, role, &first.measure["spec"], &first.measure["baseline_where"], &claimed) {
+            if rest.rows < baseline_rows {
+                (metric_before, baseline_rows, apart) = (rest.value, rest.rows, " that none of the ideas claimed");
+            }
+        }
+    }
+
     // Close out: cost from the usage ledger, a verdict for each, one card for the person.
     let ledger = crate::records::load_usage_ledger(&cfg.data_dir);
     let _g = exp_lock();
@@ -1146,6 +1158,9 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
         let Some(e) = all.iter_mut().find(|e| &e.id == id) else { continue };
         e.cost_usd = ledger.iter().filter(|l| l.thread_id == threads[i]).map(|l| l.usage.cost_usd).sum();
         spent += e.cost_usd;
+        e.metric_before = metric_before;
+        e.measure["baseline_rows"] = json!(baseline_rows);
+        e.lift_pct = e.metric_after.map(|after| lift(metric_before, after));
         e.verdict = match e.lift_pct {
             None => "stopped",
             Some(_) => "reverted",
@@ -1178,7 +1193,7 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
         let rows = e.measure["rows"].as_u64().map(|n| format!(", {n} {} where {}", if n == 1 { "row" } else { "rows" }, crate::measure::picked(&e.measure["where"]))).unwrap_or_default();
         lines.push(format!("- {}: {result} ({}{rows})", e.hypothesis, money(e.cost_usd)));
     }
-    lines.push(format!("Ergon worked the numbers out itself: {how}. Normal is {metric_before}, from {baseline_rows} rows."));
+    lines.push(format!("Ergon worked the numbers out itself: {how}. Normal is {metric_before}, from {baseline_rows} rows{apart}."));
     lines.push(format!("Spent {} of your {} cap.", money(spent), money(budget_usd)));
     lines.push(match &winner {
         Some(_) => "Approve to add the best idea to the company playbook.".to_string(),

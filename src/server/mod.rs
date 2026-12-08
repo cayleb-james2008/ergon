@@ -653,6 +653,9 @@ pub(super) fn serve_inner(
     let voice = voice_engine::VoiceManager::new(&cfg.data_dir);
     let mgmt_allow_ips =
         parse_mgmt_allow_ips(&std::env::var("ERGON_MGMT_ALLOW_IPS").unwrap_or_default());
+    let events = sse::RunEventBus::new();
+    space_events::attach(&cfg.data_dir, &events);
+    space_device::watch(cfg.data_dir.clone());
     let state = Arc::new(AppState {
         cfg,
         model_cfg,
@@ -670,7 +673,7 @@ pub(super) fn serve_inner(
         runtimes: Arc::new(RwLock::new(HashMap::new())),
         live_runs: Arc::new(Mutex::new(HashMap::new())),
         live_runs_recovered,
-        events: sse::RunEventBus::new(),
+        events,
         search_cache: search::SearchCache::new(),
         sessions: Arc::new(RwLock::new(HashMap::new())),
         updater,
@@ -760,6 +763,8 @@ pub(super) fn serve_inner(
     }
     // A privacy promise, so it does not depend on the scheduler being on.
     start_retention_thread(&state);
+    // So does a leaver losing access: it must not wait for the scheduler either.
+    start_sign_in_check_thread(&state);
     if state.scheduler_enabled {
         start_scheduler_thread(&state);
         start_folder_watch_thread(&state);
