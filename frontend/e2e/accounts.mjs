@@ -135,8 +135,10 @@ try {
     });
     await p.waitForTimeout(800);
     const heads = await p.evaluate(() => [...document.querySelectorAll("h1,[role=status]")].map((e) => e.innerText.trim()));
+    // A new company has adopted nothing, so the weekly section must not claim Ergon got better.
+    const week = await p.getByTestId("improve-panel").getAttribute("aria-label", { timeout: 15000 });
     await p.screenshot({ path: `${SHOTS}/admin-first-screen.png` });
-    return { pass: heads.includes("Your company today") && heads.some((h) => /^Hi Olivia Owner/.test(h)), detail: JSON.stringify(heads) };
+    return { pass: heads.includes("Your company today") && heads.some((h) => /^Hi Olivia Owner/.test(h)) && week === "Ergon this week", detail: JSON.stringify([...heads, week]) };
   });
 
   let sheet = [];
