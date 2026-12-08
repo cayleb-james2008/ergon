@@ -61,7 +61,7 @@ export async function company(name, modelScript = "workday-model.mjs") {
       if (r === true || r === undefined) ok(n, true);
       else ok(n, !!r.pass, r.detail || "");
     } catch (e) {
-      ok(n, false, "threw: " + String(e && e.message ? e.message : e).split("\n").slice(0, 4).join(" | "));
+      ok(n, false, "threw: " + String(e && e.message ? e.message : e).split("\n").slice(0, 12).join(" | "));
       for (const [i, pg] of [...live].entries()) await pg.screenshot({ path: `${SHOTS}/FAILED-${checks.length}-${i}.png` }).catch(() => {});
     }
   };

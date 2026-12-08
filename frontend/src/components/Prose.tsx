@@ -7,6 +7,9 @@ const code = (t: string): ReactNode[] =>
 const bold = (t: string): ReactNode[] =>
   t.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i} className="font-medium">{code(part)}</strong> : code(part)));
 
+/** `**bold**` and `file names` inside one line. */
+export const inline = bold;
+
 /** `headings`: lines starting with # are headings (a document being read); in chat they stay as written. */
 export function Prose({ text, headings = false }: { text: string; headings?: boolean }) {
   const blocks: ReactNode[] = [];

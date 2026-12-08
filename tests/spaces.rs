@@ -541,6 +541,44 @@ fn everyone_in_a_space_can_see_which_agent_is_on_which_file_and_what_it_was_aske
 }
 
 #[test]
+fn any_change_can_be_looked_at_with_its_words_before_and_after_and_a_picture_shows_in_the_page() {
+    let (env, addr) = start("history");
+    let c = people(addr);
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/hist");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("plan.md"), "plan v1").unwrap();
+    std::fs::write(folder.join("logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Hist", "folder": "Spaces/hist", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let (root, mut cfg) = (env.cfg.data_dir.clone(), person_cfg(&env, &c.ids[2]));
+    cfg.workspace_dir = folder.clone();
+    let ctx = ToolCtx { library: lib, root_data_dir: root.clone(), person_id: c.ids[2].clone() };
+    let get = |q: &str| http(addr, "GET", &format!("/api/spaces/{id}/file?{q}"), None, Some(&c.host));
+    assert!(get("path=plan.md&since=1").json()["was"].is_null(), "nothing has changed a file yet, so there is nothing to compare");
+    for (path, words) in [("plan.md", "plan v2"), ("notes.md", "a new file"), ("plan.md", "plan v3")] {
+        let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+        execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": path, "content": words})).unwrap();
+        drop(guard);
+    }
+    let changes: Vec<Value> = state(addr, &c.host, &id)["changes"].as_array().unwrap().clone();
+    // The state lists the newest change first; these are oldest first.
+    let of = |path: &str| changes.iter().rev().filter(|ch| ch["path"] == path).map(|ch| ch["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (plan, notes) = (of("plan.md"), of("notes.md"));
+    assert_eq!((plan.len(), notes.len()), (2, 1), "{changes:?}");
+    let pair = |path: &str, change: &str| { let j = get(&format!("path={path}&change={change}")).json(); (j["before"].as_str().map(str::to_string), j["after"].as_str().map(str::to_string)) };
+    assert_eq!(pair("plan.md", &plan[0]), (Some("plan v1".into()), Some("plan v2".into())));
+    assert_eq!(pair("plan.md", &plan[1]), (Some("plan v2".into()), Some("plan v3".into())));
+    assert_eq!(pair("notes.md", &notes[0]), (Some(String::new()), Some("a new file".into())), "a file the change made had nothing before");
+    assert_eq!(get(&format!("path=notes.md&change={}", plan[0])).status, 404, "a change is only ever shown for the file it changed");
+    assert_eq!(get("path=plan.md&change=ch-nope").status, 404);
+    assert_eq!(get("path=plan.md&since=1").json()["was"], "plan v1", "everything since sharing is compared with how the file began");
+    assert_eq!(get("path=notes.md&since=1").json()["was"], "", "a file made after sharing began from nothing");
+    assert!(get("path=logo.svg&since=1").json()["was"].is_null(), "a file nobody changed has nothing to compare");
+    let picture = get("path=logo.svg&view=1");
+    assert!(picture.status == 200 && picture.body.contains("<svg"), "a picture is served to be shown in the page");
+}
+
+#[test]
 fn someone_opening_the_space_mid_write_never_makes_an_agents_change_nobodys() {
     let (env, addr) = start("midwrite");
     let c = people(addr);

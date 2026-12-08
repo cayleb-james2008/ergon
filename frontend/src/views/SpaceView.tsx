@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Composer } from "@/components/Composer";
+import { PopItem, PopMenu } from "@/components/PopMenu";
 import { Prose } from "@/components/Prose";
 import { UiCardRenderer } from "@/cards/UiCardRenderer";
 import { Count, Empty, initialsOf, PersonAvatar, TONES } from "@/parts";
@@ -14,6 +15,8 @@ import {
   type AuditLine, type Doing, type HeldVersion, type SpaceChange, type SpaceMember, type SpaceMessage, type SpaceRole, type SpaceState,
 } from "@/lib/spaces";
 import { cn } from "@/lib/utils";
+import { Canvas } from "./canvas/Canvas";
+import { kb } from "./canvas/kinds";
 
 type Tab = "chat" | "live" | "people" | "files" | "changes" | "activity";
 const TABS: { id: Tab; label: string; Icon: LucideIcon }[] = [
@@ -27,7 +30,6 @@ const TABS: { id: Tab; label: string; Icon: LucideIcon }[] = [
 const VERB = { create: "added", edit: "changed", delete: "deleted", revert: "put back" } as const;
 /** What the record says for each kind of line; the rest already read as a sentence. */
 const PHRASE: Record<string, string> = { joined: "joined", said: "said", shared: "shared the folder", left: "left", closed: "stopped sharing", suggested: "suggested a change", accepted: "accepted a suggestion", declined: "declined a suggestion" };
-const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 /** One shared folder: its chat, who is in, what changed, and the way to put any of it back. */
 export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; onGone: () => void; onShareMore: () => void }) {
@@ -42,6 +44,7 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
   const roomy = room >= 1200;
   const [tab, setTab] = useState<Tab>("chat");
   const [pinned, setPinned] = useState("");
+  const [picked, setPicked] = useState("");
   // Wide: the chat beside the canvas; very wide: the canvas in the middle and the rest of the space in a panel on the right.
   const side: Tab = four ? (tab === "chat" || tab === "live" ? "changes" : tab) : wide ? (tab === "chat" ? "live" : tab) : tab;
   const busyRef = useRef(false);
@@ -91,14 +94,20 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
   const present = members.filter((m) => m.here || m.working);
   const needPick = conflicts.length;
 
-  const canvas = <Canvas st={st} nameOf={nameOf} pinned={pinned} setPinned={setPinned} />;
-  // Picking a file anywhere in the space shows it in the canvas.
-  const open = (path: string) => { setPinned(path); if (!four) setTab("live"); };
+  const off = space.computer?.online === false ? `${space.computer.name} is off` : undefined;
+  const undo = {
+    may: (c: SpaceChange) => space.you_can === "drive" && (space.you_host || c.by === space.you),
+    off,
+    run: (c: SpaceChange) => void putBack(space.id, c, refresh),
+  };
+  // Picking a file anywhere in the space shows it in the canvas, at one of its changes when the history was the way in.
+  const open = (path: string, change = "") => { setPinned(path); setPicked(change); if (!four) setTab("live"); };
+  const canvas = <Canvas st={st} nameOf={nameOf} pinned={pinned} setPinned={setPinned} picked={picked} back={() => setPicked("")} open={open} history={() => setTab("changes")} undo={undo} />;
   const chat = <Chat st={st} nameOf={nameOf} refresh={refresh} />;
   const panel = (
     <>
       {side === "live" && canvas}
-      {side === "changes" && <Changes st={st} nameOf={nameOf} refresh={refresh} open={open} />}
+      {side === "changes" && <Changes st={st} nameOf={nameOf} refresh={refresh} open={open} undo={undo} />}
       {side === "files" && <Files st={st} nameOf={nameOf} open={open} />}
       {side === "people" && <People st={st} refresh={refresh} onGone={onGone} />}
       {side === "activity" && <ActivityList spaceId={space.id} />}
@@ -179,204 +188,6 @@ function TabButton({ id, label, Icon, on, set, n, compact = false }: { id: Tab; 
       <span className={compact && !on ? "sr-only" : undefined}>{label}</span>
       {n > 0 && <Count n={n} />}
     </Button>
-  );
-}
-
-// ---------------------------------------------------------------- live canvas
-
-const WRITES = new Set(["write_file", "patch_file", "edit_cells", "move_file", "delete_file", "write_document", "make_spreadsheet"]);
-const DOING: Record<string, string> = { read_file: "reading", query_table: "reading", write_file: "writing", write_document: "writing", patch_file: "editing", edit_cells: "editing", make_spreadsheet: "building", delete_file: "deleting", move_file: "moving", list_dir: "looking through the folder" };
-const WAS: Record<string, string> = { read_file: "read", query_table: "read", write_file: "wrote", write_document: "wrote", patch_file: "edited", edit_cells: "edited", make_spreadsheet: "built", delete_file: "deleted", move_file: "moved" };
-const CODEY = /\.(csv|json|js|ts|py|rs|html|css|xml|ya?ml|sql|log)$/i;
-const NOT_TEXT = /\.(dwg|png|jpe?g|gif|webp|pdf|zip|xlsx?|docx?|pptx?|mp[34]|mov|exe|bin|dll)$/i;
-const SHOWN_MAX = 200_000;
-/** A document with headings or tables reads better formatted; plain notes stay as lines, where a change is exact. */
-const STRUCTURED = /^(#{1,6}\s|\s*\|.*\|\s*$)/m;
-
-/** A document cut into paragraphs, lists and tables, each with the lines it came from, so a changed one can be marked. */
-function blocksOf(lines: string[]) {
-  const out: { start: number; end: number; text: string }[] = [];
-  let start = 0;
-  for (let i = 0; i <= lines.length; i++) {
-    if (i < lines.length && lines[i].trim()) continue;
-    if (i > start) out.push({ start, end: i - 1, text: lines.slice(start, i).join("\n") });
-    start = i + 1;
-  }
-  return out;
-}
-/** A step this recent still counts as what the agent is on, so a quick write is not lost behind the read after it. */
-const RECENT_MS = 12_000;
-
-/** The thing being worked on, live: what each agent is doing this moment, and the file itself as it changes. */
-function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id: string | null | undefined) => string; pinned: string; setPinned: (p: string) => void }) {
-  const { space, members, files, changes } = st;
-  const [text, setText] = useState<string | null | undefined>(undefined);
-  const [fresh, setFresh] = useState<Set<number>>(new Set());
-  // One line per agent is what you see at a glance; its recent steps are one click away.
-  const [raw, setRaw] = useState(false);
-  const [stepsOpen, setStepsOpen] = useState<Set<string>>(new Set());
-  const seen = useRef<{ path: string; lines: Set<string> } | null>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const exists = (p: string) => files.some((f) => f.path === p);
-  // Following the work never lands on a file that cannot be shown here (a drawing, a huge sheet).
-  const showable = (p: string) => files.some((f) => f.path === p && f.size <= SHOWN_MAX && !NOT_TEXT.test(p));
-  const now = st.now_ms ?? Date.now();
-
-  const agents = members.filter((m) => m.working);
-  const busyOn = agents
-    .flatMap((m) => {
-      const d = m.doing;
-      const here = d?.tool && d.path && d.since != null ? [{ tool: d.tool, path: d.path, since: d.since, live: !d.done }] : [];
-      return [...here, ...(d?.earlier ?? []).map((e) => ({ ...e, live: false }))];
-    })
-    .filter((s) => showable(s.path) && (s.live || now - s.since < RECENT_MS))
-    .sort((a, b) => Number(WRITES.has(b.tool)) - Number(WRITES.has(a.tool)) || b.since - a.since)[0]?.path;
-  const lastTouched = changes.find((c) => c.op !== "revert" && !c.undone_by && showable(c.path))?.path;
-  const focus = pinned && exists(pinned) ? pinned : busyOn ?? lastTouched ?? (files.find((f) => showable(f.path)) ?? files[0])?.path ?? "";
-  const entry = files.find((f) => f.path === focus);
-  const stamp = entry ? `${entry.mtime_ms}-${entry.size}` : "";
-  const last = changes.find((c) => c.path === focus && c.op !== "revert" && !c.undone_by);
-  const changedAt = entry && now - entry.mtime_ms < 20_000 ? entry.mtime_ms : 0;
-
-  useEffect(() => {
-    if (!entry || entry.size > SHOWN_MAX) return void setText(null);
-    let stop = false;
-    if (seen.current?.path !== focus) setText(undefined); // a new file's name never sits over the old file's words
-    const url = `/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`;
-    const get = (u: string) => fetch(u, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
-    void (async () => {
-      const t = await get(url);
-      if (stop) return;
-      const body = t !== null && !t.includes("\u0000") ? t : null;
-      const lines = (body ?? "").split("\n");
-      // New lines are lit for a few seconds, so a change made by someone else can be seen happening. A file opened just after
-      // it changed (the view followed the agent there) has nothing to compare with here, so the server says what it was before.
-      let before = seen.current?.path === focus ? seen.current.lines : null;
-      if (!before && body !== null && changedAt) {
-        const was: { was: string | null } | null = await fetch(`${url}&before=1`, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-        if (stop) return;
-        if (typeof was?.was === "string") before = new Set(was.was.split("\n"));
-      }
-      const added = new Set<number>();
-      if (before && body !== null) lines.forEach((l, i) => l.trim() && !before.has(l) && added.add(i));
-      seen.current = { path: focus, lines: new Set(lines) };
-      setText(body);
-      setFresh(added);
-      if (added.size) window.setTimeout(() => !stop && setFresh(new Set()), 9000);
-    })();
-    return () => { stop = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus, stamp, space.id]);
-
-  // In a long file the change may be far below: bring the first new line into view.
-  useEffect(() => {
-    const box = list.current;
-    const line = box?.querySelector<HTMLElement>("[data-fresh]");
-    if (box && line) box.scrollTop = Math.max(0, line.offsetTop - box.clientHeight / 3);
-  }, [fresh]);
-
-  const who = (m: SpaceMember) => (m.person === space.you ? "Your agent" : `${m.name}'s agent`);
-  // The headline always says which file the agent is on: what it is doing there while it does it, "working on" it in between.
-  const named = (d: SpaceMember["doing"]) => {
-    const file = d?.path && d.tool ? d.path : d?.earlier?.[0]?.path;
-    if (d?.tool && !d.done) return <>is {DOING[d.tool] ?? "working"}{d.path ? <> <span className="break-all font-medium">{d.path}</span></> : ""}</>;
-    if (file) return <>is working on <span className="break-all font-medium">{file}</span></>;
-    return d?.done ? "is thinking about the next step" : "is getting started";
-  };
-  const lines = (text ?? "").split("\n");
-  const doc = text != null && /\.md$/i.test(focus) && STRUCTURED.test(text);
-  const formatted = doc && !raw;
-  const blocks = formatted ? blocksOf(lines) : [];
-  return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="space-canvas">
-      <section aria-label="Right now" className="shrink-0 border-b border-hairline px-5 py-3.5">
-        <div className="flex flex-wrap items-center gap-x-3">
-          <h2 className="flex items-center gap-2 text-ui font-medium text-ink"><Activity className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Right now</h2>
-          {agents.length === 0 && <p className="text-sm text-ink-2">No agent is working{space.you_can === "drive" ? ". Ask yours in the chat." : ""}</p>}
-        </div>
-        {agents.length > 0 && (
-          <ul className="flex flex-col gap-2 pt-2.5">
-            {agents.map((m) => {
-              const d = m.doing;
-              const before = [...(d?.done && d.tool && d.path ? [{ tool: d.tool, path: d.path }] : []), ...(d?.earlier ?? [])].slice(0, 3);
-              return (
-                <li key={m.person} role="status" className="flex items-start gap-2.5 text-sm text-ink">
-                  <span className="mt-1.5 size-2 shrink-0 rounded-full bg-dot-green motion-safe:animate-pulse" aria-hidden="true" />
-                  <span className="min-w-0">
-                    <span className="font-medium">{who(m)}</span>{" "}
-                    {named(d)}
-                    {d?.task && <span className="block truncate text-xs text-ink-2" title={d.task}>Asked: {d.task}</span>}
-                    {before.length > 0 && (
-                      <button type="button" aria-expanded={stepsOpen.has(m.person)} onClick={() => setStepsOpen((o) => { const n = new Set(o); if (!n.delete(m.person)) n.add(m.person); return n; })} className="focus-ring mt-0.5 flex items-center gap-1 rounded-sm text-xs text-ink-2 hover:text-ink">
-                        <ChevronRight className={cn("size-3.5 transition-transform", stepsOpen.has(m.person) && "rotate-90")} strokeWidth={1.75} aria-hidden="true" />Recent steps
-                      </button>
-                    )}
-                    {before.length > 0 && stepsOpen.has(m.person) && <span className="mt-1 ml-[18px] flex flex-col gap-0.5 text-xs text-ink-2">{before.map((b, i) => <span key={i}>{WAS[b.tool] ?? "worked on"} <span className="break-all">{b.path}</span></span>)}</span>}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      <section aria-label="Shown now" className="flex min-h-0 flex-1 flex-col px-5 py-4">
-        {files.length === 0 ? (
-          <Empty icon={FolderOpen} title="Nothing here yet" description="When an agent adds a file, you watch it appear here." />
-        ) : (
-          <>
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-3">
-              <div className="min-w-0 flex-1 basis-48">
-                <h2 className="flex items-center gap-2 text-ui font-medium text-ink" title={focus}><FileText className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{focus}</span></h2>
-                <p className="pl-[26px] text-xs text-ink-2">{last ? `Last changed by ${said(nameOf(last.by))} ${ago(last.ts)}` : changedAt ? "Being changed now" : "Not changed here yet"}{fresh.size ? " · new lines are marked" : ""}</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {doc && (
-                  <div role="group" aria-label="How the file is shown" className="flex h-8 items-center rounded-lg border border-hairline p-0.5 text-sm">
-                    {([["Formatted", false], ["Lines", true]] as const).map(([label, to]) => (
-                      <button key={label} type="button" aria-pressed={raw === to} onClick={() => setRaw(to)} className={cn("focus-ring h-full rounded-md px-2 text-ink-2 hover:text-ink", raw === to && "bg-board font-medium text-ink")}>{label}</button>
-                    ))}
-                  </div>
-                )}
-                <button type="button" aria-pressed={!pinned || !exists(pinned)} title="Follow the agent from file to file, or stay on this one" onClick={() => setPinned(pinned && exists(pinned) ? "" : focus)}
-                  className={cn("focus-ring flex h-8 items-center gap-1.5 rounded-lg border border-hairline px-2.5 text-sm text-ink-2 hover:text-ink", (!pinned || !exists(pinned)) && "bg-board text-ink")}>
-                  <span className={cn("size-2 rounded-full", !pinned || !exists(pinned) ? "bg-dot-green" : "bg-track")} aria-hidden="true" />Follow the work
-                </button>
-                <a href={`/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`} download={focus.split("/").pop()} aria-label="Download this file" title="Download this file" className="focus-ring flex size-8 shrink-0 items-center justify-center rounded-lg text-icon hover:bg-board hover:text-ink"><Download className="size-4" strokeWidth={1.75} aria-hidden="true" /></a>
-              </div>
-            </div>
-            {text === undefined ? (
-              <p className="text-sm text-ink-2" role="status">Opening…</p>
-            ) : text === null ? (
-              <p className="rounded-lg bg-board px-4 py-3 text-sm text-ink-2">This file can't be shown here (it is not plain text, or it is large). Download it to open it.</p>
-            ) : (
-              <div ref={list} aria-label="File contents" role="group" className={cn("relative min-h-0 overflow-auto rounded-lg border border-hairline bg-canvas leading-6 text-ink", formatted ? "py-3 text-[15px]" : cn("py-2", CODEY.test(focus) ? "font-mono text-[13px]" : "text-[15px]"))}>
-                {formatted ? (
-                  blocks.map((b) => {
-                    let lit = false;
-                    for (let i = b.start; i <= b.end && !lit; i++) lit = fresh.has(i);
-                    return (
-                      <div key={b.start} data-fresh={lit ? "" : undefined} className={cn("border-l-2 px-4 py-1.5 transition-colors", lit ? "border-dot-green bg-board" : "border-transparent")}>
-                        <Prose text={b.text} headings />
-                      </div>
-                    );
-                  })
-                ) : (
-                  <ol>
-                    {lines.map((l, i) => (
-                      <li key={i} data-fresh={fresh.has(i) ? "" : undefined} className={cn("flex gap-3 border-l-2 px-3 whitespace-pre-wrap break-words transition-colors", fresh.has(i) ? "border-dot-green bg-board" : "border-transparent")}>
-                        <span className="w-6 shrink-0 select-none text-right text-xs leading-6 text-ink-2 tabular-nums" aria-hidden="true">{i + 1}</span>
-                        <span className="min-w-0 [overflow-wrap:anywhere]">{l || " "}</span>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </section>
-    </div>
   );
 }
 
@@ -468,40 +279,12 @@ const MODE_LOOK: Record<Mode, { Icon: LucideIcon; ask: string }> = {
 
 /** What a message does (ask, suggest, note) is one tap away: the icon shows the current one, the box says it in words. */
 function ModePicker({ modes, mode, setMode }: { modes: { id: Mode; label: string; hint: string }[]; mode: Mode; setMode: (m: Mode) => void }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
-  }, [open]);
   const Icon = MODE_LOOK[mode].Icon;
   const now = modes.find((m) => m.id === mode);
   return (
-    <div ref={box} className="relative shrink-0">
-      <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label="What to do with this message" title={now ? `${now.label}: ${now.hint}` : undefined} onClick={() => setOpen((v) => !v)}
-        className="focus-ring inline-flex size-8 items-center justify-center rounded-full text-icon hover:bg-board hover:text-ink max-sm:size-10">
-        <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-      </button>
-      {open && (
-        <div role="menu" aria-label="What to do with this message" className="absolute bottom-full left-0 z-20 mb-2 flex w-64 max-w-[calc(100vw-2rem)] flex-col rounded-xl border border-hairline bg-surface p-1 shadow-lg">
-          {modes.map((o) => {
-            const I = MODE_LOOK[o.id].Icon;
-            return (
-              <button key={o.id} type="button" role="menuitemradio" aria-checked={mode === o.id} onClick={() => { setMode(o.id); setOpen(false); }}
-                className="focus-ring flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-board">
-                <I className="mt-0.5 size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
-                <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-ink">{o.label}</span><span className="block text-xs text-ink-2">{o.hint}</span></span>
-                {mode === o.id && <Check className="mt-0.5 size-4 shrink-0 text-ink" strokeWidth={1.75} aria-hidden="true" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
+    <PopMenu label="What to do with this message" title={now ? `${now.label}: ${now.hint}` : undefined} side="up" className="inline-flex size-8 items-center justify-center rounded-full text-icon hover:bg-board hover:text-ink max-sm:size-10" trigger={<Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />}>
+      {(close) => modes.map((o) => <PopItem key={o.id} icon={MODE_LOOK[o.id].Icon} title={o.label} hint={o.hint} checked={mode === o.id} onSelect={() => { setMode(o.id); close(); }} />)}
+    </PopMenu>
   );
 }
 
@@ -535,18 +318,18 @@ function Message({ m, space: st, nameOf, act }: { m: SpaceMessage; space: SpaceS
 
 // ---------------------------------------------------------------- changes
 
-function Changes({ st, nameOf, refresh, open }: { st: SpaceState; nameOf: (id: string | null | undefined) => string; refresh: () => Promise<void>; open: (path: string) => void }) {
-  const { space, changes, conflicts } = st;
-  const mayPutBack = (c: SpaceChange) => space.you_can === "drive" && (space.you_host || c.by === space.you);
-  const off = space.computer?.online === false ? `${space.computer.name} is off` : undefined;
-  const putBack = async (c: SpaceChange, force = false) => {
-    const r = await spaceAct<{ put_back?: unknown[]; left_alone?: { path: string }[] }>({ action: "revert", space: space.id, change: c.id, force });
-    if (!r.ok) return void toast.error(r.error || "Could not put that back.");
-    const left = r.data.left_alone ?? [];
-    if (left.length) toast(`${left[0].path} was changed again after this.`, { action: { label: "Put back anyway", onClick: () => void putBack(c, true) } });
-    else toast.success("Put back.");
-    await refresh();
-  };
+/** Undo one change. `force` puts it back even when the file was changed again after it. */
+async function putBack(space: string, c: SpaceChange, refresh: () => Promise<void>, force = false): Promise<void> {
+  const r = await spaceAct<{ put_back?: unknown[]; left_alone?: { path: string }[] }>({ action: "revert", space, change: c.id, force });
+  if (!r.ok) return void toast.error(r.error || "Could not put that back.");
+  const left = r.data.left_alone ?? [];
+  if (left.length) toast(`${left[0].path} was changed again after this.`, { action: { label: "Put back anyway", onClick: () => void putBack(space, c, refresh, true) } });
+  else toast.success("Put back.");
+  await refresh();
+}
+
+function Changes({ st, nameOf, refresh, open, undo }: { st: SpaceState; nameOf: (id: string | null | undefined) => string; refresh: () => Promise<void>; open: (path: string, change?: string) => void; undo: { may: (c: SpaceChange) => boolean; off?: string; run: (c: SpaceChange) => void } }) {
+  const { changes, conflicts } = st;
   return (
     <div className="flex flex-col gap-6">
       {conflicts.length > 0 && (
@@ -564,12 +347,12 @@ function Changes({ st, nameOf, refresh, open }: { st: SpaceState; nameOf: (id: s
             {changes.map((c) => (
               <li key={c.id} className="px-4 py-3">
                 <p className={cn("text-sm text-ink", c.undone_by && "text-ink-2 line-through decoration-hairline")}>
-                  <span className="font-medium">{c.name === "outside Ergon" ? "Someone outside Ergon" : nameOf(c.by)}</span> {VERB[c.op]} {c.op === "delete" ? <span className="break-all">{c.path}</span> : <button type="button" onClick={() => open(c.path)} className="focus-ring break-all rounded-sm text-left underline decoration-hairline underline-offset-2 hover:decoration-ink">{c.path}</button>}
+                  <span className="font-medium">{c.name === "outside Ergon" ? "Someone outside Ergon" : nameOf(c.by)}</span> {VERB[c.op]} {c.op === "delete" ? <span className="break-all">{c.path}</span> : <button type="button" onClick={() => open(c.path, c.op === "revert" ? "" : c.id)} className="focus-ring break-all rounded-sm text-left underline decoration-hairline underline-offset-2 hover:decoration-ink">{c.path}</button>}
                 </p>
                 <p className="flex min-h-6 items-center gap-1 text-xs text-ink-2">
                   <span>{c.undone_by ? "Put back · " : ""}{ago(c.ts)}</span>
-                  {c.op !== "revert" && !c.undone_by && c.kept !== false && mayPutBack(c) && (
-                    <Button variant="ghost" size="xs" className="-my-1 text-ink-2 hover:text-ink" disabled={!!off} title={off} onClick={() => void putBack(c)} aria-label={`Put back ${c.path}`}><Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />Put back</Button>
+                  {c.op !== "revert" && !c.undone_by && c.kept !== false && undo.may(c) && (
+                    <Button variant="ghost" size="xs" className="-my-1 text-ink-2 hover:text-ink" disabled={!!undo.off} title={undo.off} onClick={() => undo.run(c)} aria-label={`Put back ${c.path}`}><Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />Put back</Button>
                   )}
                 </p>
               </li>
