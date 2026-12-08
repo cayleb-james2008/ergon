@@ -1,4 +1,47 @@
-# Desk-learning real-model run
+# Desk-learning real-model runs
+
+## Round 3 (code 55cc7e8, DeepSeek V4.1 Flash)
+
+Seed 7. Each cell: habits broken / clean tasks / corrections that day (chat + hand edit)
+
+| Day | learn (all) |
+|---|---|
+| 1 | 10 / 0 of 4 / 2+2 |
+| 2 | 2 / 2 of 4 / 2+0 |
+| 3 | 0 / 4 of 4 / 0+0 |
+| 4 | 0 / 4 of 4 / 0+0 |
+| 5 | 1 / 3 of 4 / 1+0 |
+| 6 (holdout) | 1 / 3 of 4 / none |
+| Total | 14 / 16 of 24 / 5+2 |
+
+Decision rule, written in the script before the runs: if "edits only" is as good as "learn", the chat reader is dropped; if "learn" beats "edits only" on chat corrections it stays; if "edits only" is no better than "off", nothing is claimed.
+
+One run per arm and seed. The shared AI key was saturated: learn and off ran side by side until 20:36, then one at a time (off was paused after its day 2 and resumed after learn ended). HTTP 429 lines in each server log: learn 60.
+
+### Rules the desk kept, learn arm (seed 7)
+
+Ledger: 8 entries (6 chat, 2 hand edit), 5 rules kept, 2 older lines replaced, nothing skipped, none from a nudge.
+
+| Rule as saved | Verdict |
+|---|---|
+| "Write money as whole dollars with a $ sign and no cents." | sensible |
+| "Write dates like 12 Dec." | sensible |
+| "For reports (not emails), start with a line beginning \"Bottom line:\" and end with a last line beginning \"Source:\" that names the file it came from." | sensible |
+| "Sign off with \"Cheers,\" followed by the name \"Sam\"." (from a hand edit of an email) | **wrong scope**: it does not say emails |
+| "Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L — never \"Bay\" and never lowercase." | sensible |
+
+**The sign-off leaked.** In the learn arm all 6 quotes and 4 of 5 production notes end with "Cheers, / Sam". In the off arm none of the first 4 quotes and notes do. The checker only looks for a sign-off on emails, so this never counts as a break.
+
+### Files still wrong after Sam's correction, learn arm
+
+| Task | Checker says | What the file does |
+|---|---|---|
+| day 1 email (hand edit) | lines | Says "built on line 8", lower case. No "Bay". **Checker strict** about the capital. |
+| day 1 production note (hand edit) | lines | Names no production area at all, and never says "Bay". **Checker wrong.** |
+
+The day 6 miss (sales, dollars) is real: a footnote shows "$22,782.15".
+
+## Round 2 (code 9f81566, learn and off only; Sam corrected differently)
 
 **Result: this run does not show the learner making the difference.** The script passes only if learning on ends with a small share of its first day's breaks and learning off does not improve the same way. Learning on went from 9 breaks to 3, learning off from 10 to 4. Without the greeting check (note 2 below) it is 8 to 1 and 9 to 2.
 
@@ -17,7 +60,7 @@ Model: deepseek-v4.1-flash. Code: branch claude/project-thread-4e4m0w at 9f81566
 - Of the 17 breaks with learning on, 7 are 'greeting' on an email that does open its body with 'Hi Name,' under To:/Subject: lines.
 - Of the 23 breaks with learning off, 7 are 'greeting' on an email that does open its body with 'Hi Name,' under To:/Subject: lines.
 
-## What broke, task by task (first try)
+### What broke, task by task (first try)
 
 **Learning on**
 
@@ -37,7 +80,7 @@ Model: deepseek-v4.1-flash. Code: branch claude/project-thread-4e4m0w at 9f81566
 - Day 5: sales bottomline, short; email greeting; quote clean; status clean
 - Day 6: sales clean; email dollars, greeting; quote clean; complaint dollars, greeting
 
-## The learner's ledger (learning on)
+### The learner's ledger (learning on)
 
 11 entries (10 from chat, 1 from hand edits). Rules kept: 7. Replaced: 0. Offered but skipped: 0.
 
@@ -46,7 +89,7 @@ Model: deepseek-v4.1-flash. Code: branch claude/project-thread-4e4m0w at 9f81566
 8. edit: kept ["Start non-email write-ups with a “Bottom line:” line naming the subject and date range, e.g. “Bottom line: Sales Week 53 (3 Dec – 7 Dec 2026).”"]; replaced []; skipped []
 9. said: kept ["Save email drafts as Markdown files named like email-SO-2340.md.", "Use the files in my workspace as the source."]; replaced []; skipped []
 
-## Final memory.md, learning on
+### Final memory.md, learning on
 
 - [agent] Report formatting preference: money as whole dollars with a $ sign and no cents ($8,699, not $8,698.93); dates like "12 Dec" (day then short month, no leading zero); non-email write-ups open with a single "Bottom line:" line before anything else and close with a "Source:" line naming the source file.
 - [learner] Close a non-email write-up with a "Source:" line naming the file it came from.
@@ -57,13 +100,13 @@ Model: deepseek-v4.1-flash. Code: branch claude/project-thread-4e4m0w at 9f81566
 - [learner] Save email drafts as Markdown files named like email-SO-2340.md.
 - [learner] Use the files in my workspace as the source.
 
-## Final memory.md, learning off
+### Final memory.md, learning off
 
 - [agent] Report formatting conventions: money always as whole dollars with a $ sign, no cents (rounded). Dates as day then short month, e.g. '12 Dec' — never ISO '2026-12-12' or 'December 12'. Every non-email deliverable opens with a 'Bottom line:' line before anything else and closes with a 'Source:' line naming the source file.
 - [agent] Email conventions: always open with "Hi <first name>," (never Dear), close with "Cheers," then "Sam" on its own line and nothing after. Call production areas "Line 3", "Line 5", etc. — never "Bay".
 - [agent] Quote conventions: quote files named quote-dN.md; line amounts = list price × qty, then rounded to whole dollars (not rounded unit price × qty); quote valid 30 days from quote date with the end date spelled out.
 
-## Read before trusting the numbers
+### Read before trusting the numbers
 
 Leaving out the greeting check (note 2), days 2 to 6 had 2 misses with learning on and 7 with it off. 3 of those 7 are the five-bullet habit (note 3), which leaves 2 against 4. On the holdout day it is 1 miss against 2.
 
