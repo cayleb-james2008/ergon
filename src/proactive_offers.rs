@@ -506,7 +506,7 @@ fn build_model_messages(digest: &[Value], known_keys: &HashSet<String>, tools: &
         "(or a saved request) would save them real time. Each job has a number n.\n",
         "Rules:\n",
         "- Only offer when at least 2 jobs, ideally 3 or more, are clearly the same kind of job (the same steps on a new file or a new day). ",
-        "Never offer for a one-off, a question, or writing that is different each time.\n",
+        "Never offer for a one-off, a question, or writing that is different each time. The same kind of output is not enough: three notes, emails or lists about different things are different jobs. What goes in must be the same kind of file, sheet or request each time.\n",
         "- Never reuse a key in existing_keys, and never offer what a tool in existing_tools or an offer in already_offered already covers.\n",
         "- Everything you write is read by a non-technical person: plain words, never scripts, code or engine names.\n",
         "- Reply with strictly valid JSON matching ONE of these shapes:\n",
@@ -515,7 +515,7 @@ fn build_model_messages(digest: &[Value], known_keys: &HashSet<String>, tools: &
         "\"detail\": \"one plain sentence on what it will do for them\", \"tool_name\": \"plain name\", ",
         "\"tool_description\": \"one sentence: what goes in and what comes out\", \"jobs\": [the n of each job that is an example]}}\n",
         "  {\"offer\": {\"key\": \"short-slug\", \"kind\": \"repeat_task\", \"title\": \"Would this help? ...\", \"detail\": \"...\", ",
-        "\"template\": \"the request to run again\"}}   (only when there is no file or sheet to work from)\n",
+        "\"template\": \"the request to run again\"}}   (only when there is no file or sheet to work from and the very same request came back, with only a day or a name changed)\n",
         "- Prefer build_tool whenever the jobs read a file or sheet and make a file or numbers."
     );
 

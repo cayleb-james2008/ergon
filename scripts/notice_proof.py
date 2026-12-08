@@ -328,7 +328,7 @@ def run(box, only):
         checks[f"{n}: it was tried on a real earlier file before asking"] = "ried" in c.get("detail", "") and bool(c.get("path"))
         checks[f"{n}: the card is plain words"] = bool(c) and not any(w in (c.get("summary", "") + " " + c.get("detail", "")).lower() for w in JARGON)
         shown.append(f"### {n} ({s['who']})\n\n```\n{c.get('summary')}\n{c.get('detail')}\ntried on: {c.get('path')}\n```")
-    notes.append("## The cards\n\n" + "\n\n".join(shown) + (f"\n\nNed (one-offs only) was shown: {[c.get('summary') for c in pat_cards]}" if pat_cards else ""))
+    notes.append("## The cards\n\n" + "\n\n".join(shown) + (f"\n\nNed (one-offs only) was shown: {[c.get('summary') if isinstance(c, dict) else c for c in pat_cards]}" if pat_cards else ""))
     checks["nothing was shared before the yes"] = box.library_ids() == before_lib
 
     for s in scs:  # the yes
