@@ -4596,7 +4596,10 @@ fn run_loop(
             }
         }
 
+        // A repeat ask that names no waiting decision was a choice card already on screen: it gets no second card.
+        let repeat_of_card = result_text.starts_with(tools::ALREADY_WAITING) && !result_text.contains("(decision ");
         let is_parked_event = ok
+            && !repeat_of_card
             && (offers_a_decision(&tool, &result_text)
                 || (tool == "delete_file"
                     && result_text.contains("parked for your person's approval"))

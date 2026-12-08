@@ -173,8 +173,8 @@ pub(super) fn try_route_system(
                 "tls": tls_enabled,
                 "public_url": state.public_url,
                 "user": principal.map(auth::AuthPrincipal::to_json),
-                // Without sign-in there is no user: say whether the person at this desk is the company's admin.
-                "local_admin": !auth_enforced && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id),
+                // Without sign-in there is no user: the one at this desk runs the install, as the desk routes already treat them.
+                "local_admin": !auth_enforced,
                 "roles": auth::Role::ALL,
             }),
         ),

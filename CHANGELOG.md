@@ -11,6 +11,7 @@ itself from the newest release (see README, "Versions and updates").
 - **The new-tool card keeps its "Show exactly what will run" fold** after its title became "Keep this new tool?"; the weekly time test follows the new title.
 - **A released Ergon can connect a computer.** Published builds were missing the part that pairs a PC, so computer use could not be set up. They include it again, and Settings, Connections has a "Connect a computer" button.
 - **Background computer use no longer takes the keyboard from a writing area.** "Clicking" a document (seen in LibreOffice Writer) moved what you were typing into it. Ergon now types there without clicking, and no longer asks approval for plain wording on a page.
+- **The Office desk's admin buttons show for the owner of a local install**, whatever role the install lists for them. A numbered list whose items are split by blank lines keeps the numbers the writer gave instead of restarting at 1. A choice card already on screen no longer gets a second card for the same question.
 
 ## 0.51.11 - 2026-12-08
 
