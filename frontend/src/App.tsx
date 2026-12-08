@@ -323,7 +323,12 @@ export function App() {
             onNavigate={navigateFace}
             threadId={ergon.threadId}
             onOpenThread={(id) => { navigateFace("chat"); void ergon.openThread(id); }}
-            onNewChat={() => { navigateFace("chat"); void ergon.newChat(); }}
+            onNewChat={() => {
+              navigateFace("chat");
+              // An empty chat is already a new one. Either way the cursor goes where the person is about to type.
+              const empty = ergon.threadId !== "main" && ergon.messages.length === 0;
+              void (empty ? Promise.resolve() : ergon.newChat()).then(() => requestAnimationFrame(() => document.getElementById("composer-input")?.focus()));
+            }}
             onAsk={(text) => {
               navigateFace("chat");
               void ergon.sendMessage(text);
