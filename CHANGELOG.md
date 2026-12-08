@@ -12,6 +12,7 @@ itself from the newest release (see README, "Versions and updates").
 - **The yes is on the card in the chat**: your agent no longer sends you to your mail app to approve it.
 - **Less noise**: a step repeated over and over shows once with a count, a task picked up after a restart says so in plain words, and Settings stops asking for an email app password once Microsoft is signed in.
 - **Stop sticks to what you stopped**: its note no longer lands under your next message, so your agent drops the right request.
+- **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
 
 ## 0.51.9 - 2026-12-07
 
