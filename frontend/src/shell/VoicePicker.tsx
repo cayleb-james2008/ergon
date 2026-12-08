@@ -28,13 +28,13 @@ export function VoicePicker({ status, onChange }: { status: VoiceStatusPayload; 
   const groups = [...new Set(voices.map((v) => v.group ?? "Voices"))];
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex min-w-0 items-center gap-1">
       <select
         aria-label="Voice"
         data-testid="voice-picker"
         value={current}
         onChange={(e) => void pick(e.target.value)}
-        className="min-h-8 rounded-md border border-hairline bg-surface px-2 text-xs text-ink"
+        className="min-h-8 min-w-0 max-w-[60vw] truncate rounded-md border border-hairline bg-surface px-2 text-xs text-ink"
       >
         {groups.map((g) => (
           <optgroup key={g} label={g}>

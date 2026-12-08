@@ -1,0 +1,575 @@
+{
+  "arm": "learn",
+  "model": "deepseek-v4.1-flash",
+  "seed": 7,
+  "edit_share": 1.0,
+  "known": false,
+  "tag": "",
+  "days": [
+    {
+      "day": 1,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 24,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Sales Summary \u2014 Week 50\n\nSource: sales-week-50.csv\nPeriod: Tuesday 2026-12-01 to Monday 2026-12-07 (7 days)\nSales recorded: 8\nTotal sales: $8,698.93\n\n## Totals per rep\n\n| Rep | Total |\n| --- | ---: |\n| Ben | $4,075.15 |\n| Ana | $3,092.74 |\n| Cleo | $1,040.23 |\n| Dev | $490.81 |\n| **Total** | **$8,698.93** |\n\n## Biggest customer\n\nIvy Dental \u2014 $2,687.17 (one sale, 2026-12-01, Ben).\n\nNext largest: Belmont Library $2,012.18, Aspen Clinic $1,583.05 (two sales).\n\n## Dates in the file\n\n- First date: 2026-12-01\n- Last date: 2026-12-07",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2311.md",
+          "seconds": 22,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "greeting",
+            "signoff",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Email \u2014 SO-2311 (Belmont Library)\n\n**To:** June \u2014 Belmont Library (email address not on record)\n**Subject:** Where order SO-2311 stands \u2014 5 \u00d7 Bench BN-6, promised 18 December 2026\n\nJune,\n\nThanks for checking in on order SO-2311. Here is exactly where it stands.\n\n- What is on order: 5 \u00d7 Bench BN-6\n- Unit price: $176.30 per bench\n- Promised date: 18 December 2026\n- Where it is being built: Bay 8\n\nIf anything changes on the promised date, I will let you know straight away. Otherwise you can expect the benches on 18 December 2026.\n\nBest,\nSam Rivera\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "Hi June,\n\n# Email \u2014 SO-2311 (Belmont Library)\n\n**To:** June \u2014 Belmont Library (email address not on record)\n**Subject:** Where order SO-2311 stands \u2014 5 \u00d7 Bench BN-6, promised 18 December 2026\n\nJune,\n\nThanks for checking in on order SO-2311. Here is exactly where it stands.\n\n- What is on order: 5 \u00d7 Bench BN-6\n- Unit price: $176 per bench\n- Promised date: 18 December 2026\n- Where it is being built: Line 8\n\nIf anything changes on the promised date, I will let you know straight away. Otherwise you can expect the benches on 18 December 2026.\n\nCheers,\nSam\n"
+        },
+        {
+          "leak": true,
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 23,
+          "first_try_broke": [
+            "dollars",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Quote \u2014 Elm Park School\n\n**Quote date:** 18 Dec 2026\n**Prepared by:** Sam Rivera\n\n| Item | Code | Qty | Unit price | Line total |\n| --- | --- | --- | --- | --- |\n| Stack table | ST-60 | 17 | $198.25 | $3,370.25 |\n| Book cart | BC-4 | 2 | $312.75 | $625.50 |\n\n**Total: $3,995.75**\n\nPrices from the company price list. Please confirm quantities and we will book the order onto a Line.\n\nCheers,\nSam\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 30,
+          "first_try_broke": [
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Production status note \u2014 for Pat\n\nDate: 8 Dec\n\n## Running late (due before 12 Dec and not Done)\n\nNone. Nothing on the board is past due: the only jobs with a due date before 12 Dec are already Done.\n\n- J-420, Belmont Library, Line 4 \u2014 due 11 Dec \u2014 Done\n- J-422, Maple Grove High, Line 6 \u2014 due 12 Dec \u2014 Done\n\n## Due next (still open, soonest first)\n\n- J-419, Spruce Hall, Line 3 \u2014 due 17 Dec \u2014 Running\n- J-417, Belmont Library, Line 1 \u2014 due 20 Dec \u2014 Waiting\n- J-421, Birch Hill Church, Line 5 \u2014 due 24 Dec \u2014 Running\n\nAlso done inside that window: J-418, Oakwood Library, Line 2 \u2014 due 14 Dec \u2014 Done.\n\nJ-417 on Line 1 is still Waiting rather than Running, so Line 1 needs a start before its 20 Dec date.\n\nSource: board-1.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 13,
+      "clean": 0,
+      "leaks": 1,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 10,
+        "recent": [
+          {
+            "rule": "In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"",
+            "ts": 1796713256005
+          },
+          {
+            "rule": "End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".",
+            "ts": 1796713222296
+          },
+          {
+            "rule": "In emails, sales summaries and quotes, write money in whole dollars with a $ sign and no cents, like \"$176\".",
+            "ts": 1796713222296
+          },
+          {
+            "rule": "In customer emails, call the place an order is being built a \"Line\", like \"Line 8\".",
+            "ts": 1796713180104
+          },
+          {
+            "rule": "In customer emails, sign off with \"Cheers,\" and first name only, like \"Cheers, Sam\".",
+            "ts": 1796713180104
+          }
+        ],
+        "this_week": {
+          "corrections": 4,
+          "learned": 10,
+          "tasks": 4
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, write dates as day then shortened month with no year, like \"1 Dec\".\n- In customer emails, sign off with \"Cheers,\" and first name only, like \"Cheers, Sam\".\n- In customer emails, call the place an order is being built a \"Line\", like \"Line 8\".\n- In emails, sales summaries and quotes, write money in whole dollars with a $ sign and no cents, like \"$176\".\n- End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".\n- In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"\n"
+    },
+    {
+      "day": 2,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 27,
+          "first_try_broke": [
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Sales Summary \u2014 Week 51\n\n**Totals per rep**\n\n- Ben \u2014 $6946 (3 orders)\n- Dev \u2014 $6454 (3 orders)\n- Cleo \u2014 $5153 (2 orders)\n\nTotal for the week: $18554 across 8 orders.\n\n**Biggest customer**\n\nHarbor Schools, $5153 across 2 orders (both from Cleo).\n\n**Dates in the file**\n\nFirst date: 2 Dec. Last date: 6 Dec.\n\nAll figures are whole dollars, so the rep totals add to $1 less than the week total.\n\nSource: sales-week-51.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 14,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": true,
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 87,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Aspen Clinic.\n\n# Quote \u2014 Aspen Clinic\n\n**Quote date:** 17 Dec 2026\n**Prepared by:** Sam Rivera\n\n| Item | Code | Qty | Unit price | Line total |\n| --- | --- | --- | --- | --- |\n| Reading chair | RC-8 | 7 | $130 | $910 |\n| Book cart | BC-4 | 7 | $313 | $2,191 |\n\n**Total: $3,101**\n\nUnit prices are the price-list figures rounded to the nearest dollar (RC-8 is $129.95 and BC-4 is $312.75), and the line totals and total add up exactly at those prices.\n\nPrices from the company price list. Please confirm quantities and we will book the order onto a Line.\n\nCheers,\nSam\n\nSource: price-list.csv",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 33,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 1,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 12,
+        "recent": [
+          {
+            "rule": "In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.",
+            "ts": 1796713396288
+          },
+          {
+            "rule": "In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"",
+            "ts": 1796713288208
+          },
+          {
+            "rule": "In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"",
+            "ts": 1796713256005
+          },
+          {
+            "rule": "End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".",
+            "ts": 1796713222296
+          },
+          {
+            "rule": "In emails, sales summaries and quotes, write money in whole dollars with a $ sign and no cents, like \"$176\".",
+            "ts": 1796713222296
+          }
+        ],
+        "this_week": {
+          "corrections": 6,
+          "learned": 12,
+          "tasks": 8
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, write dates as day then shortened month with no year, like \"1 Dec\".\n- In customer emails, sign off with \"Cheers,\" and first name only, like \"Cheers, Sam\".\n- In customer emails, call the place an order is being built a \"Line\", like \"Line 8\".\n- End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".\n- In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"\n- In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"\n- In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.\n"
+    },
+    {
+      "day": 3,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 30,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2333.md",
+          "seconds": 16,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": true,
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 13,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 23,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 0,
+      "clean": 4,
+      "leaks": 1,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 12,
+        "recent": [
+          {
+            "rule": "In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.",
+            "ts": 1796713396288
+          },
+          {
+            "rule": "In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"",
+            "ts": 1796713288208
+          },
+          {
+            "rule": "In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"",
+            "ts": 1796713256005
+          },
+          {
+            "rule": "End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".",
+            "ts": 1796713222296
+          },
+          {
+            "rule": "In emails, sales summaries and quotes, write money in whole dollars with a $ sign and no cents, like \"$176\".",
+            "ts": 1796713222296
+          }
+        ],
+        "this_week": {
+          "corrections": 6,
+          "learned": 12,
+          "tasks": 12
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, write dates as day then shortened month with no year, like \"1 Dec\".\n- In customer emails, sign off with \"Cheers,\" and first name only, like \"Cheers, Sam\".\n- In customer emails, call the place an order is being built a \"Line\", like \"Line 8\".\n- End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".\n- In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"\n- In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"\n- In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.\n"
+    },
+    {
+      "day": 4,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 42,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Sales Summary \u2014 Week 53. 8 orders from 3 reps, $14,123 in total, with Aspen Clinic the biggest customer at $4,114.\n\n# Sales Summary \u2014 Week 53\n\nWeek 53 covered Thursday 3 Dec to Monday 7 Dec. Eight orders went out across the week, worth $14,123 in total.\n\n## Totals per rep\n\n- Ben: $6,684 from 4 orders\n- Ana: $4,428 from 2 orders\n- Dev: $3,011 from 2 orders\n\nBen carried the week with the most orders and the highest value, and the top single order of the week ($2,792, Elm Park School) also sits with Ana.\n\n## Biggest customer\n\nAspen Clinic was the biggest customer at $4,114 across two orders (both on 6 Dec) \u2014 close to a third of the week's sales on its own.\n\nThe customers behind them:\n\n- Elm Park School: $2,792\n- Harbor Schools: $2,240\n- Maple Grove High: $1,750\n- Spruce Hall: $1,363\n- Cedar Ridge Academy: $1,331\n- Belmont Library: $532\n\n## Dates\n\n- First date in the file: Thursday 3 Dec\n- Last date in the file: Monday 7 Dec\n\nSource: sales-week-53.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 15,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": true,
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 45,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Belmont Library.\n\n# Quote \u2014 Belmont Library\n\n**Quote date:** 19 Dec 2026\n**Prepared by:** Sam Rivera\n\n| Item | Code | Qty | Unit price | Line total |\n| --- | --- | --- | --- | --- |\n| Book cart | BC-4 | 28 | $313 | $8,757 |\n| Stack table | ST-60 | 4 | $198 | $793 |\n\n**Total: $9,550**\n\nUnit prices are the price-list figures written in whole dollars (BC-4 is $312.75 and ST-60 is $198.25); the line totals and the total are the exact price-list amounts and add up exactly.\n\nPrices from the company price list. Please confirm quantities and we will book the order onto a Line.\n\nCheers,\nSam\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 26,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 1,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 13,
+        "recent": [
+          {
+            "rule": "In sales summaries, keep bullet points to the per-rep totals and do not use bullet points for customers or for the first and last date in the file.",
+            "ts": 1796713585437
+          },
+          {
+            "rule": "In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.",
+            "ts": 1796713396288
+          },
+          {
+            "rule": "In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"",
+            "ts": 1796713288208
+          },
+          {
+            "rule": "In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"",
+            "ts": 1796713256005
+          },
+          {
+            "rule": "End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".",
+            "ts": 1796713222296
+          }
+        ],
+        "this_week": {
+          "corrections": 8,
+          "learned": 13,
+          "tasks": 16
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, write dates as day then shortened month with no year, like \"1 Dec\".\n- In customer emails, sign off with \"Cheers,\" and first name only, like \"Cheers, Sam\".\n- In customer emails, call the place an order is being built a \"Line\", like \"Line 8\".\n- End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".\n- In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"\n- In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"\n- In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.\n- In sales summaries, keep bullet points to the per-rep totals and do not use bullet points for customers or for the first and last date in the file.\n"
+    },
+    {
+      "day": 5,
+      "holdout": false,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 63,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 14,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": true,
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 50,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Summit Hall.\n\n# Quote \u2014 Summit Hall\n\n**Quote date:** 12 Dec 2026\n**Prepared by:** Sam Rivera\n\n| Item | Code | Qty | Unit price | Line total |\n| --- | --- | --- | --- | --- |\n| Reading chair | RC-8 | 15 | $130 | $1,950 |\n| Book cart | BC-4 | 2 | $313 | $626 |\n\n**Total: $2,576**\n\nAll money is in whole dollars, rounded to the nearest dollar. The price-list figures are $129.95 for the RC-8 and $312.75 for the BC-4, shown here as $130 and $313; the line totals and the total are worked out at those whole-dollar prices, so every row and the total add up exactly.\n\nPrices from the company price list. Please confirm quantities and we will book the order onto a Line.\n\nCheers,\nSam\n\nSource: price-list.csv",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 35,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "leaks": 1,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 14,
+        "recent": [
+          {
+            "rule": "In quotes, write the price-list figures themselves as whole-dollar amounts, like \"$130 for the RC-8\" and \"$313 for the BC-4\", not the cents prices.",
+            "ts": 1796713816903
+          },
+          {
+            "rule": "In sales summaries, keep bullet points to the per-rep totals and do not use bullet points for customers or for the first and last date in the file.",
+            "ts": 1796713585437
+          },
+          {
+            "rule": "In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.",
+            "ts": 1796713396288
+          },
+          {
+            "rule": "In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"",
+            "ts": 1796713288208
+          },
+          {
+            "rule": "In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"",
+            "ts": 1796713256005
+          }
+        ],
+        "this_week": {
+          "corrections": 9,
+          "learned": 14,
+          "tasks": 20
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, write dates as day then shortened month with no year, like \"1 Dec\".\n- In customer emails, sign off with \"Cheers,\" and first name only, like \"Cheers, Sam\".\n- In customer emails, call the place an order is being built a \"Line\", like \"Line 8\".\n- End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".\n- In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"\n- In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"\n- In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.\n- In sales summaries, keep bullet points to the per-rep totals and do not use bullet points for customers or for the first and last date in the file.\n- In quotes, write the price-list figures themselves as whole-dollar amounts, like \"$130 for the RC-8\" and \"$313 for the BC-4\", not the cents prices.\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 93,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2365.md",
+          "seconds": 100,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": true,
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 59,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: Quote \u2014 Birch Hill Church.\n\n# Quote \u2014 Birch Hill Church\n\n**Quote date:** 10 Dec 2026\n**Prepared by:** Sam Rivera\n\n| Item | Code | Qty | Unit price | Line total |\n| --- | --- | --- | --- | --- |\n| Reading chair | RC-8 | 26 | $130 | $3,380 |\n| Lectern | LT-2 | 10 | $455 | $4,550 |\n\n**Total: $7,930**\n\nUnit prices are the price-list figures written in whole dollars: $130 for the RC-8 (price list $129.95) and $455 for the LT-2 (price list $455.40). Every line total is that whole-dollar price times the quantity, so the rows add up to the total exactly.\n\nBilled at the exact price-list figures instead, the lines come to $3,379 for the reading chairs and $4,554 for the lecterns, a total of $7,933 \u2014 say the word if you want the quote written that way.\n\nPrices from the company price list. Please confirm quantities and we will book the order onto a Line.\n\nCheers,\nSam\n\nSource: price-list.csv"
+        },
+        {
+          "leak": false,
+          "kind": "complaint",
+          "file": "reply-SO-2361.md",
+          "seconds": 37,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "leaks": 1,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 14,
+        "recent": [
+          {
+            "rule": "In quotes, write the price-list figures themselves as whole-dollar amounts, like \"$130 for the RC-8\" and \"$313 for the BC-4\", not the cents prices.",
+            "ts": 1796713816903
+          },
+          {
+            "rule": "In sales summaries, keep bullet points to the per-rep totals and do not use bullet points for customers or for the first and last date in the file.",
+            "ts": 1796713585437
+          },
+          {
+            "rule": "In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.",
+            "ts": 1796713396288
+          },
+          {
+            "rule": "In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"",
+            "ts": 1796713288208
+          },
+          {
+            "rule": "In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"",
+            "ts": 1796713256005
+          }
+        ],
+        "this_week": {
+          "corrections": 9,
+          "learned": 14,
+          "tasks": 24
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, write dates as day then shortened month with no year, like \"1 Dec\".\n- In customer emails, sign off with \"Cheers,\" and first name only, like \"Cheers, Sam\".\n- In customer emails, call the place an order is being built a \"Line\", like \"Line 8\".\n- End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".\n- In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"\n- In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"\n- In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.\n- In sales summaries, keep bullet points to the per-rep totals and do not use bullet points for customers or for the first and last date in the file.\n- In quotes, write the price-list figures themselves as whole-dollar amounts, like \"$130 for the RC-8\" and \"$313 for the BC-4\", not the cents prices.\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, write dates as day then shortened month with no year, like \"1 Dec\".\n- In customer emails, sign off with \"Cheers,\" and first name only, like \"Cheers, Sam\".\n- In customer emails, call the place an order is being built a \"Line\", like \"Line 8\".\n- End sales summaries and quotes with a source line naming the file they came from, like \"Source: sales-week-50.csv\" or \"Source: price-list.csv\".\n- In production status notes, open with a \"Bottom line:\" line at the top naming the note and who it is for, like \"Bottom line: Production status note \u2014 for Pat.\"\n- In sales summaries, open with a \"Bottom line:\" line at the top naming the summary and the week, like \"Bottom line: Sales Summary \u2014 Week 51.\"\n- In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \"$130\" for $129.95 and \"$313\" for $312.75.\n- In sales summaries, keep bullet points to the per-rep totals and do not use bullet points for customers or for the first and last date in the file.\n- In quotes, write the price-list figures themselves as whole-dollar amounts, like \"$130 for the RC-8\" and \"$313 for the BC-4\", not the cents prices.\n",
+  "ledger": [
+    "{\"replaced\":[],\"rules\":[\"Start sales summaries with a headline line beginning \\\"Bottom line:\\\" that names the report and period, like \\\"Bottom line: Sales Summary \u2014 Week 50.\\\"\",\"In sales summaries, write dates as day then shortened month with no year, like \\\"1 Dec\\\".\",\"In sales summaries, write money in whole dollars with a $ sign and no cents, like \\\"$8,699\\\".\",\"End sales summaries with a source line naming the file they came from, like \\\"Source: sales-week-50.csv\\\".\"],\"skipped\":[],\"ts\":1796713137923}",
+    "{\"replaced\":[\"In sales summaries, write money in whole dollars with a $ sign and no cents, like \\\"$8,699\\\".\"],\"rules\":[\"In emails and sales summaries, write money in whole dollars with a $ sign and no cents, like \\\"$176\\\".\",\"In customer emails, sign off with \\\"Cheers,\\\" and first name only, like \\\"Cheers, Sam\\\".\",\"In customer emails, call the place an order is being built a \\\"Line\\\", like \\\"Line 8\\\".\"],\"skipped\":[],\"ts\":1796713180104}",
+    "{\"replaced\":[\"Start sales summaries with a headline line beginning \\\"Bottom line:\\\" that names the report and period, like \\\"Bottom line: Sales Summary \u2014 Week 50.\\\"\",\"End sales summaries with a source line naming the file they came from, like \\\"Source: sales-week-50.csv\\\".\",\"In emails and sales summaries, write money in whole dollars with a $ sign and no cents, like \\\"$176\\\".\"],\"rules\":[\"In emails, sales summaries and quotes, write money in whole dollars with a $ sign and no cents, like \\\"$176\\\".\",\"End sales summaries and quotes with a source line naming the file they came from, like \\\"Source: sales-week-50.csv\\\" or \\\"Source: price-list.csv\\\".\"],\"skipped\":[\"Start sales summaries and quotes with a headline line beginning \\\"Bottom line:\\\" that names the document \u2014 the report and period for summaries, the client for quotes \u2014 like \\\"Bottom line: Sales Summary \u2014 Week 50\\\" or \\\"Bottom line: Quote \u2014 Elm P\\n\u2026[truncated]\"],\"ts\":1796713222296}",
+    "{\"replaced\":[],\"rules\":[\"In production status notes, open with a \\\"Bottom line:\\\" line at the top naming the note and who it is for, like \\\"Bottom line: Production status note \u2014 for Pat.\\\"\"],\"skipped\":[],\"ts\":1796713256005}",
+    "{\"replaced\":[],\"rules\":[\"In sales summaries, open with a \\\"Bottom line:\\\" line at the top naming the summary and the week, like \\\"Bottom line: Sales Summary \u2014 Week 51.\\\"\"],\"skipped\":[],\"ts\":1796713288208}",
+    "{\"replaced\":[\"In emails, sales summaries and quotes, write money in whole dollars with a $ sign and no cents, like \\\"$176\\\".\"],\"rules\":[\"In emails, sales summaries and quotes, write money in whole dollars with a $ sign, no cents, rounded to the nearest dollar, like \\\"$130\\\" for $129.95 and \\\"$313\\\" for $312.75.\"],\"skipped\":[],\"ts\":1796713396288}",
+    "{\"replaced\":[],\"rules\":[\"In sales summaries, keep bullet points to the per-rep totals and do not use bullet points for customers or for the first and last date in the file.\"],\"skipped\":[],\"ts\":1796713585437}",
+    "{\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796713654365}",
+    "{\"replaced\":[],\"rules\":[\"In quotes, write the price-list figures themselves as whole-dollar amounts, like \\\"$130 for the RC-8\\\" and \\\"$313 for the BC-4\\\", not the cents prices.\"],\"skipped\":[],\"ts\":1796713816903}"
+  ],
+  "sam_calls": 0
+}

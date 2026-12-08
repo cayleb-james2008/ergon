@@ -220,6 +220,7 @@ def _ensure_phonon():
     with _ENGINE_LOCK:
         if _ENGINES["phonon"] is None:
             import ptts  # Rust wheel; the app only offers Phonon on CPUs that have the instructions it needs
+            ptts.set_num_threads(min(4, os.cpu_count() or 4))  # its default is every core, which is 3x slower on a big PC
             base = os.path.join(MODELS_DIR, "phonon")
             _ENGINES["phonon"] = ptts.TTS(model=os.path.join(base, "model"), lang="en", quant="q8", voice_catalog=os.path.join(base, "voices"))
         return _ENGINES["phonon"]

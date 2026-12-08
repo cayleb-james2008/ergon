@@ -403,7 +403,6 @@ export function SettingsSheet({
                       phase={voiceStatus?.installed ? voiceStatus.profile : "Not installed"}
                       tone={voiceStatus?.installed ? "active" : "inactive"}
                     />
-                    {voiceStatus?.installed && voiceStatus.can_manage !== false && <VoicePicker status={voiceStatus} onChange={setVoiceStatus} />}
                     {voiceStatus?.installed && voiceStatus.can_manage !== false && (
                       <ConfirmMorph
                         label="Remove"
@@ -417,6 +416,12 @@ export function SettingsSheet({
                       />
                     )}
                   </div>
+                </div>
+              )}
+              {!isManagerConsole && voiceStatus?.installed && voiceStatus.can_manage !== false && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-2">Voice</span>
+                  <VoicePicker status={voiceStatus} onChange={setVoiceStatus} />
                 </div>
               )}
             </div>
