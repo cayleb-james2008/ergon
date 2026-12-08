@@ -258,7 +258,8 @@ impl Replica {
         let started = records::now_millis();
         let thread = self.post("/api/chat", cookie.as_deref(), &json!({"message": case.task}), ONE_TASK)?;
         self.spent.0.fetch_add(thread["usage"]["calls"].as_u64().unwrap_or(0), Ordering::Relaxed);
-        self.spent.1.fetch_add(thread["usage"]["total_tokens"].as_u64().unwrap_or(0), Ordering::Relaxed);
+        let n = |k: &str| thread["usage"][k].as_u64().unwrap_or(0);
+        self.spent.1.fetch_add(n("total_tokens").max(n("prompt_tokens") + n("completion_tokens")), Ordering::Relaxed);
         let reply = thread["messages"].as_array().into_iter().flatten().rev().find(|m| m["role"] == "assistant").and_then(|m| m["content"].as_str()).unwrap_or("").to_string();
         let entry = records::load_work(&self.dir.join("people").join(&case.person)).into_iter().rev().find(|e| e["ts"].as_u64().unwrap_or(0) >= started && e["thread_id"] == thread["id"]);
         let files = entry.as_ref().and_then(|e| e["files"].as_array()).into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
