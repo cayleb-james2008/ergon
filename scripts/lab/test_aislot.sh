@@ -94,6 +94,7 @@ run 10m S1 1
 run 10m S2 1
 "$here/aislot" --status > "$AI_SLOT_DIR/st"
 grep -A1 "waiting for the short lane" "$AI_SLOT_DIR/st" | grep -q "S2" || fail "queued short run not shown: $(cat "$AI_SLOT_DIR/st")"
+ls "$AI_SLOT_DIR" | grep -q "^wait\.0\." || fail "with both places taken, the queued short run must stay ahead of old waiters: $(ls "$AI_SLOT_DIR")"
 wait
 [ "$(awk '$2=="S2" && $1=="in"{print NR}' "$log")" -gt "$(awk '$2=="S1" && $1=="out"{print NR}' "$log")" ] || fail "second short run did not wait: $(tr '\n' ' ' < "$log")"
 

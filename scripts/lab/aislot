@@ -134,9 +134,11 @@ def take(me, limit):
                 fcntl.flock(mutex, fcntl.LOCK_EX)
                 if quick:
                     # Runs still queued by the first aislot take any free place when their file name sorts first.
-                    # A short run with room in its lane sorts itself ahead of them; arrival order here ignores that.
-                    free_lane = not any(short(holder(i)) for i in range(1, SLOTS + 1))
-                    wanted = f"{DIR}/wait.{'0.' if free_lane else ''}{arrived}"
+                    # A short run sorts itself ahead of them; arrival order here ignores that.
+                    # It stops doing so only when that would leave a free place idle (its lane taken, a long run waiting).
+                    held = [text for i in range(1, SLOTS + 1) if (text := holder(i))]
+                    idles = len(held) < SLOTS and any(map(short, held))
+                    wanted = f"{DIR}/wait.{'' if idles else '0.'}{arrived}"
                     if wanted != ticket:
                         os.rename(ticket, wanted)
                         ticket = wanted
