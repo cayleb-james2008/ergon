@@ -78,7 +78,7 @@ On a hub built as above, **Fleet & Nodes → Add employee workstation** produces
 
 ## Per-employee model seats
 
-Leave `ERGON_MODEL_API_KEY` empty (or set a fallback) and an administrator assigns each employee's key in the management app under **AI Keys**; employees cannot set or change their own. Each page shows who has a key, its last four characters, and whether it works (Test). Keys are encrypted per person in `secrets.enc.json` (`0600`) and fall back to the company default if removed.
+Leave `ERGON_MODEL_API_KEY` empty (or set a company-wide key) and an administrator assigns each employee's key in the management app under **AI Keys**; employees cannot set or change their own. Each page shows who has a key, its last four characters, and whether it works (Test). Keys are encrypted per person in `secrets.enc.json` (`0600`) and fall back to the company default if removed.
 
 ## Google Workspace and Microsoft 365 sign-in
 

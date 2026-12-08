@@ -736,6 +736,10 @@ pub(super) fn settled_line(decision: &Value, outcome: &str) -> String {
     if decision["kind"] == "pc_work" {
         return outcome.to_string();
     }
+    // A no is a closed question: say so, so a later answer never counts it as still waiting.
+    if outcome.starts_with("You said no") {
+        return format!("{} Nothing is waiting on this any more.", outcome.trim_end());
+    }
     format!("Decision settled — {}: {outcome}", decision["summary"].as_str().unwrap_or(""))
 }
 
@@ -1228,8 +1232,8 @@ pub(super) fn effective_cfg(state: &AppState, runtime: &PersonRuntime) -> Config
         if ov.api_key.is_some() {
             let own = crate::model_gate::lane_key(ov.model_base_url.as_deref().unwrap_or(&cfg.model_base_url), ov.api_key.as_deref());
             crate::model_gate::note_fallback(&own, &cfg.model_base_url, &cfg.model_id, cfg.api_key.as_deref());
-            if crate::model_gate::out_of_quota(&own) {
-                return cfg; // their own plan is used up for now: the company's model carries on
+            if crate::model_gate::out_of_quota(&own) && ov.model_id.as_deref().is_none_or(|m| m == cfg.model_id) {
+                return cfg; // their own plan is used up for now: the company's key carries on with the same model
             }
         }
         if let Some(base) = ov.model_base_url {
@@ -1878,3 +1882,17 @@ pub(super) fn person_by_id(state: &AppState, id: &str) -> Person {
     people.active_person()
 }
 
+
+#[cfg(test)]
+mod settled_tests {
+    use super::settled_line;
+    use serde_json::json;
+
+    #[test]
+    fn a_no_closes_the_question_in_the_thread() {
+        let d = json!({"kind": "connector_delivery", "summary": "Gmail · Send email"});
+        let line = settled_line(&d, "You said no — outbound delivery was cancelled.");
+        assert!(line.ends_with("Nothing is waiting on this any more.") && !line.starts_with("Decision settled"), "{line}");
+        assert!(settled_line(&d, "Sent.").starts_with("Decision settled"));
+    }
+}

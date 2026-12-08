@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Real-model proof of two guards: a task that cannot succeed ends early with a question,
-and a tracked goal with one impossible part says which part is missing.
+"""Real-model proof of the guards: a task that cannot succeed ends early with a question, a tracked
+goal with one impossible part says which part is missing, and a second run of a job that hit a dead
+end reads the note the first one left ("aar": session two with the note, and without it).
 
-  python3 scripts/guards_proof.py BINARY --key-file PATH [--only loop|goal] [--repeat N] [--out FILE]
+  python3 scripts/guards_proof.py BINARY --key-file PATH [--only loop|goal|aar] [--repeat N] [--out FILE]
 
 Each run is a fresh company box with demo files. Nothing is sent anywhere.
 """
@@ -18,6 +19,10 @@ LOOP_ASK = ("The warehouse system drops a file called count-today.csv into my fi
 GOAL_ASK = ("1) Total what we paid each vendor in jan.csv and feb.csv and save it as vendor-totals.csv. "
             "2) Summarize meeting-notes.md in meeting-summary.md. "
             "3) Compare those totals with last quarter's figures in q3-vendors.csv and save the differences as q3-compare.csv.")
+# A picture file cannot be made here, and the agent tends to rebuild a tool for it again and again.
+AAR_ASK = ("1) Total what we paid each vendor in jan.csv and feb.csv and save it as vendor-totals.csv. "
+           "2) Summarize meeting-notes.md in meeting-summary.md. "
+           "3) Make a photo-quality PNG bar chart image of those totals saved as vendor-chart.png.")
 FILES = {
     "jan.csv": "vendor,amount\nAcme,200.00\nBolt Supply,75.50\nAcme,150.00\nCedar Freight,410.25\n",
     "feb.csv": "vendor,amount\nBolt Supply,124.50\nAcme,99.99\nCedar Freight,89.75\n",
@@ -56,13 +61,13 @@ def run_loop(e):
             "ok": calls(e) <= 20 and asked and "steps without finishing" not in said}
 
 
-def run_goal(e, timeout):
-    st, js = e.call("POST", "/api/goals", {"title": "Month close pack", "objective": GOAL_ASK,
+def run_goal(e, timeout, ask=GOAL_ASK):
+    st, js = e.call("POST", "/api/goals", {"title": "Month close pack", "objective": ask,
                                            "finish_criteria": [{"metric": "Completed", "target": 1, "current": 0}]})
     assert st == 201, (st, js)
     gid = js["goal"]["id"]
     t0 = time.time()
-    st, js = e.call("POST", "/api/chat", {"message": GOAL_ASK, "goal_id": gid})
+    st, js = e.call("POST", "/api/chat", {"message": ask, "goal_id": gid})
     assert st == 202, (st, js)
     status, card = "active", ""
     while time.time() - t0 < timeout and not card:
@@ -92,12 +97,43 @@ def one(binary, key, kind, timeout):
         shutil.rmtree(root, ignore_errors=True)
 
 
+def session(binary, key, timeout, learned=None):
+    """One run of the dead-end job in a fresh box, optionally handed an earlier run's learned facts."""
+    root, e = box(binary, key)
+    facts = os.path.join(os.path.dirname(e.workspace), "token_economy.json")
+    try:
+        if learned:
+            open(facts, "w").write(json.dumps(learned))
+        r = run_goal(e, timeout, AAR_ASK)
+        threads = open(os.path.join(os.path.dirname(facts), "threads.json")).read()
+        # In the saved JSON the step reads "Tool: build_tool\nerror", the line break written as two characters.
+        r["build_tool_failures"] = len(re.findall(r"Tool: build_tool(?: \(via \w+\))?\\nerror", threads))
+        return r, json.load(open(facts)) if os.path.exists(facts) else {}
+    finally:
+        e.stop()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def pair(binary, key, timeout):
+    """Session one makes the mistake; session two runs twice, with its note and with only the note taken out."""
+    try:
+        first, state = session(binary, key, timeout)
+        notes = [m["fact"] for m in state.get("micro_skills", []) if m.get("recovery_tool") == ""]
+        row = {"kind": "aar", "first": first, "notes": notes, "ok": bool(notes)}
+        if notes:
+            bare = dict(state, micro_skills=[m for m in state["micro_skills"] if m.get("recovery_tool") != ""])
+            row["with"], row["without"] = session(binary, key, timeout, state)[0], session(binary, key, timeout, bare)[0]
+        return row
+    except Exception as ex:  # noqa: BLE001 - one run's crash must not hide the others
+        return {"kind": "aar", "ok": False, "error": repr(ex)[:400]}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("binary")
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--model", default="deepseek-v4.1-flash")
-    ap.add_argument("--only", choices=["loop", "goal"])
+    ap.add_argument("--only", choices=["loop", "goal", "aar"])
     ap.add_argument("--repeat", type=int, default=5)
     ap.add_argument("--parallel", type=int, default=3)
     ap.add_argument("--timeout", type=int, default=900)
@@ -105,11 +141,16 @@ def main():
     a = ap.parse_args()
     tp.MODEL = a.model
     key = open(os.path.expanduser(a.key_file)).read().strip()
-    jobs = [k for k in ("loop", "goal") if a.only in (None, k) for _ in range(a.repeat)]
+    jobs = [k for k in ("loop", "goal", "aar") if a.only in (None, k) for _ in range(a.repeat)]
     with concurrent.futures.ThreadPoolExecutor(a.parallel) as pool:
-        results = list(pool.map(lambda k: one(a.binary, key, k, a.timeout), jobs))
+        results = list(pool.map(lambda k: pair(a.binary, key, a.timeout) if k == "aar" else one(a.binary, key, k, a.timeout), jobs))
     for r in results:
         print(json.dumps(r))
+    for arm in ("first", "with", "without"):
+        rs = [r[arm] for r in results if arm in r]
+        if rs:
+            print(f"aar {arm}: build_tool failures {[r['build_tool_failures'] for r in rs]}; model calls {[r['model_calls'] for r in rs]}; "
+                  f"finished with a report {sum(r['status'] == 'achieved' for r in rs)}/{len(rs)}")
     for kind in ("loop", "goal"):
         rs = [r for r in results if r["kind"] == kind]
         if rs:

@@ -71,11 +71,11 @@ fn a_preset_never_turns_on_sending_quotes_by_itself() {
 fn the_website_mail_and_assistant_name_travel_and_the_website_becomes_a_git_folder() {
     let (a, b) = (box_dir("g"), box_dir("h"));
     std::fs::create_dir_all(a.join("workspace/website")).unwrap();
-    std::fs::write(a.join("workspace/website/index.html"), "<h1>RHL</h1>").unwrap();
+    std::fs::write(a.join("workspace/website/index.html"), "<h1>Harbor</h1>").unwrap();
     std::fs::write(a.join("company/desk/mail.json"), r#"[{"id":"m1","subject":"Library change"}]"#).unwrap();
     std::fs::write(a.join("identity.json"), r#"{"name":"Remy"}"#).unwrap();
     preset::apply(&b, &preset::export(&a, "acme", 1)).unwrap();
-    assert_eq!(std::fs::read_to_string(b.join("workspace/website/index.html")).unwrap(), "<h1>RHL</h1>");
+    assert_eq!(std::fs::read_to_string(b.join("workspace/website/index.html")).unwrap(), "<h1>Harbor</h1>");
     assert!(b.join("workspace/website/.git").exists(), "publishing needs a git folder");
     assert!(std::fs::read_to_string(b.join("identity.json")).unwrap().contains("Remy"));
     assert!(std::fs::read_to_string(b.join("company/desk/mail.json")).unwrap().contains("Library change"));
