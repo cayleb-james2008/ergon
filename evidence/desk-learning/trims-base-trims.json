@@ -1,0 +1,228 @@
+{
+  "arm": "trims",
+  "model": "deepseek-v4.1-flash",
+  "tag": "base-trims",
+  "cases": [
+    {
+      "kind": "sales",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "In sales summaries, leave out individual sale-by-sale bullet lines and report only the requested summary figures such as totals per rep, biggest customer, and first and last date.",
+        "Keep sales summaries to about 8 lines and no more than 5 bullet points."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "Keep a weekly sales summary to about 5 bullet points rather than one line per transaction."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "In sales summaries, list only totals per rep, the biggest customer, and the first and last date, in 5 or fewer bullet points; do not include individual transaction lines."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 3,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "In sales summaries, list only the top 3 entries as bullets rather than one bullet per line in the source file (12 bullets became 3)."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For sales summaries, keep the file to at most 5 bullets and no more than about 8 lines total.",
+        "In sales summaries, leave out per-customer lines (customer name, amount and date) and keep only the rep-level figures."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 7,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For sales summaries, keep the write-up to at most 10 lines and 7 bullet points."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "In a sales summary, keep the customer list to no more than 5 one-line bullet points and drop the rest."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "In sales summaries, cap the rep-by-rep list at 5 bullet points and cut the rest."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For weekly sales summaries, keep the per-sale bullet list to 5 one-line bullets or fewer (each \"- Rep: Customer, $amount on D Mon\") and cut the rest."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 3,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For sales summaries, give only the requested points \u2014 totals per rep, biggest customer, and first and last date \u2014 in at most 3 bullets and about 6 lines, leaving out the per-customer line items."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For sales summaries, keep to 5 bullet points and include only the per-rep totals, the biggest customer, and the first and last date; leave out per-customer transaction lists."
+      ]
+    },
+    {
+      "kind": "sales",
+      "kept": 7,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For sales summaries, keep the bullet list to about 7 points rather than listing every line item."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For production status notes, keep the note to no more than 5 bullet points."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For production status notes, list only the items that are running late and keep the list to at most 5 bullet points."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "Keep a production status note to at most five bullets, trimming the list rather than covering every job."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 3,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For production status notes, keep the job list to three bullet points at most, dropping the rest."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "Keep a production status note to at most 5 bullet points and about 8 lines in total."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 7,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For production status notes, keep to at most 10 lines and 7 bullet points, and drop individual order lines that give a customer, project, dollar amount and date."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "In production status notes, list only items that are running late and leave out what is due next.",
+        "Keep production status notes to at most 5 bullet points."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For production status notes, keep it short: about 8 lines in total with at most 5 bullets."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "Keep a production status note to about 5 bullet points (roughly 8 lines in the file), not one bullet per job."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 3,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "For production status notes, keep the list to 3 bullet points."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 5,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "Keep a production status note to 5 bullet points or fewer."
+      ]
+    },
+    {
+      "kind": "status",
+      "kept": 7,
+      "status": 200,
+      "learned_the_count": true,
+      "rules": [
+        "In production status notes, list no more than 7 bullet points."
+      ]
+    }
+  ],
+  "learned_the_count": 24,
+  "cuts": 24
+}
