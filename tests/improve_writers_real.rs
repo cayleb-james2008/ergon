@@ -1,5 +1,5 @@
 //! The improvement writer being improved, with the real model. Ignored by default (it sends demo prompts to the model
-//! provider, about a thousand short calls): run it on purpose with
+//! provider, about 1,100 short calls, 2 h 47 min on the shared key): run it on purpose with
 //!   ERGON_REAL_MODEL_KEY_FILE=<path> cargo test --test improve_writers_real -- --ignored --nocapture
 //! Demo data only (made-up clients, amounts and invoices). The key is read from the file, handed to the model client, and
 //! never printed or written.
