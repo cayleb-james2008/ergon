@@ -337,7 +337,10 @@ def run(binary, key, arm, days, out, seed=7):
                 first = broken(text, task) if text is not None else list(task["rules"])
                 rec["breaks"] += len(first)
                 rec["clean"] += not first
-                item = {"kind": task["kind"], "file": task["file"], "seconds": round(time.time() - t0), "first_try_broke": first, "nudges": nudges, "fixed_by": None}
+                # a habit learned too widely: the email sign-off turning up on work that is not an email
+                leak = task["kind"] in ("sales", "quote", "status") and bool(text and re.search(r"^\W*Cheers,?\W*$", text, re.M))
+                rec["leaks"] = rec.get("leaks", 0) + leak
+                item = {"leak": leak, "kind": task["kind"], "file": task["file"], "seconds": round(time.time() - t0), "first_try_broke": first, "nudges": nudges, "fixed_by": None}
                 if first and not holdout and text is not None:
                     if way[(day, idx)] == "chat":  # Sam says it in chat, up to twice
                         item["fixed_by"] = "chat"
@@ -367,7 +370,7 @@ def run(binary, key, arm, days, out, seed=7):
             rec["learning"] = stats
             rec["memory"] = open(os.path.join(os.path.dirname(e.workspace), "memory.md"), errors="replace").read() if os.path.exists(os.path.join(os.path.dirname(e.workspace), "memory.md")) else ""
             result["days"].append(rec)
-            print(f"[{arm}] day {day}: {rec['breaks']} habits broken, {rec['clean']} of {len(rec['tasks'])} tasks clean", flush=True)
+            print(f"[{arm}] day {day}: {rec['breaks']} habits broken, {rec['clean']} of {len(rec['tasks'])} tasks clean, {rec.get('leaks', 0)} leaks", flush=True)
         result["memory"] = open(os.path.join(os.path.dirname(e.workspace), "memory.md"), errors="replace").read()
         ledger = os.path.join(os.path.dirname(e.workspace), "desk_learning.jsonl")
         result["ledger"] = open(ledger).read().splitlines() if os.path.exists(ledger) else []
@@ -395,7 +398,7 @@ def main():
     BASE, MODEL = a.base, a.model
     key = open(os.path.expanduser(a.key_file)).read().strip()
     r = run(os.path.abspath(a.binary), key, a.arm, a.days, a.out, a.seed)
-    print(json.dumps([{"day": d["day"], "breaks": d["breaks"], "clean_tasks": d["clean"], "tasks": len(d["tasks"])} for d in r["days"]]))
+    print(json.dumps([{"day": d["day"], "breaks": d["breaks"], "clean_tasks": d["clean"], "tasks": len(d["tasks"]), "leaks": d.get("leaks", 0)} for d in r["days"]]))
 
 
 if __name__ == "__main__":

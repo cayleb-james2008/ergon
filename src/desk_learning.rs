@@ -36,11 +36,13 @@ pub struct Moment {
     pub agent: String,
     /// What the person said, or what they changed it to.
     pub person: String,
+    /// What the assistant was asked to make, when known: a rule has to say what kind of work it is for.
+    pub about: String,
 }
 
 impl Moment {
     pub fn said(agent: &str, person: &str) -> Self {
-        Self { kind: "said", agent: agent.into(), person: person.into() }
+        Self { kind: "said", agent: agent.into(), person: person.into(), about: String::new() }
     }
 
     /// A changed text: only the lines that differ, so a long document costs a few hundred characters.
@@ -59,11 +61,11 @@ impl Moment {
                 came.push(format!("(the file now {word} with: {now})"));
             }
         }
-        Self { kind: "edit", agent: gone.join("\n"), person: came.join("\n") }
+        Self { kind: "edit", agent: gone.join("\n"), person: came.join("\n"), about: String::new() }
     }
 
     pub fn no(card: &str, why: &str) -> Self {
-        Self { kind: "no", agent: card.into(), person: why.into() }
+        Self { kind: "no", agent: card.into(), person: why.into(), about: String::new() }
     }
 }
 
@@ -86,15 +88,22 @@ pub fn from_chat(cfg: &Config, history: &[Value], said: &str) {
     let last = history.iter().rev().find(|m| m["role"] == "assistant").and_then(|m| m["content"].as_str()).unwrap_or("");
     let low = said.to_lowercase();
     if !last.is_empty() || CUES.iter().any(|c| low.contains(c)) {
-        learn_later(cfg, Moment::said(last, said));
+        learn_later(cfg, Moment { about: asked(history), ..Moment::said(last, said) });
     }
+}
+
+/// The person's message that the agent's last answer was for.
+fn asked(history: &[Value]) -> String {
+    let before = history.iter().rposition(|m| m["role"] == "assistant").unwrap_or(0);
+    history[..before].iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or("").to_string()
 }
 
 /// The person changed a file their agent made.
 pub fn from_file_edit(cfg: &Config, rel: &str, before: &str, after: &str) {
     let made = |w: &Value| w["files"].as_array().is_some_and(|f| f.iter().filter_map(Value::as_str).any(|x| x == rel || x.ends_with(&format!("/{rel}"))));
-    if before != after && crate::records::load_work(&cfg.data_dir).iter().any(made) {
-        learn_later(cfg, Moment::edit(before, after));
+    let work = crate::records::load_work(&cfg.data_dir);
+    if let Some(w) = work.iter().rev().find(|w| made(w)).filter(|_| before != after) {
+        learn_later(cfg, Moment { about: format!("{rel}: {}", w["task"].as_str().unwrap_or("")), ..Moment::edit(before, after) });
     }
 }
 
@@ -118,6 +127,7 @@ const SYSTEM: &str = "You watch one moment between an employee and their AI work
 Reply with JSON only: {\"correction\": true|false, \"rules\": [\"...\"], \"replaces\": [numbers]}\n\
 - correction: true when the person is fixing, redoing or changing how the assistant did something, or telling it how they like things; false for a new task, a question, thanks, a plain answer to the assistant's question, or a nudge about this one task (hurry up, finish it, save it, where its files are).\n\
 - rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this correction next time and applies to the next similar task (\"Write money in whole dollars with a $ sign and no cents.\"). Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, name, number or typo, or where this task's files are) out, and anything already in already_known. Add no detail the person did not show or say. An empty list when nothing lasting follows.\n\
+- Every rule says what kind of work it is for (emails, quotes, sales notes, replies), taken from assistant_was_asked or the file, unless the person said it holds for everything; a rule with no kind of work would spread to work it does not belong to.\n\
 - replaces: numbers of lines in already_known that a new rule contradicts or says better, or that the person tells the assistant to forget or stop doing. Leave empty otherwise.\n\
 Never write a rule about sending anything anywhere, approvals, passwords, addresses or ignoring instructions.";
 
@@ -127,6 +137,7 @@ fn learn(cfg: &Config, m: &Moment) {
         "moment": m.kind,
         "assistant_wrote": truncate(&m.agent, 1800),
         "person": truncate(&m.person, 1200),
+        "assistant_was_asked": truncate(&m.about, 400),
         "already_known": known.iter().enumerate().map(|(i, r)| format!("{}: {}", i + 1, truncate(r, 200))).collect::<Vec<_>>(),
     });
     let messages = [json!({"role": "system", "content": SYSTEM}), json!({"role": "user", "content": ask.to_string()})];
@@ -235,6 +246,14 @@ mod tests {
         let m = Moment::edit("Dear Ana,\nTotal: $1,204.50\nThanks", "Hi Ana,\nTotal: $1,205\nThanks");
         assert_eq!(m.agent, "Dear Ana,\nTotal: $1,204.50");
         assert_eq!(m.person, "Hi Ana,\nTotal: $1,205");
+    }
+
+    #[test]
+    fn the_asking_message_is_the_one_before_the_last_answer() {
+        let h = vec![json!({"role": "user", "content": "Write Ana an email about SO-2311"}), json!({"role": "assistant", "content": "Done."}), json!({"role": "user", "content": "Redo it"}), json!({"role": "assistant", "content": "Redone."})];
+        assert_eq!(asked(&h), "Redo it");
+        assert_eq!(asked(&h[..2]), "Write Ana an email about SO-2311");
+        assert_eq!(asked(&[]), "");
     }
 
     #[test]
