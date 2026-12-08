@@ -114,6 +114,8 @@ impl Desk {
         let model = serve_with(|req| {
             let content = if req.contains("instead of") {
                 json!({"changes": [{"sku": "CH-STK", "op": "set", "qty": 150}], "question": ""})
+            } else if req.contains("50%") {
+                json!({"changes": [{"sku": "DK-ADJ", "op": "set", "qty": 45}], "question": ""})
             } else if req.contains("40 chairs") {
                 json!({"changes": [], "question": "Do you want 40 more chairs, or 40 chairs in total?"})
             } else {
@@ -228,6 +230,10 @@ fn unusual_words_are_read_by_the_model_and_priced_by_exact_maths() {
     // The parser cannot tell what "instead of" means; the model reads it, and the price is still exact.
     let v = d.request(KAREN, "Change request", "Hi, please make it 150 chairs instead of the 120 we ordered.");
     assert_eq!((v["status"].clone(), v["estimate"]["total_change_cents"].clone()), (json!("change_held"), json!(197_880 + 7_500)));
+    // "by 50%" is read by the model from the order as it stands (30 desks to 45), never as 50 desks.
+    let v = d.request(KAREN, "Change request", "Please increase the desks by 50%.");
+    assert_eq!((v["status"].clone(), v["estimate"]["lines"][0]["to"].clone()), (json!("change_held"), json!(45)), "{v}");
+    d.answer(d.pending("change_packet").last().unwrap(), false);
     // An unclear ask is one question, nothing priced, nothing held for the manufacturer.
     let v = d.request(KAREN, "Change request", "Could we get 40 chairs for the annex too?");
     assert_eq!(v["status"], "needs_review");
@@ -315,4 +321,17 @@ fn an_older_mail_quoted_below_the_request_is_not_read_as_the_request() {
     let v = d.request(KAREN, "Re: Change request: chairs", "Latest: change the chairs to 140.\n\nOn Mon, Dec 1, Karen Doyle wrote:\n> Please also add 5 desks.\n> Joe, let me know");
     // Only the chairs: 20 more at $68.00 less 3% = $1,319.20, plus the $75.00 fee. The desks were in the quoted mail.
     assert_eq!((v["status"].clone(), v["estimate"]["lines"].as_array().unwrap().len(), v["estimate"]["total_change_cents"].clone()), (json!("change_held"), 1, json!(131_920 + 7_500)), "{v}");
+}
+
+#[test]
+fn saving_the_desk_setup_again_keeps_the_manufacturer_connection() {
+    let d = Desk::new("setup");
+    let id = |d: &Desk| http(d.app, "GET", "/api/desk/estimates", &Value::Null).1["config"]["manufacturer_connector"].clone();
+    let before = id(&d);
+    assert!(before.as_str().is_some_and(|c| !c.is_empty()));
+    assert_eq!(http(d.app, "POST", "/api/desk/setup", &json!({"estimator": "dana-whitfield", "signature": "Dana, Estimating"})).0, 200);
+    assert_eq!(id(&d), before);
+    // A connection that does not exist is refused, and nothing is saved.
+    assert_eq!(http(d.app, "POST", "/api/desk/setup", &json!({"estimator": "dana-whitfield", "manufacturer_connector": "nope"})).0, 400);
+    assert_eq!(id(&d), before);
 }

@@ -86,6 +86,8 @@ pub fn parse_changes(book: &Value, text: &str) -> (Vec<(String, Op, i64)>, Vec<S
     let mut unresolved: Vec<(String, String)> = vec![];
     for clause in text.split(['.', '?', '!', ';', '\n']) {
         let toks = tokens(clause);
+        // "by 50%" is not 50 units: the clause goes to the model, which works it out from the order as it stands.
+        let pct = clause.contains('%') || toks.iter().any(|t| t == "percent");
         let mut used = vec![false; toks.len()];
         for (alias, item) in &aliases {
             let n = alias.len();
@@ -102,7 +104,9 @@ pub fn parse_changes(book: &Value, text: &str) -> (Vec<(String, Op, i64)>, Vec<S
                 let after = &toks[i + n..];
                 let lo = i.saturating_sub(4);
                 let back = (lo..i).rev().find(|&j| num(&toks[j]).is_some());
-                let parsed = if let Some(j) = back {
+                let parsed = if pct {
+                    None
+                } else if let Some(j) = back {
                     let op = if j > 0 && toks[j - 1] == "to" {
                         Some(Op::Set)
                     } else {
@@ -382,7 +386,7 @@ pub fn says_change(mail: &Mail) -> bool {
 
 const READ_PROMPT: &str = "You read a customer's email asking to change an order for a school and library furniture dealer. \
 Reply with ONLY one JSON object: {\"changes\": [{\"sku\": a sku from the list, \"op\": \"set\" if they say what the new total should be, \"add\" if they want that many more, \"remove\" if they want that many fewer, \"qty\": whole number}], \"question\": \"\"}. \
-For words like double or half, work out the new total from the order as it stands now and use set. \
+For words like double, half or a percentage, work out the new total from the order as it stands now and use set; if that is not a whole number, ask instead. \
 If you cannot tell which item or how many, or the email asks for nothing about these items, put ONE short plain question for the customer in question. Never invent an item or a quantity.";
 
 /// What the model makes of an email the parser could not read all of: the changes and, if it could not tell, one
@@ -984,13 +988,22 @@ pub fn setup(root: &Config, est_cfg: &Config, body: &Value) -> Result<Value, Str
         } else {
             [String::new(), String::new()]
         };
+        // Like the mailbox, the manufacturer connection lives with the estimator.
+        let manufacturer = match body["manufacturer_connector"].as_str().map(str::trim) {
+            Some(m) => m,
+            None if same => s(&prev, "manufacturer_connector"),
+            None => "",
+        };
+        if !manufacturer.is_empty() && connectors::load_connector_kind(&est_cfg.data_dir, manufacturer).is_none() {
+            return Err("that manufacturer connection does not exist yet: make it on the Connectors page first".to_string());
+        }
         let cfg = json!({
             "estimator": estimator,
             "draft_connector": draft,
             "auto_connector": auto,
             "default_mode": if same && s(&prev, "default_mode") == "auto" { "auto" } else { "draft" },
             "signature": body["signature"].as_str().map(str::trim).unwrap_or(s(&prev, "signature")),
-            "manufacturer_connector": body["manufacturer_connector"].as_str().map(str::trim).unwrap_or(s(&prev, "manufacturer_connector")),
+            "manufacturer_connector": manufacturer,
         });
         write(&book_path(root), &book)?;
         write(&config_path(root), &cfg)?;

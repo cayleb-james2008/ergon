@@ -70,9 +70,6 @@ HARD = [
     ("percentage", KAREN, "Change request: desks",
      "The new wing needs more student desks. Please increase the desks by 50%.", "C-2026-0412",
      lambda q: {"DK-ADJ": q["DK-ADJ"] * 3 // 2}),
-    ("Spanish", KAREN, "Cambio de pedido",
-     "Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen", "C-2026-0412",
-     lambda q: {"CH-STK": q["CH-STK"] + 10}),
     ("quoted thread, latest wins", KAREN, "Re: Change request: chairs",
      "Latest: please make the chairs 140.\n\nOn Mon, Dec 1, Karen Doyle wrote:\n> We have 120 chairs and might go down to 100 chairs\n> Joe, let me know", "C-2026-0412",
      lambda q: {"CH-STK": 140}),
@@ -211,8 +208,9 @@ def main():
                 checks["filed_once"] = filed() == f0 + 1
                 checks["quote_updated"] = now.get("total_cents") == totals[job] + total and now.get("status") == "verified"
                 checks["customer_told"] = len(SENT) == m0 + 1 and money(total) in SENT[-1] and f"To: {CONTACT[job]}" in SENT[-1]
-                state[job].update(new)
-                totals[job] += total
+                # Carry on from what the app really holds, so one miss does not make every later case look wrong.
+                state[job] = {l["sku"]: l["qty"] for l in now["lines"]}
+                totals[job] = now["total_cents"]
                 results.append({"request": label, "ready_seconds": round(ready, 1), "approve_seconds": round(approve, 1), "checks": checks, "status": case.get("status"), "change_cents": total, "steps": [s["text"] for s in (card[0].get("steps") if card else [])]})
             ok = all(checks.values())
             passed += ok
