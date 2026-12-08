@@ -60,7 +60,21 @@ fn column(columns: &[String], name: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("there is no column '{name}'. Columns: {}", columns.join(", ")))
 }
 
-/// `where`: [{"col", "value", "op"?}] with eq (default), ne, contains, gte, lte. A list of values means any of them.
+/// The same operators as query_table, so what a model learned there works here.
+fn op_name(op: &str) -> Option<&'static str> {
+    Some(match op.trim().to_ascii_lowercase().as_str() {
+        "eq" | "=" | "==" | "in" => "eq",
+        "ne" | "neq" | "!=" | "<>" => "ne",
+        "contains" => "contains",
+        "gt" | ">" => "gt",
+        "gte" | ">=" => "gte",
+        "lt" | "<" => "lt",
+        "lte" | "<=" => "lte",
+        _ => return None,
+    })
+}
+
+/// `where`: [{"col", "value", "op"?}], eq by default. A list of values means any of them.
 fn filters(columns: &[String], list: &Value) -> Result<Vec<(usize, String, Vec<String>)>, String> {
     let Some(list) = list.as_array() else {
         return if list.is_null() { Ok(Vec::new()) } else { Err("\"where\" is a list of {\"col\", \"value\"}".into()) };
@@ -68,10 +82,8 @@ fn filters(columns: &[String], list: &Value) -> Result<Vec<(usize, String, Vec<S
     list.iter()
         .map(|f| {
             let col = column(columns, f["col"].as_str().ok_or("each filter needs a \"col\"")?)?;
-            let op = f["op"].as_str().unwrap_or("eq").to_string();
-            if !["eq", "ne", "contains", "gte", "lte"].contains(&op.as_str()) {
-                return Err(format!("unknown filter op '{op}' (eq, ne, contains, gte, lte)"));
-            }
+            let asked = f["op"].as_str().unwrap_or("eq");
+            let op = op_name(asked).ok_or_else(|| format!("unknown filter op '{asked}' (eq, in, neq, contains, gt, gte, lt, lte)"))?.to_string();
             let values = match &f["value"] {
                 Value::Array(a) => a.iter().map(cell_text).collect(),
                 v => vec![cell_text(v)],
@@ -89,7 +101,9 @@ fn keeps(cell: &str, op: &str, value: &str) -> bool {
     };
     match op {
         "contains" => !plain(value).is_empty() && plain(cell).contains(&plain(value)),
+        "gt" => order().is_some_and(|o| o.is_gt()),
         "gte" => order().is_some_and(|o| o.is_ge()),
+        "lt" => order().is_some_and(|o| o.is_lt()),
         "lte" => order().is_some_and(|o| o.is_le()),
         _ => (plain(cell) == plain(value)) == (op == "eq"),
     }
@@ -150,10 +164,12 @@ pub fn agrees(reported: &Value, measured: &Measured) -> Result<(), String> {
 /// Filters in words, so a person can see which rows a number came from.
 pub fn picked(list: &Value) -> String {
     let each: Vec<String> = list.as_array().into_iter().flatten().map(|f| {
-        let op = match f["op"].as_str() {
+        let op = match op_name(f["op"].as_str().unwrap_or("eq")) {
             Some("ne") => "is not",
             Some("contains") => "contains",
+            Some("gt") => "is over",
             Some("gte") => "is at least",
+            Some("lt") => "is under",
             Some("lte") => "is at most",
             _ => "is",
         };
@@ -202,6 +218,8 @@ mod tests {
         assert_eq!(run(&spec, json!([{"col": "Promo", "value": ""}])).unwrap().value, 100.5);
         let weekly = json!({"path": "orders.csv", "fn": "count", "per": "Week"});
         assert_eq!(run(&weekly, json!(null)).unwrap().value, 2.5);
+        let either = run(&spec, json!([{"col": "Promo", "op": "in", "value": ["qr receipt", "none such"]}, {"col": "order total", "op": ">", "value": 900}])).unwrap();
+        assert_eq!((either.value, either.rows), (1200.0, 1));
         assert!(run(&spec, json!([{"col": "Promo", "value": "poster"}])).unwrap_err().contains("no rows"));
         assert!(run(&spec, json!([{"col": "Campaign", "value": "x"}])).unwrap_err().contains("Columns:"));
         assert_eq!(in_words(&spec), "the average order total in orders.csv, only rows where Status is completed");

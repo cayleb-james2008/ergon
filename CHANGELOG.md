@@ -6,23 +6,22 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- **Fewer "waiting" lines**: when you say no, the chat now says the question is closed and nothing is waiting, so a later answer no longer counts it. A fresh install takes the app list silently, and later updates that only reword an app apply by themselves; only updates that change what an app can do wait for an administrator. A summary card that said it was waiting for your approval now says "Not sent" or "Approved" once you have answered.
 - Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
+- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
 
 ### Changed
-- **One way to remember, one way to ask for help**: your agent now looks everything up in one place and writes notes for you or for the company through one tool, and uses helpers instead of side chats for parallel work. Older saved steps keep working.
 - **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
+- **One way to remember, one way to ask for help**: your agent now looks everything up in one place and writes notes for you or for the company through one tool, and uses helpers instead of side chats for parallel work. Older saved steps keep working.
+- **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, and turns down a figure that does not match the data. Idea tests can also be started over the web.
+- **It remembers a dead end:** when one tool keeps failing on a job and the answer says something was left undone, your assistant keeps a short note of it (just for you) and reads it next time. A search or a file that simply was not there does not count. The most repeated notes come first, only two are shown, and a job that hits the same one in three runs is told to leave it at once.
 
 ### Fixed
 - **A busy AI means a short wait, not a failure**: a request the service turns away gives its place back and stands in line again, the line narrows right away to what the service is taking, and you see that yours is waiting. Before, a crowd on one key could be told "the AI is busy" after a dozen tries.
+- **Big spreadsheets no longer stop partway**: cleaning and reconciling now get through tens of thousands of rows, a filter on numbers no longer counts "n/a" as one, and a second wait for a busy AI shows on screen.
 - **A helper that hit a problem says so** instead of looking finished or idle.
 - **Company lessons are found by when they apply first**, as in the system they came from.
 - **Idea tests stay private until your yes**: while you decide, nothing about the ideas you tried reaches company lessons, memory, goals, the playbook or a colleague's agent. After your yes only the winning idea is shared.
-
-## 0.51.6 - 2026-12-07
-
-- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
-
-### Fixed
 - **A winner's playbook entry stays about the winner**: only the first sentence of the goal is kept, after a model packed the other ideas' numbers into it.
 
 ## 0.51.8 - 2026-12-07
