@@ -223,4 +223,16 @@ mod tests {
         assert!(seen.lock().unwrap().iter().filter(|r| r.starts_with("POST /v13/deployments")).last().unwrap().contains("production"));
         assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
     }
+
+    /// Real Vercel, preview only. Run by hand: ERGON_VERCEL_TOKEN_FILE=<file holding the token> ERGON_VERCEL_PROJECT=rhl-concept
+    /// ERGON_VERCEL_TEAM=<team id> ERGON_SITE_DIR=<folder> cargo test --lib real_vercel_preview -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_vercel_preview() {
+        let env = |k: &str| std::env::var(k).unwrap_or_default();
+        let token = std::fs::read_to_string(env("ERGON_VERCEL_TOKEN_FILE")).unwrap().trim().to_string();
+        let v = Vercel { project: env("ERGON_VERCEL_PROJECT"), team: env("ERGON_VERCEL_TEAM"), production: false, api: VERCEL_API.into(), token };
+        let url = deploy_vercel(std::path::Path::new(&env("ERGON_SITE_DIR")), &v).unwrap();
+        println!("PREVIEW {url}");
+    }
 }
