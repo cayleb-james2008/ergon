@@ -12,6 +12,12 @@ use std::sync::Arc;
 /// Starts the protocol text of a prompt written for native calls: the loop sends definitions only for such a prompt.
 pub const PROTOCOL: &str = "PROTOCOL: Do the work by calling the tools you are given";
 
+/// Trial settings, to be settled by the real-model A/B (ERGON_NATIVE_VARIANT, comma list): "fold" keeps the
+/// prompt's folding of rarely used tools (they stay callable by name), "bare" leaves the settings' kinds out.
+pub fn variant(name: &str) -> bool {
+    std::env::var("ERGON_NATIVE_VARIANT").is_ok_and(|v| v.split(',').any(|x| x == name))
+}
+
 /// Whether the agent's tools go out as real definitions: `ERGON_NATIVE_TOOLS=1`, and only to a chat-completions
 /// service (the Anthropic path has its own shape and a model on this computer is held to strict JSON).
 pub fn enabled(cfg: &Config) -> bool {
@@ -37,7 +43,15 @@ pub fn split(system: &str) -> (String, Option<Arc<Tools>>) {
     let mut in_list = true; // the run of "- " lines straight after the heading is the tool list; its lines move into the definitions
     for line in system[start..end].split_inclusive('\n') {
         in_list &= line.trim_start().starts_with("- ");
-        let listed = parse_line(line).map(|(name, doc)| tools.add(name, doc)).is_some();
+        let listed = parse_line(line).map(|(name, doc)| {
+            tools.add(name, doc);
+            // Tools the prompt folded are named at the end of the tool_help line: still callable, their settings one tool_help away.
+            if name == "tool_help" {
+                for n in doc.rsplit(": ").next().unwrap_or("").trim_end_matches('.').split(", ") {
+                    tools.add(n, "{} — settings not shown here: call tool_help {\"name\": \"<this tool>\"} to see how to call it.");
+                }
+            }
+        }).is_some();
         if !(in_list && listed) {
             kept.push_str(line);
         }
@@ -69,12 +83,14 @@ impl Tools {
         // A tool shown more than once (desktop_action has a line per kind of use) is one definition with all its text.
         if let Some(f) = self.defs.iter_mut().find(|d| d["function"]["name"] == sent.as_str()).map(|d| &mut d["function"]) {
             f["description"] = json!(format!("{}\n{doc}", f["description"].as_str().unwrap_or("")));
-            f["parameters"]["properties"] = props(f["description"].as_str().unwrap_or(""));
+            if !variant("bare") {
+                f["parameters"]["properties"] = props(f["description"].as_str().unwrap_or(""));
+            }
             return;
         }
         self.defs.push(json!({"type": "function", "function": {
             "name": sent, "description": doc,
-            "parameters": {"type": "object", "properties": props(doc), "additionalProperties": true},
+            "parameters": if variant("bare") { json!({"type": "object"}) } else { json!({"type": "object", "properties": props(doc), "additionalProperties": true}) },
         }}));
     }
 
@@ -253,6 +269,14 @@ mod tests {
         assert_eq!(text_reply("Use {x} < 3 for a range").unwrap()["done"], true);
         assert_eq!(text_reply(r#"{"tool":"read_file","args":{"path":"a"}}"#).unwrap()["tool"], "read_file");
         assert!(text_reply("Let me look.<｜DSML｜function_calls> garbled").is_err());
+    }
+
+    #[test]
+    fn folded_tools_stay_callable_by_name() {
+        let lines = "- read_file {\"path\": \"a\"} — read.\n- tool_help {\"name\": \"...\"} — how to call one of your other built-in tools: audit_contract, triage_inbox.\n";
+        let tools = split(&system(lines)).1.unwrap();
+        let names: Vec<_> = tools.definitions().iter().map(|d| d["function"]["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["read_file", "tool_help", "audit_contract", "triage_inbox"]);
     }
 
     #[test]

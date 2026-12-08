@@ -138,6 +138,8 @@ def run_build(label, binary, key, args):
                 steps = [m["content"][:160] for m in msgs[-14:] if m.get("role") == "step"]
                 results.append({"task": name, "rep": rep, "ok": ok, "status": st, "secs": round(secs, 1),
                                 "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
+                                "cached_tokens": sum(u.get("cached_tokens", 0) for u in usage),
+                                "completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
                                 "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps})
                 print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
                       f"{results[-1]['prompt_tokens']:>7} prompt tokens, {results[-1]['calls']} calls", flush=True)

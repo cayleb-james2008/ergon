@@ -2412,7 +2412,7 @@ fn system_prompt_for_session(
         );
         let full = if has_pc { full } else { without_pc_tools(full) };
         // Definitions travel with every call and are cached by the service, so a native prompt folds nothing.
-        if native { full } else { token_economy::fold_builtin_tools(full, &economy, task) }
+        if native && !native_tools::variant("fold") { full } else { token_economy::fold_builtin_tools(full, &economy, task) }
     };
     let mut mem_s = memory;
     let mut comp_s = company_memory_block;
