@@ -1924,8 +1924,11 @@ pub fn execute_tool_full(
     args: &Value,
 ) -> Result<String, String> {
     crate::space_files::note_doing(name, args);
-    if let Some(words) = crate::spaces::words_going_in(&ctx.root_data_dir, cfg, &ctx.person_id, name, args) {
-        crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+    if let Some((words, source)) = crate::spaces::words_going_in(&ctx.root_data_dir, cfg, &ctx.person_id, name, args) {
+        if let Some(bytes) = source.and_then(|p| std::fs::read(p).ok()) {
+            crate::growth_engine::hold_private_file(&cfg.data_dir, &bytes)?;
+        }
+        crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
     }
     match name {
         // A coworker's tool is called by its own name; an agent that tries it as a connector is told so, not left to give up on it.
@@ -2105,7 +2108,7 @@ pub fn execute_tool_full(
                 return Err("those instructions contain something that looks like a secret".to_string());
             }
             let words = format!("{name}\n{}\n{instructions}", args["description"].as_str().unwrap_or(""));
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
             let mut lib = ctx.library.lock().unwrap();
             let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
             lib.save(&ctx.root_data_dir);
@@ -2128,7 +2131,7 @@ pub fn execute_tool_full(
             let content = args["content"]
                 .as_str()
                 .ok_or("write_company_memory needs args.content")?;
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, content)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, content)?;
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             let entry = company_db::add_company_memory(
                 &ctx.root_data_dir,
@@ -2154,7 +2157,7 @@ pub fn execute_tool_full(
             // Everyone on the floor reads the board.
             let words = ["title", "details"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
             if !words.is_empty() && matches!(args["action"].as_str(), Some("save" | "set_status")) {
-                crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+                crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
             }
             let root = Config {
                 data_dir: ctx.root_data_dir.clone(),
@@ -2177,13 +2180,20 @@ pub fn execute_tool_full(
         "space" => {
             // A post is read by every member's agent.
             if let Some(text) = args["text"].as_str().or(args["message"].as_str()) {
-                crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, text)?;
+                crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, text)?;
             }
             // Sharing a folder shows what is already in it.
             if args["action"].as_str() == Some("share") {
-                let folder = cfg.workspace_dir.join(args["folder"].as_str().unwrap_or(""));
-                for file in std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|e| std::fs::read(e.path()).ok()) {
-                    crate::growth_engine::hold_private_file(&cfg.data_dir, &file)?;
+                let mut folders = vec![cfg.workspace_dir.join(args["folder"].as_str().unwrap_or(""))];
+                while let Some(folder) = folders.pop() {
+                    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                        // Links are not followed, so a loop cannot keep this going.
+                        if e.file_type().is_ok_and(|t| t.is_dir()) {
+                            folders.push(e.path());
+                        } else if let Ok(file) = std::fs::read(e.path()) {
+                            crate::growth_engine::hold_private_file(&cfg.data_dir, &file)?;
+                        }
+                    }
                 }
             }
             crate::spaces::tool(ctx, args)
@@ -2522,7 +2532,7 @@ pub fn execute_tool_full(
         }
         "record_lesson" => {
             let text = ["cue", "lesson", "evidence"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join(" ");
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &text)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &text)?;
             let lesson = crate::harness_memory::record_lesson(
                 &ctx.root_data_dir,
                 &ctx.person_id,
@@ -2550,7 +2560,7 @@ pub fn execute_tool_full(
         }
         "improve_library_item" => {
             let words = ["description", "instructions", "source", "note"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2697,7 +2707,7 @@ pub fn execute_tool_full(
                 }),
                 "create_bottleneck" => {
                     let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["north_star_metric"].as_str().unwrap_or(""));
-                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &shown)?;
                     let bn = crate::growth_engine::upsert_bottleneck(
                         &ctx.root_data_dir,
                         args["id"].as_str(),
@@ -2729,7 +2739,7 @@ pub fn execute_tool_full(
                 }
                 "create_experiment" => {
                     let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["hypothesis"].as_str().unwrap_or(""));
-                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &shown)?;
                     let variants: Vec<String> = args["variants"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2835,7 +2845,7 @@ pub fn execute_tool_full(
                 }
                 "share_breakthrough" => {
                     let shown = ["title", "summary", "prompt_template"].map(|k| args[k].as_str().unwrap_or("")).join(" ");
-                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &shown)?;
                     let roles: Vec<String> = args["target_roles"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())

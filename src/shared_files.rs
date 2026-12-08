@@ -435,7 +435,7 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
         }
         "write" => {
             let content = args["content"].as_str().ok_or("write needs args.content (use action \"save\" to file a workspace file)")?;
-            crate::growth_engine::may_share(root, &cfg.data_dir, person, &format!("{path}\n{content}"))?;
+            crate::growth_engine::may_share(root, cfg, person, &format!("{path}\n{content}"))?;
             let saved = write(root, role, person, path, content.as_bytes(), args.get("roles")).and_then(|r| under_asked_category(root, role, person, args, r));
             crate::filing::kick(cfg, root);
             saved
@@ -446,7 +446,7 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             let dest = if path.is_empty() { file.as_str() } else { path };
             crate::growth_engine::hold_private_file(&cfg.data_dir, &bytes)?;
             let words = words_in(&cfg.workspace_dir.join(&file), &file, &bytes, crate::growth_engine::is_private_file(&cfg.data_dir, &bytes));
-            crate::growth_engine::may_share(root, &cfg.data_dir, person, &format!("{dest}\n{words}"))?;
+            crate::growth_engine::may_share(root, cfg, person, &format!("{dest}\n{words}"))?;
             let saved = write(root, role, person, dest, &bytes, args.get("roles")).and_then(|r| under_asked_category(root, role, person, args, r));
             crate::filing::kick(cfg, root);
             saved

@@ -1,5 +1,6 @@
-//! While an idea test's card waits, a run that saw the results puts nothing where colleagues read,
-//! however it words it. Real server and agent loop; only the model is a script.
+//! While an idea test's card waits, a run that saw the results puts nothing that tells them where
+//! colleagues read, however it words it, and its other notes still go through. Real server and agent
+//! loop; only the model is a script, including the one that judges what a text tells.
 
 use ergon_rs::Config;
 use serde_json::{json, Value};
@@ -51,10 +52,13 @@ fn steps(task: &str) -> Vec<(&'static str, Value)> {
             ("run_experiments", call("growth_loop", json!({"action": "run_experiments", "goal": "more signups", "metric_name": "signups", "budget_usd": 1.0,
                 "ideas": ["IDEA-A free delivery", "IDEA-B ten percent off"], "measure": {"path": "weeks.csv", "fn": "avg", "col": "signups"}, "baseline_where": [{"col": "idea", "value": "none"}]}))),
             ("L-NOTE", lesson("L-NOTE", RETOLD)),
+            ("Q-NOTE", lesson("Q-NOTE", "tray two of the printer jams")),
             ("B-NOTE", call("board", json!({"action": "save", "line": "A", "title": "B-NOTE courier", "details": RETOLD}))),
             ("S-NOTE", call("write_file", json!({"path": "Spaces/shelf/S-NOTE.md", "content": RETOLD}))),
             ("big.csv", call("write_file", json!({"path": "big.csv", "content": sheet}))),
             ("G-NOTE", call("company_files", json!({"action": "save", "file": "big.csv", "path": "notes/G-NOTE.csv"}))),
+            ("V-NOTE", call("query_table", json!({"path": "big.csv", "save_as": "Spaces/shelf/V-NOTE.csv"}))),
+            ("X-NOTE", call("write_file", json!({"path": "Hand/../Spaces/shelf/X-NOTE.md", "content": RETOLD}))),
             ("H-NOTE", call("write_file", json!({"path": "Hand/H-NOTE.md", "content": RETOLD}))),
             ("T-NOTE", call("space", json!({"action": "share", "folder": "Hand", "title": "T-NOTE"}))),
             ("SCRIBE", call("swarm", json!({"action": "add", "name": "scribe", "brief": "SCRIBE-BRIEF file what we learned"}))),
@@ -87,7 +91,11 @@ fn serve_model() -> (u16, Arc<Mutex<Vec<String>>>) {
                 let body = read_request(&stream);
                 seen.lock().unwrap().push(body.clone());
                 let task = TASKS.iter().filter_map(|t| body.rfind(t).map(|at| (at, *t))).max();
-                let reply = if let Some(at) = body.rfind("Test this idea: ") {
+                let reply = if body.contains("A person's idea test is private") {
+                    // The judge: only the printer note says nothing about the test.
+                    let text = &body[body.rfind("TEXT:").unwrap()..];
+                    json!({"retells": !text.contains("tray two")})
+                } else if let Some(at) = body.rfind("Test this idea: ") {
                     let idea: String = body[at + 16..].chars().take(6).collect();
                     let exp_at = body.find("exp-").unwrap();
                     let exp_id: String = body[exp_at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
@@ -161,6 +169,10 @@ fn a_run_that_saw_results_shares_nothing_until_the_card_is_answered() {
     let run = ask("TASK-RUN", "main");
     assert!(run.contains(HELD), "the run was told why");
     assert!(!lessons().contains("L-NOTE"), "a reworded lesson stayed private");
+    assert!(lessons().contains("Q-NOTE"), "an unrelated lesson from the same chat went through");
+    for name in ["V-NOTE.csv", "X-NOTE.md"] {
+        assert!(!data.join("workspace/Spaces/shelf").join(name).exists(), "{name} reached the shared folder");
+    }
     assert!(!board().contains("B-NOTE"), "the board stayed clean");
     assert!(!data.join("workspace/Spaces/shelf/S-NOTE.md").exists(), "nothing written into a shared folder");
     assert!(data.join("workspace/big.csv").exists(), "the person's own copy is written");
