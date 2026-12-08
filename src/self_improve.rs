@@ -16,18 +16,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 pub const DEFAULT_IMPROVER_ID: &str = "default-improver";
 pub const DEFAULT_IMPROVER_INSTRUCTIONS: &str =
     "Improve the artifact concisely to fix failed checks and user edits without breaking passing tests.";
 
-static EVOLUTION_LOCK: Mutex<()> = Mutex::new(());
 static EVOLUTION_SEQ: AtomicU64 = AtomicU64::new(0);
 static SANDBOX_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn with_evolution_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = EVOLUTION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+fn with_evolution_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(evolution_dir(root_data_dir));
     f()
 }
 
@@ -577,7 +575,7 @@ pub fn compute_quality_score(
 }
 
 // ---------------------------------------------------------------------------
-// Store Load / Save Helpers (always called under EVOLUTION_LOCK)
+// Store Load / Save Helpers (always called under the evolution folder's lock)
 // ---------------------------------------------------------------------------
 
 fn default_improver_evolution() -> ArtifactEvolution {
@@ -732,7 +730,7 @@ pub fn ensure_artifact_seeded(
     author: &str,
 ) -> ArtifactEvolution {
     let kind_norm = if valid_kind(kind) { kind } else { "skill" };
-    with_evolution_lock(|| {
+    with_evolution_lock(root_data_dir, || {
         let mut all = load_versions_unlocked(root_data_dir);
         if let Some(existing) = all.iter().find(|a| a.id == artifact_id) {
             return existing.clone();
@@ -789,7 +787,7 @@ pub fn add_replay_case(root_data_dir: &Path, mut case: ReplayCase) -> Result<Rep
         }
     }
 
-    with_evolution_lock(|| {
+    with_evolution_lock(root_data_dir, || {
         let _ = load_versions_unlocked(root_data_dir);
         let mut cases = load_replay_cases_unlocked(root_data_dir);
         if let Some(existing) = cases.iter_mut().find(|c| c.case_id == case.case_id) {
@@ -911,7 +909,7 @@ pub fn check_auto_rollback(
     library: Option<&mut Library>,
     artifact_id: &str,
 ) -> (Option<u32>, Option<String>) {
-    with_evolution_lock(|| check_auto_rollback_unlocked(root_data_dir, library, artifact_id))
+    with_evolution_lock(root_data_dir, || check_auto_rollback_unlocked(root_data_dir, library, artifact_id))
 }
 
 pub fn record_outcome(
@@ -919,7 +917,7 @@ pub fn record_outcome(
     library: Option<&mut Library>,
     mut rec: OutcomeRecord,
 ) -> OutcomeSummary {
-    with_evolution_lock(|| {
+    with_evolution_lock(root_data_dir, || {
         let versions = load_versions_unlocked(root_data_dir);
         if rec.ts_ms == 0 {
             rec.ts_ms = now_millis();
@@ -990,7 +988,7 @@ pub fn increment_edits_for_run(
         return Vec::new();
     }
 
-    with_evolution_lock(|| {
+    with_evolution_lock(root_data_dir, || {
         let _ = load_versions_unlocked(root_data_dir);
         let outcomes = load_outcomes_unlocked(root_data_dir);
 
@@ -1068,7 +1066,7 @@ pub fn increment_edits_for_run(
 }
 
 pub fn outcomes(root_data_dir: &Path) -> Vec<OutcomeRecord> {
-    with_evolution_lock(|| load_outcomes_unlocked(root_data_dir))
+    with_evolution_lock(root_data_dir, || load_outcomes_unlocked(root_data_dir))
 }
 
 /// Library upkeep's changes go in the same log as every other change to an item.
@@ -1084,7 +1082,7 @@ pub fn log_library_event(root_data_dir: &Path, event: &str, id: &str, kind: &str
         candidate_score: 0.0,
         detail: detail.to_string(),
     };
-    let _ = with_evolution_lock(|| append_log_unlocked(root_data_dir, &entry));
+    let _ = with_evolution_lock(root_data_dir, || append_log_unlocked(root_data_dir, &entry));
 }
 
 /// A real run of a library script that ended in an error counts against that version.
@@ -1099,7 +1097,7 @@ pub fn record_failure(root_data_dir: &Path, library: &mut Library, item_id: &str
 
 /// The examples an item is judged on: those stored for it, or the tests it was published with.
 fn stored_cases(root_data_dir: &Path, item: &crate::library::LibraryItem) -> Vec<ReplayCase> {
-    let mut cases = with_evolution_lock(|| load_replay_cases_unlocked(root_data_dir));
+    let mut cases = with_evolution_lock(root_data_dir, || load_replay_cases_unlocked(root_data_dir));
     cases.retain(|c| c.artifact_id == item.id);
     let tests = item.tests.iter().enumerate().filter_map(|(i, t)| {
         let name = t["name"].as_str().map(str::to_string).unwrap_or_else(|| i.to_string());
@@ -1146,7 +1144,7 @@ pub fn undo_if_worse(root_data_dir: &Path, library: &mut Library, item_id: &str)
     let Some(item) = library.get(item_id).filter(|i| matches!(i.kind.as_str(), "skill" | "tool")) else {
         return false;
     };
-    let versions = with_evolution_lock(|| load_versions_unlocked(root_data_dir));
+    let versions = with_evolution_lock(root_data_dir, || load_versions_unlocked(root_data_dir));
     let Some(prev) = versions.iter().find(|a| a.id == item_id).and_then(|a| {
         let v = a.previous_stable_version?;
         a.versions.iter().find(|e| e.version == v)
@@ -1164,7 +1162,7 @@ pub fn undo_if_worse(root_data_dir: &Path, library: &mut Library, item_id: &str)
 /// How the fixer for shared tools, skills and helpers has done: of the versions it wrote (the hourly pass after repeated failures),
 /// how many there are, how many passed their replay, and how many are still in use (not rolled back).
 pub fn fixer_record(root_data_dir: &Path) -> (usize, usize, usize) {
-    let mine: Vec<String> = with_evolution_lock(|| load_versions_unlocked(root_data_dir))
+    let mine: Vec<String> = with_evolution_lock(root_data_dir, || load_versions_unlocked(root_data_dir))
         .into_iter()
         .filter(|a| a.id != DEFAULT_IMPROVER_ID)
         .flat_map(|a| a.versions)
@@ -1176,7 +1174,7 @@ pub fn fixer_record(root_data_dir: &Path) -> (usize, usize, usize) {
 }
 
 pub fn score_summary(root_data_dir: &Path) -> Value {
-    with_evolution_lock(|| {
+    with_evolution_lock(root_data_dir, || {
         let versions = load_versions_unlocked(root_data_dir);
         let outcomes = load_outcomes_unlocked(root_data_dir);
         let log = load_log_unlocked(root_data_dir);
@@ -1250,7 +1248,7 @@ pub fn score_summary(root_data_dir: &Path) -> Value {
 }
 
 pub fn artifact_history(root_data_dir: &Path, artifact_id: &str) -> Value {
-    with_evolution_lock(|| {
+    with_evolution_lock(root_data_dir, || {
         let versions = load_versions_unlocked(root_data_dir);
         let outcomes = load_outcomes_unlocked(root_data_dir);
         let cases = load_replay_cases_unlocked(root_data_dir);
@@ -1298,7 +1296,7 @@ pub fn manual_rollback(
     library: Option<&mut Library>,
     artifact_id: &str,
 ) -> Result<Value, String> {
-    with_evolution_lock(|| {
+    with_evolution_lock(root_data_dir, || {
         let mut versions = load_versions_unlocked(root_data_dir);
         let Some(pos) = versions.iter().position(|a| a.id == artifact_id) else {
             return Err(format!("artifact '{artifact_id}' not found in evolution store"));
@@ -1580,7 +1578,7 @@ fn compare_fixers(root_data_dir: &Path, cfg: &Config, champion: &str, candidate:
 
 /// For the proof runs: the same held-back comparison the loop makes, between two sets of fixer instructions, with its numbers.
 pub fn compare_fixer_instructions(root_data_dir: &Path, cfg: &Config, champion: &str, candidate: &str) -> Value {
-    let cases: Vec<ReplayCase> = with_evolution_lock(|| load_replay_cases_unlocked(root_data_dir)).into_iter().filter(|c| c.artifact_id == DEFAULT_IMPROVER_ID).collect();
+    let cases: Vec<ReplayCase> = with_evolution_lock(root_data_dir, || load_replay_cases_unlocked(root_data_dir)).into_iter().filter(|c| c.artifact_id == DEFAULT_IMPROVER_ID).collect();
     compare_fixers(root_data_dir, cfg, champion, candidate, &cases).1
 }
 
@@ -1816,7 +1814,7 @@ fn evaluate_and_maybe_promote_inner(
 
     // 1. Seed v1 if not yet tracked, and snapshot champion + replay cases under lock.
     let lib_seed = library.as_deref().and_then(|lib| lib.get(artifact_id));
-    let (champion_version, champion_content, champion_params, cases) = with_evolution_lock(|| {
+    let (champion_version, champion_content, champion_params, cases) = with_evolution_lock(root_data_dir, || {
         let mut versions = load_versions_unlocked(root_data_dir);
         if !versions.iter().any(|a| a.id == artifact_id) {
             let (seed_content, seed_params, seed_author, seed_ver, seed_note) =
@@ -1900,7 +1898,7 @@ fn evaluate_and_maybe_promote_inner(
     )?;
 
     if let Some(err_msg) = eval.compile_error {
-        let rejected_ver = with_evolution_lock(|| {
+        let rejected_ver = with_evolution_lock(root_data_dir, || {
             let mut versions = load_versions_unlocked(root_data_dir);
             let pos = versions
                 .iter()
@@ -1957,7 +1955,7 @@ fn evaluate_and_maybe_promote_inner(
     }
 
     if eval.cases_run == 0 {
-        let rejected_ver = with_evolution_lock(|| {
+        let rejected_ver = with_evolution_lock(root_data_dir, || {
             let mut versions = load_versions_unlocked(root_data_dir);
             let pos = versions
                 .iter()
@@ -2019,7 +2017,7 @@ fn evaluate_and_maybe_promote_inner(
     let should_promote = eval.should_promote;
 
     // 4. Persist promotion or rejection under lock.
-    let (to_version, detail) = with_evolution_lock(|| {
+    let (to_version, detail) = with_evolution_lock(root_data_dir, || {
         let mut versions = load_versions_unlocked(root_data_dir);
         let pos = versions
             .iter()
@@ -2203,7 +2201,7 @@ pub fn inspect_library_item(
         .get(clean_id)
         .ok_or_else(|| format!("library item '{clean_id}' not found"))?;
     let history = artifact_history(root_data_dir, clean_id);
-    let (cases, outcomes) = with_evolution_lock(|| {
+    let (cases, outcomes) = with_evolution_lock(root_data_dir, || {
         let all_cases = load_replay_cases_unlocked(root_data_dir);
         let matching: Vec<Value> = all_cases
             .into_iter()
@@ -2315,7 +2313,7 @@ pub fn improve_library_item(
     let old_tests: Vec<Value> = existing.tests.iter().filter(|t| tool_test_value_to_replay_case(item_id, &existing.kind, "", t).is_none_or(|r| !corrected(&r))).cloned().collect();
 
     if !can_mutate_shared {
-        let mut cases: Vec<ReplayCase> = with_evolution_lock(|| load_replay_cases_unlocked(root_data_dir))
+        let mut cases: Vec<ReplayCase> = with_evolution_lock(root_data_dir, || load_replay_cases_unlocked(root_data_dir))
             .into_iter()
             .filter(|c| {
                 c.artifact_id == item_id
@@ -2446,7 +2444,7 @@ pub fn improve_library_item(
 
     // Ensure existing item's embedded tests are seeded as replay cases if absent.
     let mut added_case_ids: Vec<String> = Vec::new();
-    with_evolution_lock(|| {
+    with_evolution_lock(root_data_dir, || {
         let mut all_cases = load_replay_cases_unlocked(root_data_dir);
         let before = all_cases.len();
         all_cases.retain(|c| !corrected(c));
@@ -2489,7 +2487,7 @@ pub fn improve_library_item(
 
     if !outcome.promoted && !added_case_ids.is_empty() {
         // Clean up candidate-supplied test cases if the candidate failed/regressed.
-        let _ = with_evolution_lock(|| {
+        let _ = with_evolution_lock(root_data_dir, || {
             let mut all_cases = load_replay_cases_unlocked(root_data_dir);
             all_cases.retain(|c| !added_case_ids.contains(&c.case_id));
             save_replay_cases_unlocked(root_data_dir, &all_cases)
@@ -2541,7 +2539,7 @@ pub fn propose_improvement_with_model(
 
     let lib_item = library.as_deref().and_then(|l| l.get(artifact_id));
     let (improver_instructions, kind, active_version, current_content, params, recent_outcomes, cases, tried) =
-        with_evolution_lock(|| {
+        with_evolution_lock(root_data_dir, || {
             let mut versions = load_versions_unlocked(root_data_dir);
             if !versions.iter().any(|a| a.id == artifact_id) {
                 if let Some(ref item) = lib_item {
@@ -2644,7 +2642,7 @@ pub fn propose_improvement_with_model(
     let system = fixer_system(&improver_instructions);
     // What the instructions in use wrote on each practice case it may learn from, and what came of it.
     let attempts: Vec<Value> = if artifact_id == DEFAULT_IMPROVER_ID {
-        let practice: Vec<ReplayCase> = with_evolution_lock(|| load_replay_cases_unlocked(root_data_dir)).into_iter().filter(|c| c.artifact_id == DEFAULT_IMPROVER_ID && !held_back_case(&c.case_id)).take(8).collect();
+        let practice: Vec<ReplayCase> = with_evolution_lock(root_data_dir, || load_replay_cases_unlocked(root_data_dir)).into_iter().filter(|c| c.artifact_id == DEFAULT_IMPROVER_ID && !held_back_case(&c.case_id)).take(8).collect();
         crate::improve::writers::par_map(&practice, &|c| {
             let (checks, wrote, what) = try_fixer(root_data_dir, cfg, &improver_instructions, c);
             json!({"asked": truncate(&c.prompt_or_input, 500), "wrote": truncate(&wrote, 600), "every_check_passed": checks.iter().all(|ok| *ok), "what_happened": truncate(&what, 200)})
@@ -2694,7 +2692,7 @@ pub fn propose_improvement_with_model(
         .unwrap_or("Model-proposed improvement")
         .to_string();
 
-    with_evolution_lock(|| {
+    with_evolution_lock(root_data_dir, || {
         append_log_unlocked(
             root_data_dir,
             &EvolutionLogEntry {
@@ -2954,7 +2952,7 @@ mod tests {
         let (root, root_data, _cfg) = temp_env("fixer-record");
         let entry = |version, author: &str, status: &str| ArtifactVersionEntry { version, content: String::new(), params: Vec::new(), created_ms: 0, author: author.into(), note: String::new(), replay_score: 0.0, status: status.into() };
         let item = |id: &str, versions| ArtifactEvolution { id: id.into(), kind: "tool".into(), active_version: 1, previous_stable_version: None, baseline_live_score: 0.0, versions };
-        with_evolution_lock(|| {
+        with_evolution_lock(&root_data, || {
             save_versions_unlocked(&root_data, &[
                 item("a", vec![entry(1, "alice", "active"), entry(2, "ergon-self-improve", "active"), entry(3, "ergon-self-improve", "rejected")]),
                 item("b", vec![entry(1, "alice", "superseded"), entry(2, "ergon-self-improve", "rolled_back"), entry(3, "ergon-self-improve", "superseded")]),

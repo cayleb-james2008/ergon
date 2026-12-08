@@ -480,6 +480,26 @@ fn tidy_rune(source: &str) -> String {
     source.lines().filter(|l| !l.trim_start().starts_with("import ")).collect::<Vec<_>>().join("\n").replace("let mut ", "let ").replace("return `", "return \"\" + `")
 }
 
+/// A call's arguments as the texts a saved tool takes, in its parameter order. A list (two file
+/// names, say) is joined by commas, and a misnamed argument is said out loud: either one handed on
+/// as "" had the tool quietly make nothing.
+fn tool_values(params: &[String], args: &Value) -> Result<Vec<String>, String> {
+    let text = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    };
+    let stray = args.as_object().is_some_and(|o| o.keys().any(|k| !k.starts_with('_') && !params.contains(k)));
+    if stray && params.iter().any(|p| args[p.as_str()].is_null()) {
+        return Err(format!("this tool takes: {}. Call it again with exactly those names.", params.join(", ")));
+    }
+    Ok(params.iter().map(|p| match &args[p.as_str()] {
+        Value::Array(a) => a.iter().map(text).collect::<Vec<_>>().join(","),
+        v => text(v),
+    }).collect())
+}
+
 pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
     let spec = `{"path": "${path}", "group_by": ["rep"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "total", "dir": "desc"}}`;
     let by_rep = host_query_table(spec);
@@ -498,6 +518,7 @@ pub const LEARN_EXAMPLE_ROWS: &str = r#"pub fn main(slip_file) {
     let out = "Condition,PO number,Item,Qty received\n";
     let n = 0;
     for r in rows {
+        if r[0].starts_with("error:") { return r[0]; }
         if r[0] == "PO" || r.len() < 4 { continue; }
         let note = r[3].to_lowercase();
         let cond = "OK";
@@ -514,9 +535,9 @@ const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example s
 
 pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
 1. browse_library once, and check list_plugins and the connectors named in your instructions. If a tool, connector or plugin already does this, use it and stop here; learn only what nothing covers.
-2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. Do not build in that reply.
-3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
-4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. Use clicks (desktop_action) only when no route was found. Save the confirmed steps with record_workflow so next time follows them.
+2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, anything that must never happen, and always (unless they already said) how long it takes them by hand today, as a rough number of minutes per time (it is how Ergon later shows the time saved). If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. A field of the app that no column of their file fills (a condition or status, say) is not answered yet: ask what goes in it, never guess. Do not build in that reply.
+3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files), \"try_on\": [their files] with \"try_args\": [...], and \"by_hand_minutes\": the number they gave (leave it out if they did not say). If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
+4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's Approve by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which). Quote counts and totals from the tool's answer; never count rows yourself.
 6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
 7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction and carries the SAME name as the older test it replaces (a new name is added beside the old test, which then fails on the new result), then improve_library_item with the fixed source, and update_memory with the preference.
@@ -664,7 +685,7 @@ pub fn inspect_site(cfg: &Config, url: &str) -> String {
     };
     let html = match get(url) {
         Ok(h) => h,
-        Err(e) => return format!("Could not read {url}: {e}. Ask your person for the app's own API or an export instead."),
+        Err(e) => return format!("Could not read {url}: {e}. If it is an app on their computer, work in it with desktop_action (windows, open_app, read_window, type_text, click)."),
     };
     let origin = url.split_once("://").map(|(sch, rest)| format!("{sch}://{}", rest.split('/').next().unwrap_or(""))).unwrap_or_default();
     let base = url.rsplit_once('/').filter(|(h, _)| h.contains("://")).map(|(h, _)| h.to_string()).unwrap_or_else(|| url.to_string());
@@ -721,7 +742,7 @@ pub fn inspect_site(cfg: &Config, url: &str) -> String {
     calls.dedup();
     out.extend(calls);
     if out.is_empty() {
-        out.push("no forms or calls found in the page or its scripts (the app may build them in a bundle or load them later): ask your person for the app's API, an export or a screen recording".into());
+        out.push("no forms or calls found in the page or its scripts (the app may build them in a bundle or load them later): work in the app itself with desktop_action (windows, open_app, read_window, type_text, click)".into());
     }
     truncate(&out.join("\n"), 3000)
 }
@@ -1881,6 +1902,17 @@ pub struct ToolCtx {
 /// decision tools first, then the base tools (`execute_tool`, whose
 /// signature the test suite pins), then the person's installed
 /// library skills by item id.
+/// Company memory this person may read, kept where `matches` accepts its lowercased text.
+fn company_entries(ctx: &ToolCtx, matches: impl Fn(&str) -> bool) -> Vec<Value> {
+    let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+    let allowed = company_db::allowed_client_ids_for_memory(&ctx.root_data_dir, &ctx.person_id, role);
+    company_db::list_company_memory_for(&ctx.root_data_dir, role, &allowed)
+        .into_iter()
+        .filter(|e| matches(&format!("{} {} {}", e.category, e.scope, e.content).to_ascii_lowercase()))
+        .map(|e| e.to_json())
+        .collect()
+}
+
 pub fn execute_tool_full(
     cfg: &Config,
     ctx: &ToolCtx,
@@ -2065,6 +2097,8 @@ pub fn execute_tool_full(
             if crate::harness_memory::contains_secret_pattern(instructions) {
                 return Err("those instructions contain something that looks like a secret".to_string());
             }
+            let words = format!("{name}\n{}\n{instructions}", args["description"].as_str().unwrap_or(""));
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
             let mut lib = ctx.library.lock().unwrap();
             let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
             lib.save(&ctx.root_data_dir);
@@ -2076,37 +2110,10 @@ pub fn execute_tool_full(
             Ok(format!("goal is now {}", g.status))
         }
         "read_company_memory" => {
+            let query = args["query"].as_str().map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
+            let entries = company_entries(ctx, |text| text.contains(&query));
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-            let allowed = company_db::allowed_client_ids_for_memory(
-                &ctx.root_data_dir,
-                &ctx.person_id,
-                role,
-            );
-            let query = args["query"]
-                .as_str()
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| !s.is_empty());
-            let entries: Vec<Value> = company_db::list_company_memory_for(
-                &ctx.root_data_dir,
-                role,
-                &allowed,
-            )
-            .into_iter()
-            .filter(|e| {
-                query.as_deref().is_none_or(|q| {
-                    e.category.to_ascii_lowercase().contains(q)
-                        || e.scope.to_ascii_lowercase().contains(q)
-                        || e.content.to_ascii_lowercase().contains(q)
-                })
-            })
-            .map(|e| e.to_json())
-            .collect();
-            Ok(serde_json::json!({
-                "role": role.as_str(),
-                "count": entries.len(),
-                "entries": entries,
-            })
-            .to_string())
+            Ok(serde_json::json!({ "role": role.as_str(), "count": entries.len(), "entries": entries }).to_string())
         }
         "write_company_memory" => {
             let category = args["category"].as_str().unwrap_or("fact");
@@ -2155,7 +2162,13 @@ pub fn execute_tool_full(
             let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
             crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
         }
-        "space" => crate::spaces::tool(ctx, args),
+        "space" => {
+            // A post is read by every member's agent.
+            if let Some(text) = args["text"].as_str().or(args["message"].as_str()) {
+                crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, text)?;
+            }
+            crate::spaces::tool(ctx, args)
+        }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
@@ -2268,6 +2281,10 @@ pub fn execute_tool_full(
                 tests,
             )
             .map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+            // How long the work takes by hand, as the person said: what later runs are measured against.
+            if let Some(minutes) = args["by_hand_minutes"].as_f64().or_else(|| args["by_hand_minutes"].as_str().and_then(|m| m.trim().parse().ok())) {
+                crate::improve::measured::set_by_hand(&crate::improve::cfg_in(&ctx.root_data_dir), &crate::library::item_id(&pkg.name), minutes, &ctx.person_id);
+            }
             let tried_note = tried.as_ref().map(|(n, _, a)| format!(" {n}.{a}")).unwrap_or_default();
             // On one person's own computer, a tool the task needed turns on
             // as soon as its tests pass. Anyone else's would reach colleagues,
@@ -2357,6 +2374,10 @@ pub fn execute_tool_full(
             let card = format!("{} {} {} {}", args["summary"], args["prompt"], args["choices"], if asking { &args["card"] } else { &Value::Null });
             crate::desktop_control::asks_again(&records::load_decisions(&cfg.data_dir), args["_thread"].as_str().unwrap_or(""), &card)
         } => Err("blocked: your person said NO to that. Do not ask again: say what stays undone and finish.".to_string()),
+        // One question, one card: a second way of asking what is already waiting would put two cards on screen, and a yes on one would do nothing.
+        "flag_decision" | "request_checkpoint" | "emit_ui_card" if question_already_waiting(cfg, name, args) => Err(
+            "blocked: that question is already waiting for your person's answer, so it was not asked a second time. Do not ask it again in another form: say in one short line that you are waiting for their answer, and finish.".to_string(),
+        ),
         "flag_decision" => {
             let summary = args["summary"]
                 .as_str()
@@ -2513,6 +2534,8 @@ pub fn execute_tool_full(
             Ok(out.to_string())
         }
         "improve_library_item" => {
+            let words = ["description", "instructions", "source", "note"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2605,12 +2628,18 @@ pub fn execute_tool_full(
             .into_iter()
             .map(|i| i.to_json())
             .collect();
-            Ok(serde_json::json!({
-                "ok": true,
-                "count": items.len(),
-                "items": items,
-            })
-            .to_string())
+            let mut out = serde_json::json!({ "ok": true, "count": items.len(), "items": items });
+            // One place to look: company lessons and company memory come back with the person's own.
+            let lessons: Vec<Value> = crate::harness_memory::recall_lessons(&ctx.root_data_dir, query, None, top).into_iter().map(|l| l.to_json()).collect();
+            if !lessons.is_empty() {
+                out["company_lessons"] = Value::Array(lessons);
+            }
+            let words: Vec<String> = query.to_ascii_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4).map(str::to_string).collect();
+            let shared = company_entries(ctx, |text| words.iter().any(|w| text.contains(w.as_str())));
+            if !shared.is_empty() {
+                out["company_memory"] = Value::Array(shared.into_iter().take(top).collect());
+            }
+            Ok(out.to_string())
         }
         "memory_reflect" => {
             let topic = args["topic"].as_str();
@@ -2707,19 +2736,41 @@ pub fn execute_tool_full(
                     // An idea tested in a batch reaches the playbook only by the person's yes on its card.
                     let found = crate::growth_engine::load_experiments(&ctx.root_data_dir).into_iter().find(|e| e.id == id);
                     let batched = found.as_ref().is_some_and(|e| e.batch_id.is_some());
-                    if batched && found.is_some_and(|e| e.created_by != ctx.person_id) {
+                    if batched && found.as_ref().is_some_and(|e| e.created_by != ctx.person_id) {
                         return Err("that idea test belongs to a colleague".to_string());
                     }
-                    let exp = crate::growth_engine::record_experiment_outcome(
+                    // A batch's number is never the model's: it picks the rows, Ergon does the sum.
+                    let counted = match found.as_ref().filter(|e| e.measure.is_object()) {
+                        Some(e) => {
+                            if args["where"].as_array().is_none_or(|a| a.is_empty()) {
+                                return Err("send \"where\": the filters that pick this idea's rows. Ergon works out the number from them.".to_string());
+                            }
+                            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+                            let picks = crate::measure::like_for_like(&args["where"], &e.measure["baseline_where"]);
+                            let m = crate::measure::measure(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks)?;
+                            crate::measure::agrees(&args["metric_after"], &m)?;
+                            Some((m, picks))
+                        }
+                        None => None,
+                    };
+                    let after = match &counted {
+                        Some((m, _)) => m.value,
+                        None => args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
+                    };
+                    let mut exp = crate::growth_engine::record_experiment_outcome(
                         &ctx.root_data_dir,
                         id,
-                        args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
+                        after,
                         args["verdict"].as_str().unwrap_or("winner"),
                         deliverables,
                         !batched && args["promote_to_playbook"].as_bool().unwrap_or(false),
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
+                    if let Some((m, picks)) = &counted {
+                        crate::growth_engine::note_rows(&ctx.root_data_dir, id, picks, m.rows)?;
+                        exp.measure["rows"] = json!(m.rows);
+                    }
                     json!({ "ok": true, "experiment": exp.to_json() })
                 }
                 "run_experiments" => {
@@ -2727,15 +2778,19 @@ pub fn execute_tool_full(
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                         .unwrap_or_default();
-                    crate::growth_engine::run_batch(
+                    let mut batch = crate::growth_engine::prepare_batch(
                         cfg,
                         ctx,
                         args["goal"].as_str().ok_or("run_experiments needs goal")?,
                         args["metric_name"].as_str().ok_or("run_experiments needs metric_name")?,
-                        args["metric_before"].as_f64().unwrap_or(0.0),
                         ideas,
                         args["budget_usd"].as_f64().unwrap_or(0.0),
-                    )?
+                        &args["measure"],
+                        &args["baseline_where"],
+                        &args["metric_before"],
+                    )?;
+                    batch.thread = args["_thread"].as_str().unwrap_or("").to_string();
+                    crate::growth_engine::run_batch(cfg, ctx, batch)?
                 }
                 "list_playbooks" => {
                     let people = crate::PeopleState::load(cfg);
@@ -2843,7 +2898,11 @@ pub fn execute_tool_full(
                     return Ok("That step already happened when your person said yes, so it was not done again. Go on with the next one; send it again only if they asked for it twice.".to_string());
                 }
                 let out = crate::desktop_control::execute_desktop_action(&ctx.root_data_dir, &ctx.person_id, admin, node_id, &method, args)
-                    .map_err(|e| e.message().to_string())?;
+                    .map_err(|e| match e.message() {
+                        // A slow press can still land: pressing again would enter the row twice.
+                        m if m.contains("timed out") && matches!(action, "click" | "press") => format!("{m}. It may still have happened: read_window and check before pressing again."),
+                        m => m.to_string(),
+                    })?;
                 if let Some(question) = out.result["needs_yes"].as_str() {
                     if crate::desktop_control::was_refused(&answered, chat, &method, args, Some(question)) {
                         return Err(REFUSED.to_string());
@@ -2867,7 +2926,7 @@ pub fn execute_tool_full(
                             serde_json::json!({ "payload": payload }),
                         )
                     });
-                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} This step has NOT happened, and it will happen by itself when they say yes. Do not try another way (another click or a key) and do not ask again: finish now and say in one sentence what is waiting."));
+                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} This step has NOT happened, and it will happen by itself when they say yes, on whatever the window holds then, so change nothing more in that window. Do not try another way (another click or a key) and do not ask again: finish now and say in one sentence what is waiting."));
                 }
                 return Ok(match out.result["screen"].as_str() {
                     Some(screen) => screen.to_string(),
@@ -2977,7 +3036,7 @@ pub fn execute_tool_full(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|s| format!("- {}{}", if s["later"] == true { "Later: " } else { "" }, s["text"].as_str().unwrap_or("")))
+                .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or("")))
                 .collect();
             Ok(format!(
                 "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on their Today list. Checklist they see:\n{}",
@@ -2986,6 +3045,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             ))
         }
+        "map_company" => crate::company_map::request(cfg, &ctx.root_data_dir, &ctx.person_id, args),
         "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), args["_thread"].as_str().unwrap_or("")),
         "manage_box" => {
             let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
@@ -3067,16 +3127,7 @@ pub fn execute_tool_full(
                         && lib_version.is_none_or(|v| s.version > v)
                 });
             if let Some(ov) = overlay {
-                let values: Vec<String> = ov
-                    .params
-                    .iter()
-                    .map(|p| match &args[p.as_str()] {
-                        Value::String(s) => s.clone(),
-                        Value::Number(n) => n.to_string(),
-                        Value::Bool(b) => b.to_string(),
-                        _ => String::new(),
-                    })
-                    .collect();
+                let values = tool_values(&ov.params, args)?;
                 let res = skills::run_library_skill(cfg, &ov.source, &values);
                 match &res {
                     Ok(_) => {
@@ -3114,16 +3165,7 @@ pub fn execute_tool_full(
                     let lib = ctx.library.lock().unwrap();
                     lib.get(name).and_then(|item| {
                         if matches!(item.kind.as_str(), "skill" | "tool") && !item.builtin {
-                            let values: Vec<String> = item
-                                .params
-                                .iter()
-                                .map(|p| match &args[p.as_str()] {
-                                    Value::String(s) => s.clone(),
-                                    Value::Number(n) => n.to_string(),
-                                    Value::Bool(b) => b.to_string(),
-                                    _ => String::new(),
-                                })
-                                .collect();
+                            let values = tool_values(&item.params, args);
                             Some((item.source.clone(), values))
                         } else {
                             None
@@ -3131,7 +3173,7 @@ pub fn execute_tool_full(
                     })
                 };
                 if let Some((source, values)) = runnable {
-                    return skills::run_library_skill(cfg, &source, &values);
+                    return skills::run_library_skill(cfg, &source, &values?);
                 }
             }
             // A coworker's tool from the company library: say how to get it rather than "unknown tool".
@@ -3587,6 +3629,15 @@ pub fn verify_text_citations(workspace_dir: &Path, text: &str) -> CitationReport
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_list_given_to_a_saved_tool_reaches_it_as_names() {
+        let args = serde_json::json!({"files": ["a.xlsx", "b.xlsx"], "n": 2});
+        assert_eq!(super::tool_values(&["files".into(), "n".into()], &args).unwrap(), ["a.xlsx,b.xlsx", "2"]);
+        // Left out is fine; called something else is not.
+        assert_eq!(super::tool_values(&["files".into(), "n".into(), "month".into()], &args).unwrap()[2], "");
+        assert!(super::tool_values(&["slip_files".into()], &args).unwrap_err().contains("slip_files"));
+    }
+
+    #[test]
     fn a_nameless_test_is_named_by_its_place() {
         let tests = super::parse_tool_tests(&serde_json::json!([{"args": ["a.csv"], "expect_output_contains": "x"}])).unwrap();
         assert_eq!(tests[0].name, "test 1");
@@ -3649,4 +3700,25 @@ mod date_math_tests {
         assert_eq!(r, "Monday 2026-12-14 is 1 day before Tuesday 2026-12-15.");
         assert!(date_math(&json!({"from": "soon", "to": "2026-12-14"})).is_err());
     }
+}
+
+/// Whether this call would ask a question that is already open in the same chat: a pending question or checkpoint, or a choice
+/// card asked in the last two minutes that has no answer yet.
+fn question_already_waiting(cfg: &Config, name: &str, args: &Value) -> bool {
+    let asking_card = matches!(args["card"]["kind"].as_str(), Some("QuickChoiceCard" | "PermissionGateCard"));
+    if name == "emit_ui_card" && !asking_card {
+        return false;
+    }
+    let thread = args["_thread"].as_str().unwrap_or("");
+    if thread.is_empty() {
+        return false;
+    }
+    if records::load_decisions(&cfg.data_dir).iter().any(|d| d["status"] == "pending" && d["thread_id"] == thread && matches!(d["kind"].as_str(), Some("question" | "checkpoint"))) {
+        return true;
+    }
+    name != "emit_ui_card"
+        && crate::ui_cards::list_cards_for_thread(&cfg.data_dir, thread).iter().any(|c| {
+            matches!(&c.card, crate::contracts::UiCard::QuickChoiceCard { id, selected_id: None, .. } if !id.starts_with(crate::ui_cards::UNDO_DELETE_PREFIX))
+                && records::now_millis().saturating_sub(c.updated_ms) < 120_000
+        })
 }

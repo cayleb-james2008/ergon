@@ -169,6 +169,15 @@ pub(super) fn try_route_company_work(
                     Err(e) => respond_err(stream, 400, &e),
                 });
             }
+            // "Not now" on a question is not a no: it comes back later, the work stays paused.
+            if action == "later" {
+                let hours: u64 = 4;
+                return Some(if records::snooze_decision(&runtime.cfg.data_dir, &id, records::now_millis() + hours * 3_600_000) {
+                    respond_json(stream, 200, &json!({"ok": true, "snoozed_hours": hours}))
+                } else {
+                    respond_err(stream, 409, "that question is not waiting any more")
+                });
+            }
             if action != "approve" && action != "deny" {
                 return Some(respond_err(stream, 404, "not found"));
             }
@@ -281,6 +290,15 @@ pub(super) fn try_route_company_work(
                         (updated, final_outcome)
                     } else {
                         (decision, outcome)
+                    };
+                    // A named answer reads as that answer: "No, don't send it" is never shown as a plain "Approved".
+                    let outcome = match picked.as_deref() {
+                        Some(c) if action == "approve" && decision["kind"] == "checkpoint" => {
+                            let said = format!("You chose \u{201c}{c}\u{201d}.");
+                            let _ = records::set_decision_outcome(&runtime.cfg.data_dir, &id, &said);
+                            said
+                        }
+                        _ => outcome,
                     };
                     if decision["kind"].as_str() == Some("checkpoint") {
                         if let Some(prun_id) = decision["pipeline_run_id"].as_str().filter(|s| !s.is_empty()) {
@@ -1857,6 +1875,37 @@ pub(super) fn try_route_company_work(
             ) {
                 Ok(exp) => {
                     respond_json(stream, 201, &json!({ "ok": true, "experiment": exp.to_json() }))
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        // Start a batch of idea tests. Ergon works the numbers out from the company's data; the card follows.
+        ("POST", "/api/growth/experiments/run") => {
+            let Ok(parsed) = serde_json::from_slice::<Value>(&req.body) else {
+                return Some(respond_err(stream, 400, "JSON object body is required"));
+            };
+            let cfg = effective_cfg(state, runtime);
+            let ctx = ToolCtx { library: state.library.clone(), root_data_dir: root_cfg.data_dir.clone(), person_id: person.id.clone() };
+            let ideas = parsed["ideas"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            match crate::growth_engine::prepare_batch(
+                &cfg,
+                &ctx,
+                parsed["goal"].as_str().unwrap_or(""),
+                parsed["metric_name"].as_str().unwrap_or(""),
+                ideas,
+                parsed["budget_usd"].as_f64().unwrap_or(0.0),
+                &parsed["measure"],
+                &parsed["baseline_where"],
+                &parsed["metric_before"],
+            ) {
+                Ok(batch) => {
+                    let body = json!({"ok": true, "batch_id": batch.id, "experiment_ids": batch.experiment_ids, "metric_before": batch.metric_before, "baseline_rows": batch.baseline_rows});
+                    std::thread::spawn(move || {
+                        if let Err(e) = crate::growth_engine::run_batch(&cfg, &ctx, batch) {
+                            eprintln!("idea tests did not finish: {e}");
+                        }
+                    });
+                    respond_json(stream, 202, &body)
                 }
                 Err(e) => respond_err(stream, 400, &e),
             }

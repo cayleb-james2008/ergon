@@ -221,7 +221,7 @@ pub fn restore(data_dir: &Path, lib: &mut Library, id: &str) -> Result<(), Strin
     Ok(())
 }
 
-fn add_offer(person: &Person, dir: &Path, mut offer: Value, now: u64) {
+pub(crate) fn add_offer(person: &Person, dir: &Path, mut offer: Value, now: u64) {
     records::with_records_lock(dir, || {
     let mut offers = records::load_offers(dir);
     if offers.iter().any(|o| o["key"] == offer["key"]) {

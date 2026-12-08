@@ -1,5 +1,6 @@
-//! The IT desk's people and data changes: joiner, leaver, restore, and the data-governance three (export one
-//! person's data, erase it for good, set how long chat is kept).
+//! The IT desk's people, data and PC changes: joiner, leaver, restore, the data-governance three (export one
+//! person's data, erase it for good, set how long chat, mail copies or files are kept), and patch (install the updates
+//! waiting on company PCs).
 //!
 //! An administrator's agent asks for a change. Ergon freezes a
 //! plain checklist of exactly what will happen and parks it as one approval. Approving runs
@@ -11,14 +12,15 @@
 use crate::auth::{AuthStore, AuthUser, Role};
 use crate::desk::mail;
 use crate::library::{self, Library};
-use crate::retention;
+use crate::erasure::{self, Who};
+use crate::retention::{self, Kind};
 use crate::records::{self, now_millis};
 use crate::tools::atomic_write_bytes_with_mode;
 use crate::{backup, plugin_cloud, secret_store, Config, PeopleState, Person};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::RwLock;
 
 /// The decision kind these approvals use.
 pub const KIND: &str = "it_change";
@@ -32,8 +34,6 @@ const MAX_COPY_BYTES: u64 = 512 * 1024 * 1024;
 const PROVIDERS: [&str; 2] = ["microsoft", "google"];
 /// Vault entries a person can hold: outside logins, app keys, cloud sign-ins, a personal AI key.
 const VAULT_PREFIXES: [&str; 4] = ["connector:", "plugin:", "plugin_oauth:", "person_model:"];
-
-static LOCK: Mutex<()> = Mutex::new(());
 
 pub struct Ctx<'a> {
     pub root: &'a Config,
@@ -134,7 +134,11 @@ fn own_folder(ctx: &Ctx, user: &AuthUser) -> Result<(Person, Config), String> {
 
 /// Whether a mail directory entry is this person's.
 fn is_entry_of(e: &Value, user: &AuthUser) -> bool {
-    e["id"] == user.person_id.as_str() || e["email"].as_str().is_some_and(|m| user.email.as_deref() == Some(&m.to_ascii_lowercase()))
+    entry_of(e, &user.person_id, user.email.as_deref())
+}
+
+fn entry_of(e: &Value, person_id: &str, email: Option<&str>) -> bool {
+    e["id"] == person_id || e["email"].as_str().is_some_and(|m| email == Some(&m.to_ascii_lowercase()))
 }
 
 fn find_user(ctx: &Ctx, who: &str) -> Result<AuthUser, String> {
@@ -142,15 +146,19 @@ fn find_user(ctx: &Ctx, who: &str) -> Result<AuthUser, String> {
     if w.is_empty() {
         return Err("say who".to_string());
     }
-    let hits: Vec<AuthUser> = ctx
-        .auth
-        .list_users()
-        .into_iter()
-        .filter(|u| u.id == who.trim() || u.username == w || u.email.as_deref() == Some(w.as_str()) || u.display_name.to_ascii_lowercase() == w)
+    let users = ctx.auth.list_users();
+    let mut hits: Vec<AuthUser> = users
+        .iter()
+        .filter(|u| u.id == who.trim() || u.person_id.to_ascii_lowercase() == w || u.username == w || u.email.as_deref() == Some(w.as_str()) || u.display_name.to_ascii_lowercase() == w)
+        .cloned()
         .collect();
+    if hits.is_empty() {
+        // "Sam" is enough when only one Sam has an account here.
+        hits = users.into_iter().filter(|u| first_name(&u.display_name).eq_ignore_ascii_case(&w)).collect();
+    }
     match hits.len() {
         1 => Ok(hits[0].clone()),
-        0 => Err(format!("no one called '{}' has an account here", who.trim())),
+        0 => Err(format!("no one called '{}' has an account here: use their email address or full name", who.trim())),
         _ => Err(format!("more than one person matches '{}': use their email", who.trim())),
     }
 }
@@ -224,14 +232,14 @@ fn save_changes(root: &Config, items: &[Value]) -> Result<(), String> {
 }
 
 fn record(root: &Config, entry: Value) -> Result<(), String> {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(log_path(root));
     let mut items = changes(root);
     items.push(entry);
     save_changes(root, &items)
 }
 
 fn update_record(root: &Config, id: &str, f: impl FnOnce(&mut Value)) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(log_path(root));
     let mut items = changes(root);
     if let Some(e) = items.iter_mut().find(|e| e["id"] == id) {
         f(e);
@@ -246,7 +254,7 @@ fn open_leaver(root: &Config, user_id: &str) -> Option<Value> {
 
 /// Earlier records keep what was needed to bring a leaver back (name, mail entry); erasing the person clears it.
 fn scrub_snapshots(root: &Config, user_id: &str) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(log_path(root));
     let mut items = changes(root);
     for e in items.iter_mut().filter(|e| e["user_id"] == user_id) {
         e["snapshot"] = json!({});
@@ -288,15 +296,29 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             Ok(json!({"kind": kind, "user_id": user.id, "requested_by": requester}))
         }
         "retention" => {
-            let days = input["days"].as_u64().ok_or("retention needs days: how many days of chat to keep, or 0 to keep everything")?;
+            let of = Kind::parse(&text(input, "of")).ok_or("retention covers chat, mail or files: say which with \"of\"")?;
+            let days = input["days"].as_u64().ok_or_else(|| format!("retention needs days: how many days of {} to keep, or 0 to keep everything", of.word()))?;
             if days != 0 && days < MIN_RETENTION_DAYS {
-                return Err(format!("chat must be kept at least {MIN_RETENTION_DAYS} days (or 0 to keep everything)"));
+                return Err(format!("{} must be kept at least {MIN_RETENTION_DAYS} days (or 0 to keep everything)", of.word()));
             }
-            Ok(json!({"kind": "retention", "days": days.min(MAX_RETENTION_DAYS), "requested_by": requester}))
+            Ok(json!({"kind": "retention", "of": of.word(), "days": days.min(MAX_RETENTION_DAYS), "requested_by": requester}))
+        }
+        "provider" => {
+            let url = ctx.root.model_base_url.trim().to_string();
+            if url.is_empty() || crate::is_loopback_url(&url) {
+                return Err("Ergon is not sending work to an outside AI service, so there is nothing to confirm".to_string());
+            }
+            Ok(json!({"kind": "provider", "url": url, "requested_by": requester}))
+        }
+        "patch" => {
+            let people: Vec<(String, String)> = ctx.people.read().unwrap_or_else(|p| p.into_inner()).people.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+            let pcs = crate::pc_inventory::resolve(&ctx.root.data_dir, &text(input, "pc"), &people)?;
+            let when = if text(input, "when") == "now" { "now" } else { "tonight" };
+            Ok(json!({"kind": "patch", "pcs": pcs, "when": when, "requested_by": requester}))
         }
         "sign_in" => crate::company_sign_in::canonical(requester, input),
         "update" => Ok(json!({"kind": "update", "requested_by": requester})),
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, update or sign_in, not '{other}'")),
+        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, provider, patch, update or sign_in, not '{other}'")),
     }
 }
 
@@ -311,6 +333,8 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         "export" => plan_export(ctx, p),
         "erase" => plan_erase(ctx, p),
         "retention" => plan_retention(ctx, p),
+        "patch" => patch_plan(ctx.root, p),
+        "provider" => plan_provider(ctx, p),
         "sign_in" => {
             let s = crate::company_sign_in::plan(ctx.auth, p)?;
             let steps = s.lines.into_iter().map(|(id, text, later)| Step { id, text, later }).collect();
@@ -489,13 +513,42 @@ fn plan_export(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     })
 }
 
+/// Where backups of this box sit: the local folder, a folder copy offsite, and the one pre-restore snapshots go to.
+fn backup_dirs(root: &Config) -> Vec<PathBuf> {
+    let cfg = backup::load_backup_config(&root.data_dir);
+    let mut dirs = vec![cfg.effective_local_dir(&root.data_dir), root.data_dir.join("backups")];
+    if let Some(f) = Some(&cfg.offsite).filter(|o| o.kind == "folder").and_then(|o| o.folder_path.as_deref()).map(str::trim).filter(|f| !f.is_empty()) {
+        dirs.push(PathBuf::from(f));
+    }
+    dirs.dedup();
+    dirs
+}
+
+/// How many backups still hold this person's folder.
+fn backups_holding(root: &Config, person_id: &str) -> usize {
+    backup_dirs(root).iter().map(|d| backup::backups_holding(d, &format!("people/{person_id}/")).len()).sum()
+}
+
+/// The start of the name every export of this person's data carries.
+pub(crate) fn export_prefix(name: &str) -> String {
+    format!("{} data ", flat(name, 60).replace(['/', '\\'], "-"))
+}
+
+/// Exports made of this person, in whichever administrator's files they landed.
+fn exports_of(ctx: &Ctx, name: &str) -> Vec<PathBuf> {
+    let prefix = export_prefix(name);
+    let people = ctx.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
+    let named = |f: &PathBuf| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".zip"));
+    people.iter().flat_map(|p| std::fs::read_dir(ctx.root.person_config(p).workspace_dir.join("Data exports")).into_iter().flatten().flatten().map(|e| e.path()).filter(named).collect::<Vec<_>>()).collect()
+}
+
 fn plan_erase(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let user = find_user(ctx, &text(p, "user_id"))?;
     let name = user.display_name.clone();
     if !user.disabled {
-        return Err(format!("{name} can still sign in: shut them down as a leaver first, then erase their data"));
+        return Err(format!("{name} can still sign in, so nothing is erased. Ask your person whether {name} has left and who takes over their work: only on their yes does a leaver change come first, then the erase"));
     }
-    let (_, cfg) = own_folder(ctx, &user)?;
+    let (person, cfg) = own_folder(ctx, &user)?;
     let (files, _) = people_files(&cfg.data_dir);
     let window = open_leaver(ctx.root, &user.id).filter(|c| now_millis() <= c["undo_until_ms"].as_u64().unwrap_or(0));
     let ends = window.map(|c| format!(". This also ends the window to bring {name} back (it ran to {})", date(c["undo_until_ms"].as_u64().unwrap_or(0)))).unwrap_or_default();
@@ -503,35 +556,80 @@ fn plan_erase(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     if mail::directory(ctx.root).iter().any(|e| is_entry_of(e, &user)) {
         steps.push(Step { id: "directory", text: format!("Take {name} out of the mail directory"), later: false });
     }
-    steps.push(Step { id: "log", text: format!("Clear {name}'s details from earlier change records. A line saying this erasure happened stays"), later: false });
+    steps.push(Step { id: "shared", text: format!("Replace {name}'s name, email address and ID in the shared company records (notes, mail log, files list, spaces, earlier change records) with \"a former team member\". What those notes and files say stays. A line saying this erasure happened stays in the change record with {name}'s name, and so does a short note of who was erased, kept outside the backups so a restored one cannot bring them back"), later: false });
+    let exports = exports_of(ctx, &name).len();
+    if exports > 0 {
+        steps.push(Step { id: "exports", text: format!("Delete the {exports} export{} of {name}'s data in Data exports folders. Hand them over first if anyone still needs them", plural(exports)), later: false });
+    }
     steps.push(Step { id: "account", text: format!("Delete {name}'s account, so the email address can be used again"), later: false });
-    steps.push(Step { id: "shared", text: format!("Files already copied to a colleague, mail already handed on, and anything {name} added to shared company records or notes stay: Ergon does not guess which are theirs. Anything held in Microsoft, Google or other apps is not touched"), later: true });
-    steps.extend(backups_step(ctx, &format!("{name}'s data")));
+    let held = backups_holding(ctx.root, &person.id);
+    if held > 0 {
+        steps.push(Step { id: "backups", text: format!("Take {name}'s files, name and email address out of the {held} earlier backup{} that {} them. The backups stay, so every restore point is kept", plural(held), if held == 1 { "holds" } else { "hold" }), later: false });
+    }
+    if backup::load_backup_config(&ctx.root.data_dir).offsite.kind == "s3" {
+        steps.push(Step { id: "offsite", text: format!("Backups in your S3 bucket are out of Ergon's reach: delete the ones that hold {name}'s data there, or set the bucket to expire old backups"), later: true });
+    }
+    steps.push(Step { id: "stays", text: format!("Files already copied to a colleague (the handover copy too) and mail already handed on stay. Anything held in Microsoft, Google or other apps is not touched, and imported company data tables are not changed. {name}'s first name alone is not searched for in notes"), later: true });
     Ok(Plan { title: "Erase a person's data for good?".to_string(), summary: format!("Erase {name}'s data and account"), yes: "Erase for good".to_string(), hold: true, steps })
 }
 
+/// The administrator's word that the AI provider's no-training setting is on: Box Health stays amber until then.
+fn plan_provider(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
+    let (url, host) = (text(p, "url"), crate::watch::provider_host(&text(p, "url")));
+    if crate::watch::provider_confirmed(&ctx.root.data_dir, &url, now_millis()) {
+        return Err(format!("data training at {host} is already confirmed off"));
+    }
+    Ok(Plan {
+        title: format!("Is data training off at {host}?"),
+        summary: format!("Record that data training is off at {host}"),
+        yes: "Yes, it is off".to_string(),
+        hold: false,
+        steps: vec![Step { id: "confirm", text: format!("Record that you turned off data training (and request logging, where {host} has it) in your {host} account. Ergon cannot see {host}'s settings, so this is your word. Box Health stays amber until then, and asks again in a year or if the AI service changes"), later: false }],
+    })
+}
+
 fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
+    let of = Kind::parse(&text(p, "of")).ok_or("retention covers chat, mail or files")?;
     let days = p["days"].as_u64().unwrap_or(0);
-    if retention::chat_days(ctx.root) == Some(days).filter(|d| *d > 0) {
-        return Err(if days == 0 { "chat is already kept for good".to_string() } else { format!("chat is already kept for {}", span(days)) });
+    let (what, noun) = (of.word(), match of { Kind::Chat => "chat", Kind::Mail => "mail copies", Kind::Files => "files" });
+    if retention::days(ctx.root, of) == Some(days).filter(|d| *d > 0) {
+        return Err(if days == 0 { format!("{what} is already kept for good") } else { format!("{what} is already kept for {}", span(days)) });
     }
     if days == 0 {
         return Ok(Plan {
-            title: "Keep all chat?".to_string(),
-            summary: "Stop deleting old chat".to_string(),
+            title: format!("Keep all {what}?"),
+            summary: format!("Stop deleting old {what}"),
             yes: "Keep everything".to_string(),
             hold: false,
-            steps: vec![Step { id: "rule", text: "Stop deleting old chat, so everyone's chat is kept again. Chat already deleted stays deleted".to_string(), later: false }],
+            steps: vec![Step { id: "rule", text: format!("Stop deleting old {noun}, so they are kept again. What was already deleted stays deleted"), later: false }],
         });
     }
     let people = ctx.people.read().unwrap_or_else(|e| e.into_inner()).people.clone();
-    let n = retention::sweep(ctx.root, &people, &HashMap::new(), days, true);
-    let mut steps = vec![
-        Step { id: "rule", text: format!("Delete chat older than {} for everyone, once an hour from now on. Right now that is {n} message{}. This cannot be undone", span(days), plural(n)), later: false },
-        Step { id: "memory", text: "What the agents learned from those chats (memory), files and company records stay".to_string(), later: true },
-    ];
-    steps.extend(backups_step(ctx, "the old chat"));
-    Ok(Plan { title: "Delete old chat?".to_string(), summary: format!("Keep chat for {}, then delete it", span(days)), yes: "Delete old chat".to_string(), hold: true, steps })
+    let n = retention::sweep(ctx.root, &people, &HashMap::new(), of, days, true);
+    let (rule, later) = match of {
+        Kind::Chat => (format!("Delete chat older than {} for everyone, once an hour from now on. Right now that is {n} message{}. This cannot be undone", span(days), plural(n)), "What the agents learned from those chats (memory), files and company records stay"),
+        Kind::Mail => (format!("Delete the company's mail copies older than {} (the routed mail log, and the customer email text saved on estimate cases), once an hour from now on. Right now that is {n} of them. This cannot be undone", span(days)), "Mail in people's own mailboxes (Outlook, Gmail and so on), mail already imported as data, and what the agents learned from mail stay"),
+        Kind::Files => (format!("Delete files nobody has changed in {}, from everyone's workspace and the company files, with their older copies, once an hour from now on. Right now that is {n} file{}. This cannot be undone", span(days), plural(n)), "Hidden app files, chat, mail copies, imported data tables and what the agents learned stay"),
+    };
+    let mut steps = vec![Step { id: "rule", text: rule, later: false }, Step { id: "memory", text: later.to_string(), later: true }];
+    steps.extend(backups_step(ctx, &format!("the old {noun}")));
+    Ok(Plan { title: format!("Delete old {what}?"), summary: format!("Keep {what} for {}, then delete it", span(days)), yes: format!("Delete old {what}"), hold: true, steps })
+}
+
+fn patch_plan(root: &Config, p: &Value) -> Result<Plan, String> {
+    let o = crate::pc_inventory::describe(&root.data_dir, p)?;
+    Ok(Plan { title: o.title, summary: o.summary, yes: o.yes, hold: false, steps: o.steps.into_iter().map(|(id, text, later)| Step { id, text, later }).collect() })
+}
+
+/// The IT desk's own offer to install what is waiting on the PCs that are behind: one card, unless it is already waiting or was just turned down.
+/// Returns the card's summary when one was posted.
+pub fn propose_patch(root: &Config, dir: &Path, payload: &Value, now: u64) -> Option<String> {
+    let plan = patch_plan(root, payload).ok()?;
+    if crate::pc_inventory::already_offered(&records::load_decisions(dir), &payload["pcs"], now) {
+        return None;
+    }
+    records::add_decision_with(dir, KIND, &plan.summary, None, "", json!({"payload": payload, "steps": plan.steps_json(), "title": plan.title, "yes": plan.yes, "hold": plan.hold}));
+    Some(plan.summary)
 }
 
 /// "Update Ergon": the newest version is tried on a copy of the company's recent work, then installed or held back.
@@ -666,6 +764,8 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "export" => apply_export(ctx, approver_person_id, payload, &plan, base),
         "erase" => apply_erase(ctx, payload, &plan, base),
         "retention" => apply_retention(ctx, payload, &plan, base),
+        "patch" => apply_patch(ctx, payload, &plan, base),
+        "provider" => apply_provider(ctx, approver_person_id, payload, &plan, base),
         "sign_in" => crate::company_sign_in::apply(ctx.auth, ctx.root, payload).and_then(|m| finish(ctx, base, &plan, vec![("turn_on", Ok(m))], json!({}))),
         "update" => apply_update(ctx, &plan, base),
         _ => Err("unknown change".to_string()),
@@ -878,13 +978,49 @@ fn apply_export(ctx: &Ctx, approver: &str, p: &Value, plan: &Plan, entry: Value)
     let (_, cfg) = own_folder(ctx, &user)?;
     let mine = ctx.root.person_config(&person_by_id(ctx, approver).ok_or("the approver has no workspace on this box")?);
     let folder = mine.workspace_dir.join("Data exports");
-    let file = format!("{} data {}.zip", flat(&user.display_name, 60).replace(['/', '\\'], "-"), date(now_millis()));
+    let file = format!("{}{}.zip", export_prefix(&user.display_name), date(now_millis()));
     let made = std::fs::create_dir_all(&folder).map_err(|e| e.to_string()).and_then(|_| {
         // The vault is left out, and so is the folder the zip lands in when someone exports themselves.
         backup::build_backup_archive(&cfg.data_dir, &[secret_store::vault_path(&cfg.data_dir), folder.clone()], &folder.join(&file))
     });
     let done: Done = vec![("zip", made.map(|b| format!("Saved {} file{} ({} KB) as \"Data exports/{file}\" in your files", b.manifest.file_count, plural(b.manifest.file_count), b.zip_len / 1024)))];
     finish(ctx, entry, plan, done, json!({"user_id": user.id, "name": user.display_name}))
+}
+
+/// The account is gone: the person leaves the people list too.
+fn drop_person(root: &Config, people: &RwLock<PeopleState>, person_id: &str) {
+    let mut ps = people.write().unwrap_or_else(|e| e.into_inner());
+    ps.people.retain(|x| x.id != person_id);
+    if ps.active == person_id {
+        ps.active = ps.people.first().map(|x| x.id.clone()).unwrap_or_default();
+    }
+    ps.save(root);
+}
+
+fn leave_directory(root: &Config, gone: impl Fn(&Value) -> bool) -> Result<(), String> {
+    let mut dir = mail::directory(root);
+    dir.retain(|e| !gone(e));
+    mail::set_directory(root, &Value::Array(dir))
+}
+
+/// Every earlier backup that holds the person is rewritten without them, so the restore points stay. Any that cannot
+/// be rewritten are named: they still hold the person.
+fn clean_backups(ctx: &Ctx, who: &Who, alias: &str, name: &str) -> Result<String, String> {
+    let prefix = format!("people/{}/", who.person_id);
+    let (mut cleaned, mut failed) = (0, Vec::new());
+    for dir in backup_dirs(ctx.root) {
+        for b in backup::backups_holding(&dir, &prefix) {
+            match backup::rewrite_backup(&b.path, &|rel, bytes| erasure::clean_member(rel, bytes, who, alias)) {
+                Ok(()) => cleaned += 1,
+                Err(e) => failed.push(format!("{} ({e})", b.name)),
+            }
+        }
+    }
+    if failed.is_empty() {
+        Ok(format!("Took {name} out of {cleaned} earlier backup{}; they stay as restore points", plural(cleaned)))
+    } else {
+        Err(format!("took {name} out of {cleaned} earlier backup{} but not out of {}; those still hold them", plural(cleaned), failed.join("; ")))
+    }
 }
 
 fn apply_erase(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
@@ -895,6 +1031,10 @@ fn apply_erase(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String
         return Err(format!("{}'s folder is not where Ergon expects it", user.display_name));
     }
     let name = user.display_name.clone();
+    let who = Who::of(&user);
+    let has = |id: &str| plan.steps.iter().any(|s| s.id == id);
+    // Written down before anything goes, so a restore of an older backup cleans them out again even if this stops half way.
+    erasure::note(&ctx.root.data_dir, &who)?;
     let (files, _) = people_files(&cfg.data_dir);
     let mut done: Done = vec![(
         "data",
@@ -906,41 +1046,74 @@ fn apply_erase(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String
     )];
     // If their files could not all go, the account stays so the erase can be asked for again.
     if done[0].1.is_ok() {
-        if plan.steps.iter().any(|s| s.id == "directory") {
-            done.push((
-                "directory",
-                (|| {
-                    let mut dir = mail::directory(ctx.root);
-                    dir.retain(|e| !is_entry_of(e, &user));
-                    mail::set_directory(ctx.root, &Value::Array(dir))?;
-                    Ok(format!("Took {name} out of the mail directory"))
-                })(),
-            ));
+        if has("directory") {
+            done.push(("directory", leave_directory(ctx.root, |e| is_entry_of(e, &user)).map(|_| format!("Took {name} out of the mail directory"))));
         }
         scrub_snapshots(ctx.root, &user.id);
-        done.push(("log", Ok(format!("Cleared {name}'s details from earlier change records"))));
+        let alias = erasure::alias();
+        let changed = erasure::scrub_shared(&ctx.root.data_dir, &who, &alias);
+        done.push(("shared", Ok(format!("Replaced {name} in {changed} shared record file{}", plural(changed)))));
+        if has("exports") {
+            let exports = exports_of(ctx, &name);
+            let gone = exports.iter().filter(|f| std::fs::remove_file(f).is_ok()).count();
+            done.push(("exports", if gone == exports.len() { Ok(format!("Deleted {gone} export{} of {name}'s data", plural(gone))) } else { Err(format!("deleted {gone} of {} exports", exports.len())) }));
+        }
         done.push((
             "account",
             ctx.auth.delete_user(&user.id).map_err(|(_, e)| e).map(|_| {
-                let mut ps = ctx.people.write().unwrap_or_else(|e| e.into_inner());
-                ps.people.retain(|x| x.id != person.id);
-                if ps.active == person.id {
-                    ps.active = ps.people.first().map(|x| x.id.clone()).unwrap_or_default();
-                }
-                ps.save(ctx.root);
+                drop_person(ctx.root, ctx.people, &person.id);
                 format!("Deleted {name}'s account")
             }),
         ));
+        if has("backups") {
+            done.push(("backups", clean_backups(ctx, &who, &alias, &name)));
+        }
     }
     finish(ctx, entry, plan, done, json!({"user_id": user.id, "name": name}))
 }
 
+/// After a backup is restored: everyone erased since it was taken is removed from it again (folder, account, mail
+/// directory entry, shared records). The note of who was erased survives a restore, the backup does not hold it.
+pub fn replay_erasures(data_dir: &Path) -> usize {
+    let tombs = erasure::noted(data_dir);
+    if tombs.is_empty() {
+        return 0;
+    }
+    let root = Config { data_dir: data_dir.to_path_buf(), workspace_dir: data_dir.join("workspace"), memory_path: data_dir.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
+    let auth = AuthStore::load(data_dir);
+    let people = RwLock::new(PeopleState::load(&root));
+    for w in &tombs {
+        if crate::valid_person_id(&w.person_id) && w.person_id != "default" {
+            let _ = std::fs::remove_dir_all(data_dir.join("people").join(&w.person_id));
+        }
+        let _ = leave_directory(&root, |e| entry_of(e, &w.person_id, Some(w.email.as_str()).filter(|m| !m.is_empty())));
+        scrub_snapshots(&root, &w.user_id);
+        erasure::scrub_shared(data_dir, w, &erasure::alias());
+        let _ = auth.delete_user(&w.user_id);
+        drop_person(&root, &people, &w.person_id);
+    }
+    tombs.len()
+}
+
+fn apply_provider(ctx: &Ctx, approver: &str, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    let (url, by) = (text(p, "url"), person_by_id(ctx, approver).map(|x| x.name).unwrap_or_else(|| "an administrator".to_string()));
+    let host = crate::watch::provider_host(&url);
+    let done = crate::watch::confirm_provider_no_training(&ctx.root.data_dir, &url, &by, now_millis()).map(|_| format!("Recorded that {host} is set not to train on or keep what Ergon sends it"));
+    finish(ctx, entry, plan, vec![("confirm", done)], json!({"url": url}))
+}
+
 fn apply_retention(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    let of = Kind::parse(&text(p, "of")).ok_or("retention covers chat, mail or files")?;
     let days = p["days"].as_u64().unwrap_or(0);
-    let rule = retention::set_chat_days(ctx.root, Some(days).filter(|d| *d > 0)).map(|_| {
-        if days == 0 { "Chat is kept again".to_string() } else { format!("Chat older than {} is deleted from now on, within the hour and then once an hour", span(days)) }
+    let rule = retention::set_days(ctx.root, of, Some(days).filter(|d| *d > 0)).map(|_| {
+        if days == 0 { format!("{} is kept again", of.word()) } else { format!("{} older than {} is deleted from now on, within the hour and then once an hour", of.word(), span(days)) }
     });
-    finish(ctx, entry, plan, vec![("rule", rule)], json!({"days": days}))
+    finish(ctx, entry, plan, vec![("rule", rule)], json!({"of": of.word(), "days": days}))
+}
+
+fn apply_patch(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    let queued = crate::pc_inventory::queue(&ctx.root.data_dir, p, &text(&entry, "decided_by"));
+    finish(ctx, entry, plan, vec![("updates", queued)], json!({"when": p["when"], "pcs": p["pcs"]}))
 }
 
 pub fn status(ctx: &Ctx) -> Value {

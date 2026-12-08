@@ -30,7 +30,7 @@ pub fn set_directory(root: &Config, employees: &Value) -> Result<(), String> {
 
 /// Set what one person handles: their area and the words that mark mail as theirs.
 pub fn set_handles(root: &Config, id: &str, area: &str, duties: &str) -> Result<Value, String> {
-    with_lock(|| {
+    with_lock(root, || {
         let mut dir = directory(root);
         let e = dir.iter_mut().find(|e| s(e, "id") == id).ok_or("that person is not in the company mail directory yet")?;
         e["area"] = json!(area.trim());
@@ -79,6 +79,25 @@ fn score(emp: &Value, subject: &str, body: &str, is_recipient: bool) -> (i64, Ve
     (total, matched)
 }
 
+/// The number after the highest one used, so an id is never handed out twice once old entries are deleted.
+fn next_id(log: &[Value]) -> u64 {
+    log.iter().filter_map(|e| s(e, "id").strip_prefix("M-")?.parse::<u64>().ok()).max().unwrap_or(0) + 1
+}
+
+/// Deletes routed-mail copies older than `cutoff_ms` (or with `dry`, only counts them).
+pub fn expire(root: &Config, cutoff_ms: u64, dry: bool) -> usize {
+    with_lock(root, || {
+        let log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
+        let old = |e: &Value| e["ts"].as_u64().is_some_and(|t| t > 0 && t < cutoff_ms);
+        let gone = log.iter().filter(|e| old(e)).count();
+        let kept: Vec<Value> = log.into_iter().filter(|e| !old(e)).collect();
+        if gone > 0 && !dry && write(&log_path(root), &json!(kept)).is_err() {
+            return 0;
+        }
+        gone
+    })
+}
+
 /// Decide who owns `mail` and record it in the shared log. `hops` > 0 means the
 /// message was already routed once and stays where it is (no ping-pong).
 pub fn route(root: &Config, mail: &Mail, hops: i64) -> Result<Value, String> {
@@ -115,10 +134,10 @@ pub fn route(root: &Config, mail: &Mail, hops: i64) -> Result<Value, String> {
         .take(2)
         .map(|(e, _, _)| s(e, "id").to_string())
         .collect();
-    with_lock(|| {
+    with_lock(root, || {
         let mut log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
         let e = json!({
-            "id": format!("M-{:04}", log.len() + 1), "ts": records::now_millis(),
+            "id": format!("M-{:04}", next_id(&log)), "ts": records::now_millis(),
             "from": mail.from, "to": mail.to, "subject": mail.subject, "body": mail.body,
             "recipient": rid, "owner": owner_id, "action": action, "reason": reason,
             "matched": matched, "fyi": fyi, "unsure": unsure, "hops": if action == "routed" { hops + 1 } else { hops },
@@ -131,7 +150,7 @@ pub fn route(root: &Config, mail: &Mail, hops: i64) -> Result<Value, String> {
 
 /// Hand every message `from` owns to `to`, remembering where it came from. Returns the ids moved.
 pub fn reassign_owner(root: &Config, from: &str, to: &str) -> Result<Vec<String>, String> {
-    with_lock(|| {
+    with_lock(root, || {
         let mut log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
         let mut moved = Vec::new();
         for e in log.iter_mut().filter(|e| s(e, "owner") == from) {
@@ -148,7 +167,7 @@ pub fn reassign_owner(root: &Config, from: &str, to: &str) -> Result<Vec<String>
 
 /// Undo `reassign_owner` for the messages that are still where it put them.
 pub fn restore_owner(root: &Config, ids: &[String], from: &str, to: &str) -> Result<usize, String> {
-    with_lock(|| {
+    with_lock(root, || {
         let mut log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
         let mut back = 0;
         for e in log.iter_mut().filter(|e| ids.iter().any(|i| i == s(e, "id")) && s(e, "owner") == to && s(e, "previous_owner") == from) {
@@ -191,4 +210,15 @@ pub fn seed_demo(root: &Config) -> Result<(), String> {
         {"id": "marcus-bell", "name": "Marcus Bell", "role": "Warehouse Lead", "email": "marcus@demo-furnishings.example", "area": "Receiving and warehouse", "duties": ["freight", "pallet", "pallets", "shipment", "receiving", "damaged", "bill of lading", "dock", "warehouse"]},
         {"id": "lena-ortiz", "name": "Lena Ortiz", "role": "Billing", "email": "lena@demo-furnishings.example", "area": "Invoices and payments", "duties": ["invoice", "payment", "remittance", "purchase order", "w-9", "net 30", "past due", "billing"]}
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_id_never_repeats_one_after_old_entries_are_deleted() {
+        assert_eq!(next_id(&[]), 1);
+        assert_eq!(next_id(&[json!({"id": "M-0002"}), json!({"id": "M-0007"}), json!({"id": "odd"})]), 8, "the entries before it were deleted, the count is not the id");
+    }
 }

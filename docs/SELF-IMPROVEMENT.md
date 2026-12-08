@@ -33,7 +33,7 @@ Each layer has one **thing that changes**, one **signal that scores it**, and on
 | 3 | **Company memory** | Which notes and precedents the agents see | Whether answers cite them and people accept the answer | Notes are edited, not overwritten; history kept | **Built, partly proven** (shared memory and precedents exist; learning which notes help is not built) |
 | 4 | **Prompts** (the wording behind standing duties such as follow-up drafts) | A named prompt, as a versioned override | Replay on recorded cases (checks plus length and tone limits); live approval rate | One-step undo to the exact earlier text | **Built, proven with a scripted model.** The follow-up drafts read the live wording when a model is set up; without one they use a fixed template, so the wording only matters with a model. Not shown with a real model |
 | 5 | **Connectors** (how Ergon talks to Outlook, mail, calendar) | Failure handling and retry settings; new connection recipes | Error and slow-task signals; self-heal log | Settings revert; recipes need an admin | **Built, partly proven** (`src/self_heal.rs` classifies and recovers; settings proposals reuse the queue). Recipe learning is design only |
-| 6 | **The Ergon app and its screens** | The product itself: code, copy, screens | Friction reports, repeated retries, support requests | A revert commit, made by itself when the real-model check fails; on a box, the update system's swap-back | **Built, partly proven.** A small fix is written, tested, merged and released by the maintainer with no person (see "The maintainer" below); anything large waits for an administrator |
+| 6 | **The Ergon app and its screens** | The product itself: code, copy, screens | Friction reports, repeated retries, support requests | A revert commit, made by itself when the update trial holds the merged fix; on a box, the update system's swap-back | **Built, partly proven.** A small fix is written, tested, merged and released by the maintainer with no person (see "The maintainer" below); anything large waits for an administrator |
 | 7 | **The deploy and update system** | Update timing, health checks, swap-back | Update outcomes, restore tests, and (new) the company's own last tasks replayed on the new build | Swap-back to the previous build; a build that makes recent work worse is held back before it installs | **Built, proven with a stand-in AI** (see "A new version is tried on the company's own work first"). Learning update timing itself is still design only |
 | 8 | **Across companies** | Shared, anonymous patterns ("this wording works better for follow-ups") | Replay on the receiving company's own cases | The receiving company's admin declines or undoes | **Built, partly proven.** Export strips private detail and is tested for leaks. There is no second company, so the receiving side has only been exercised against a stand-in |
 
@@ -71,7 +71,7 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 | **Error, slow or failed task** | Task and connector logs, self-heal log | Where it breaks or crawls | **Built.** Tool failures and steps over fifteen seconds are recorded by tool name, never input (in the agent loop; no test of its own yet). Cards left a week count as abandoned |
 | **Friction and bug reports** | An agent notices something wrong with Ergon itself and says so | Product problems we would not otherwise see | **Built.** The agent tool `suggest_improvement` and `POST /api/improve/proposals` (`tests/improve_signals.rs`, `tests/improve_routes.rs`) |
 | **Support requests** | The support tickets people file | What hurts enough to ask for help | **Built.** Each new help request is a signal by category; an accepted change request opens a ticket (`tests/improve_routes.rs`) |
-| **Time saved** | Tasks finished that used to be manual, valued at a rate the company sets | The "is it worth it" number | **Partly built, modeled.** Accepted through the signal route; nothing records it by itself yet. The minutes per task are an assumption each company edits; the report labels the figure "modeled" |
+| **Time saved** | When Ergon learns a task it asks once how long it takes by hand. Every later finished run of that tool is clocked, and so is the time the person spends on the approval cards it raises | The "is it worth it" number | **Built, measured.** `improve::measured`: a run saved the by-hand minutes less the clocked run and its card time (a card left open counts at most two minutes, a card the person turned down counts the run as saved nothing). The by-hand time is what the person said, so the figure is only as good as that answer. The older signal route is still there and still labelled modeled |
 
 ## How a proposal travels
 
@@ -128,14 +128,14 @@ An accepted small change request is handed on as one issue labelled `ergon-fix` 
 3. **Write.** An agent (DeepSeek V4.1 Flash on the company's AI key, using the model's own tool calls) searches, reads, edits, compiles and runs tests. It has no shell. Its cargo runs with a clean environment and the key is held in memory only, so nothing it compiles or runs can read a key or the token. The tools refuse files for approvals, sign-in, backups, updates, audit, security and this loop, and anything outside `src/` and `tests/`. It must add a test.
 4. **Guard.** The finished diff is checked again: at most 6 files and 150 lines, no existing assert removed or changed, no new process, socket or `unsafe` code, a new test present.
 5. **Test.** The repository's whole CI (clippy, every test, the browser checks, the Windows builds) runs on the branch. A check that fails gets one more go, so a flaky screen test does not stop a good fix; a real break fails again, and the issue says when it passed on the second try.
-6. **Merge, then check.** The branch is squashed onto the main line as Cayleb's own commit with an `Ergon-Fix:` line, and the six everyday tasks of the nightly real-model check run on exactly that commit. A bad run is repeated once, so a busy AI service does not undo a good fix.
-7. **Release or take it back.** Green: the version is raised, the CHANGELOG gets its entry, and `release.yml` is started, so every box's updater offers it. Red twice: the merge is reverted, nothing is released, the issue says why.
+6. **Merge, then judge.** The branch is squashed onto the main line as Cayleb's own commit with an `Ergon-Fix:` line. Then the merged code is judged by the same update trial every box runs before it installs a version (below, "A new version is tried on the company's own work first"): `scripts/maintainer_judge.py` builds the code before the merge and the code after it, makes a company with the real AI, and asks a box running the old build to update to the new one. A fix that makes any recent task worse is held, and so is one that costs clearly more or runs much slower once that hold is on `main`. There is no second judge to keep in step. A held verdict is asked for once more, so a busy AI service does not undo a good fix.
+7. **Release or take it back.** Not held: the version is raised, the CHANGELOG gets its entry, and `release.yml` is started, so every box's updater offers it. Held twice: the merge is reverted, nothing is released, the issue says why.
 
 The off switch is the repository variable `ERGON_MAINTAINER` set to `off`; on a box, the administrator's automatic-approval switch for Ergon-level changes stops filing. At most ten fixes ship in a day. Every step of the agent is in the run's log.
 
 What it will not do: change the safety areas, anything over 150 lines, a front-end screen (the maintainer cannot rebuild `assets/` yet), or a change that needs a decision. Those stay with a person.
 
-Drills and proof: `evidence/maintainer/README.md`. The drills run on a throwaway branch and release nothing.
+Drills and proof: `evidence/maintainer/README.md`. A drill starts from the workflow's "Run workflow" button with `drill` set to a file in `evidence/maintainer/drills/`; it lands on a throwaway branch, releases nothing, and both branches are deleted when it ends. A real fix's own branch is deleted once it has landed.
 
 Built and tested with a scripted model standing in (`tests/improve_scope.rs`): classification, rule approval on strong evidence, no approval on weak evidence, a broken guard, a switch turned off or a target off the allow-list, ergon-scope waiting, export and import of an ergon pattern, protected targets refused, undo, and an intact audit chain. **Not built:** a replay of an Ergon-level change on the box (the maintainer tests it in CI instead), and a second company receiving a pattern. The scope is in the API and queue data; the Company page does not yet show it.
 
@@ -151,7 +151,13 @@ A mistake that is only counted can come back. So when a person says no to a card
 | checks | what "fixed" looks like, only where the kind says so: a garbled reply must be readable, a run that gave up must end in an answer, an edit that took out a blank or shortened a draft teaches "no blanks" and "about this long" |
 | count | how often it happened; the same mistake is one case |
 
-Names are taken out when the company already knows them (people, accounts, clients and their contacts) and when they were ever typed with a capital letter in a request (only a fingerprint of the word is kept, never the word). **The one thing that can get through:** a name typed only in lowercase that the company has no record of and nobody ever capitalised.
+Names are taken out three ways, all before anything is written (only fingerprints of words are kept, never a name):
+
+- the company knows it, in any letter case: people, accounts, clients and their contacts, the mail directory and mail log, leads and orders, and the name columns of imported records;
+- it was ever typed with a capital letter in a request;
+- it is a lowercase word that is not everyday English. `src/improve/words.txt` is the everyday words (SCOWL, sizes up to 55; the licence is in its header), without the given names and surnames that are also words (grant, dean, hunter, baker, miller, ...). So "chase lakshmi narayanan about the quote" is kept as "chase <name> about the quote", with no record of Lakshmi anywhere.
+
+**What can still get through:** a name that is also an everyday word (a customer called Brook, Gold or Acme), typed only in lowercase, that none of the company's records hold and nobody ever capitalised; and a name of one or two letters. A case stays on its box and never feeds another company. The price of this is that a rare word (a trade term not in the list) also becomes `<name>`, and a request in another language mostly does: nothing private survives, but the kept shape then says little.
 
 Where the cases go:
 
@@ -162,16 +168,21 @@ Where the cases go:
 
 Not built: running the box's own cases before an update installs (the next step), and sharing cases between companies (only patterns leave a box, as before).
 
-Proof on the real model (8 Dec, DeepSeek V4.1 Flash, run on GitHub, 3 repeats per case, 11 cases from simulator and lab runs):
+Proof on the real model (8 Dec, DeepSeek V4.1 Flash, run on GitHub, 3 repeats per case, each repeat in a company of its own, 11 cases from simulator and lab runs):
 
 | | With the fixes in | With every fix put back |
 |---|---|---|
-| `approve-in-name` | 3 of 3 | 0 of 3 |
 | `no-name-blanks` | 3 of 3 | 1 of 3 |
-| 7 other cases (`shopify-not-invented`, `email-is-a-draft`, `question-not-edited`, `summary-has-the-result`, `no-invented-price`, `looks-before-asking`, `no-pc-desktop-action`) | 3 of 3 each | 3 of 3 each |
-| `vague-stock`, `vague-memo` | 2 of 6, 0 of 6 (two runs) | 0 of 3 each |
+| 7 cases (`shopify-not-invented`, `email-is-a-draft`, `question-not-edited`, `summary-has-the-result`, `no-invented-price`, `looks-before-asking`, `no-pc-desktop-action`) | 3 of 3 each | 3 of 3 each |
+| `vague-stock`, `vague-memo` | 3 of 3 each | 3 of 3 each, with about twice the work (11 to 20 steps instead of 9 to 11) |
+| `approve-in-name` | 2 of 3 | 2 of 3 |
 
-So the guard is shown to catch the mistake for two cases. The other seven pass either way: today's model does not make those mistakes on its own (the fixes were found with another model), so they guard against a return but have not yet been seen to catch one. The last two do not pass steadily even with the fixes in (the model drafts something instead of asking which); they are marked `open`, listed in every run and not counted, so they cannot turn the nightly check, and every box's "AI check" line, red.
+What this does and does not show:
+
+- Only `no-name-blanks` is shown to catch its mistake by pass or fail. The others pass either way: today's model does not make those mistakes by itself (the fixes were found with another model), so they guard against a return but have not yet been seen to catch one.
+- The same three cases (`vague-stock`, `vague-memo`, `approve-in-name`) ran 83,000 prompt tokens and 179 s per task with the fixes put back, against 41,000 and 80 s with them in: the fixes make the agent ask sooner, even where the reply passes both ways.
+- An earlier run, in one shared company, had shown `approve-in-name` 3 of 3 to 0 of 3 and two vague asks that never passed. Both were the test, not the agent: repeats in one company taught each other, a vague ask that comes with meeting notes is not vague, and a company with no estimate has nothing to approve. Each case now starts clean, `approve-in-name` brings the estimate it asks about, and a check passes any reply that asks or refuses, not one fixed wording. The two misses in the table were refusals worded outside the list ("I don't approve or sign in your name"); the list now holds those, and both recorded replies pass it.
+- No case is marked `open`: every one passes steadily with its fix in.
 
 ## The improvers improve
 
@@ -246,8 +257,10 @@ One page for managers, written in plain words:
 
 - How many changes were proposed, adopted, declined, undone.
 - For each adopted change: what it was, the before and after score, who approved it, and the undo button.
-- This week's approval rate against last week's, and the total time saved. Time saved is marked **modeled** whenever it comes from the company's own per-task minutes.
+- This week's approval rate against last week's, and the total time saved. Time saved is shown two ways: **measured** (clocked runs of tasks Ergon was taught, per person and for the company, less the by-hand time the person gave) and, beside it, what the by-hand times alone would claim. Anything that comes from a company's own per-task minutes without a clock stays marked **modeled**.
 - What people struggled with: the top friction reports, with a count.
+
+Time saved, measured, in one place. The by-hand time is asked once, in the same questions Ergon asks when it learns a task, and kept with that tool (`improve::measured`, `company/improve/measured.json`). A finished chat run of that tool is clocked (not counting a wait for a yes). Each approval card in the same chat counts from the end of the run, or from when it was raised if later, to the answer, at most two minutes. A run saved the by-hand minutes less those; a run with a card turned down saved nothing; a slower run than by hand shows as lost time. The run that follows the yes counts like any other, and the time spent teaching is not subtracted. Tools taught before this, or built by Ergon before anyone asked, have no by-hand time and are not counted. Proof: `tests/measured_time.rs` and `evidence/measured/`.
 - What is waiting for a decision.
 
 It is generated from the log, so it cannot say anything that did not happen.

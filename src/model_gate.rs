@@ -275,13 +275,16 @@ mod tests {
         let order = Arc::new(Mutex::new(Vec::new()));
         let mut hs = Vec::new();
         for (i, who) in ["busy", "busy", "busy", "quiet"].into_iter().enumerate() {
-            let (key, order) = (key.clone(), order.clone());
+            let (theirs, order) = (key.clone(), order.clone());
             hs.push(std::thread::spawn(move || {
-                let _p = enter(&key, who, |_| {}).unwrap();
+                let _p = enter(&theirs, who, |_| {}).unwrap();
                 order.lock().unwrap().push(who);
                 std::thread::sleep(Duration::from_millis(30));
             }));
-            std::thread::sleep(Duration::from_millis(20 + i as u64)); // arrive in this order
+            // Arrive in this order, however slowly a loaded machine starts the threads.
+            while with(|g| lane(g, &key).queue.len()) <= i {
+                std::thread::yield_now();
+            }
         }
         drop(hold);
         hs.into_iter().for_each(|h| h.join().unwrap());

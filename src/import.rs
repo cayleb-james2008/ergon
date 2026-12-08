@@ -29,7 +29,7 @@ pub(crate) fn dir(root: &Path) -> PathBuf {
     company_dir(root).join("imports")
 }
 
-fn clean_source(raw: &str) -> Result<String, String> {
+pub(crate) fn clean_source(raw: &str) -> Result<String, String> {
     let s = raw.trim().to_ascii_lowercase();
     let ok = !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if ok { Ok(s) } else { Err("source must be 1-40 letters, digits, - or _ (for example quickbooks-2023)".into()) }
@@ -191,6 +191,36 @@ fn open_vcf(path: &Path) -> Result<Table, String> {
     Ok(Table { columns: ["name", "email", "phone", "organization", "address", "note"].map(String::from).to_vec(), rows: Box::new(rows.into_iter()) })
 }
 
+/// A calendar export (.ics): one row per event, with who is invited and how a series repeats.
+fn open_ics(path: &Path) -> Result<Table, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("could not read file: {e}"))?;
+    let text = raw.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
+    let unescape = |v: &str| v.replace("\\n", " ").replace("\\,", ",").replace("\\;", ";");
+    // "ORGANIZER;CN=Ana Brandt:mailto:ana@x.example" -> "Ana Brandt <ana@x.example>"
+    let who = |params: &str, v: &str| {
+        let name = params.split(';').find_map(|p| p.strip_prefix("CN=")).unwrap_or("").trim_matches('"');
+        format!("{name} <{}>", v.trim().trim_start_matches("mailto:").trim_start_matches("MAILTO:"))
+    };
+    let when = |v: &str| { let d: String = v.chars().filter(char::is_ascii_digit).collect(); if d.len() >= 8 { format!("{}-{}-{}{}", &d[..4], &d[4..6], &d[6..8], if d.len() >= 12 { format!("T{}:{}", &d[8..10], &d[10..12]) } else { String::new() }) } else { v.to_string() } };
+    let rows = text.split("BEGIN:VEVENT").skip(1).map(|ev| {
+        let ev = ev.split("END:VEVENT").next().unwrap_or("");
+        let (mut f, mut guests) = (std::collections::HashMap::<String, String>::new(), Vec::<String>::new());
+        for l in ev.lines() {
+            let Some((head, v)) = l.split_once(':') else { continue };
+            let (key, params) = head.split_once(';').unwrap_or((head, ""));
+            match key.to_ascii_uppercase().as_str() {
+                "ATTENDEE" => guests.push(who(params, v)),
+                "ORGANIZER" => { f.insert("o".into(), who(params, v)); }
+                k @ ("UID" | "SUMMARY" | "DTSTART" | "RRULE" | "LOCATION" | "DESCRIPTION") => { f.entry(k.into()).or_insert_with(|| unescape(v.trim())); }
+                _ => {}
+            }
+        }
+        let g = |k: &str| f.get(k).cloned().unwrap_or_default();
+        Ok(vec![g("UID"), g("SUMMARY"), when(&g("DTSTART")), g("o"), guests.join("; "), g("RRULE"), g("LOCATION"), g("DESCRIPTION")])
+    }).collect::<Vec<Row>>();
+    Ok(Table { columns: ["id", "subject", "start", "organizer", "attendees", "recurrence", "location", "description"].map(String::from).to_vec(), rows: Box::new(rows.into_iter()) })
+}
+
 /// Opens a workspace file by what it is: csv/tsv/jsonl stream, xlsx/json load whole, mail and contacts are parsed.
 pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, String> {
     let ext = rel.split('#').next().unwrap_or("").rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -202,6 +232,7 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
         "mbox" => open_mbox(&full()?),
         "eml" => { let raw = std::fs::read_to_string(full()?).map_err(|e| e.to_string())?; Ok(mail_table(Box::new(std::iter::once(Ok(mail_row(&raw)))))) }
         "vcf" => open_vcf(&full()?),
+        "ics" => open_ics(&full()?),
         "txt" if tabular_text(&full()?) => open_csv(&full()?, b'\t'),
         "txt" | "md" => document(rel, std::fs::read_to_string(full()?).map_err(|e| e.to_string())?.split("\n\n").map(str::to_string).collect()),
         // "sheet": "table" (or "table2") imports a table read off a scan, with its first row as the columns.
@@ -218,7 +249,7 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
             let t = tables::load_table(cfg, rel, sheet)?;
             Ok(Table { columns: t.columns, rows: Box::new(t.rows.into_iter().map(Ok)) })
         }
-        _ => Err(format!("cannot read .{ext} files. Supported: csv, tsv, xlsx, json, jsonl, mbox, eml, vcf, pdf, txt, md. For anything else (an app, a screen), read it with your other tools and pass columns + rows, or call learn_task")),
+        _ => Err(format!("cannot read .{ext} files. Supported: csv, tsv, xlsx, json, jsonl, mbox, eml, vcf, ics, pdf, txt, md. For anything else (an app, a screen), read it with your other tools and pass columns + rows, or call learn_task")),
     }
 }
 
@@ -351,7 +382,7 @@ pub fn is_import_source(root: &Path, rel: &str) -> bool {
     all_meta(root).iter().any(|d| d["file"].as_str() == Some(rel))
 }
 
-fn meta(root: &Path, source: &str) -> Option<Value> {
+pub(crate) fn meta(root: &Path, source: &str) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(dir(root).join(format!("{source}.json"))).ok()?).ok()
 }
 
@@ -508,7 +539,7 @@ pub fn forget_source(root: &Path, source: &str) -> Result<bool, String> {
 fn check(root: &Path, def: &Value) -> Result<(), String> {
     match def["kind"].as_str().unwrap_or("") {
         "file" => open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None).map(drop),
-        "outlook" => import_mail::check(root, def),
+        "outlook" | "outlook_calendar" => import_mail::check(root, def),
         "rest" | "googlesheet" => import_web::check(root, def),
         _ => import_db::tables(root, def).map(drop),
     }
@@ -535,6 +566,7 @@ fn pull(root: &Path, role: Role, author: &str, source: &str, def: &Value) -> Res
         ("googlesheet", _) => finish(root, role, author, source, &origin, import_web::googlesheet(root, def)?, key),
         // Mail is merged by message id and only asks for what arrived since the last run.
         ("outlook", _) => finish(root, role, author, source, &origin, import_mail::outlook(root, def)?, key.or(Some("id"))),
+        ("outlook_calendar", _) => finish(root, role, author, source, &origin, import_mail::calendar(root, def)?, key.or(Some("id"))),
         ("file", _) => finish(root, role, author, source, &origin, open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None)?, key),
         (_, Some(_)) => finish(root, role, author, source, &origin, import_db::fetch(root, def, None)?, key),
         _ => {
@@ -600,10 +632,10 @@ pub fn list(root: &Path) -> Vec<Value> {
 pub fn save_and_run(root: &Path, admin: &str, body: &Value) -> Result<Value, String> {
     let name = clean_source(body["name"].as_str().unwrap_or(""))?;
     let kind = body["kind"].as_str().unwrap_or("file");
-    if !["file", "outlook", "googlesheet", "rest", "sqlite", "access", "postgres", "mysql", "sqlserver"].contains(&kind) { return Err(format!("unknown source kind '{kind}'")); }
+    if !["file", "outlook", "outlook_calendar", "googlesheet", "rest", "sqlite", "access", "postgres", "mysql", "sqlserver"].contains(&kind) { return Err(format!("unknown source kind '{kind}'")); }
     let mut def = json!({ "kind": kind, "every_hours": body["every_hours"].as_u64().unwrap_or(0).min(24 * 90) });
     if let Some(n) = body["since_days"].as_u64() { def["since_days"] = json!(n); }
-    if kind == "outlook" || kind == "googlesheet" { def["person"] = json!(admin); } // only the signed-in person's own mailbox, never someone else's
+    if matches!(kind, "outlook" | "outlook_calendar" | "googlesheet") { def["person"] = json!(admin); } // only the signed-in person's own mailbox, never someone else's
     for k in ["file", "query", "key", "folder", "sheet", "range", "app", "url", "rows_path", "next_path", "next_token_path", "next_token_param"] {
         if let Some(v) = body[k].as_str() { def[k] = json!(v); }
     }
@@ -684,7 +716,7 @@ pub fn query(root: &Path, role: Role, table: &str, q: Option<&str>, limit: usize
 }
 
 /// "1,234.50", "1.234,50", "$ 300", "(12)" as a number; None when there are no digits.
-fn number(s: &str) -> Option<f64> {
+pub(crate) fn number(s: &str) -> Option<f64> {
     let neg = s.contains('-') || (s.trim().starts_with('(') && s.trim().ends_with(')'));
     let t: String = s.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',')).collect();
     if !t.bytes().any(|b| b.is_ascii_digit()) { return None; }
