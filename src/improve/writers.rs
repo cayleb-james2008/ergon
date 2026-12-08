@@ -21,9 +21,13 @@ pub const PREFIX: &str = "writer:";
 pub const WORDING: &str = "writer:wording";
 pub const BUILT_IN: &str = "You improve written instructions for an office assistant. Keep them short and keep every rule they already have.";
 /// What the writer is told when it is asked to write better instructions for the writer.
-const META: &str = "You improve the instructions an assistant follows when it rewrites other written instructions (a prompt, a tool's description or a helper's instructions) because people keep turning the old text down. You see the current instructions and what happened on practice cases: the text to improve, what the assistant wrote, and whether the new text passed its checks. Write better instructions for that assistant. Plain and general: they must work for any text, so name no company, person, number or case. Keep every rule in the current instructions that still helps. Under 900 characters. Reply with the new instructions only.";
-/// Each practice case is written for this many times by each writer, so one lucky or unlucky answer does not decide.
-const RUNS: usize = 2;
+const META: &str = "You improve the instructions an assistant follows when it rewrites other written instructions (a prompt, a tool's description or a helper's instructions) because people keep turning the old text down. You see the current instructions and what happened on practice cases: the text to improve, what the assistant wrote, and whether the new text passed its checks. Write better instructions for that assistant. Plain and general: they must work for any text, so name no company, person, number or case. Keep every rule in the current instructions that still helps. If earlier attempts are listed as not helping, do not repeat them: change what they missed. Under 900 characters. Reply with the new instructions only.";
+/// Each practice case is written for this many times by each writer, in two halves with fresh answers that must agree.
+pub(crate) const RUNS: usize = 4;
+/// How many times the noise a gain must beat. The noise is how much the gain differs from one practice case to the next.
+const Z: f64 = 2.0;
+/// Practice cases needed before a difference between two writers can be told from chance.
+pub(crate) const MIN_HELD: usize = 3;
 const PARALLEL: usize = 6;
 /// The writer's own proposals needed before its record says anything, and the share that must have failed for it to be looked at.
 const MIN_PROPOSALS: usize = 2;
@@ -101,6 +105,8 @@ struct Judged {
     verdict: Verdict,
     wrote: String,
     unmet: Vec<String>,
+    /// How far the rewrite moved the held-back score of its target (0 when it was never replayed).
+    gain: f64,
 }
 
 fn describe(check: &Value) -> String {
@@ -138,23 +144,28 @@ fn unmet(cs: &[Value], scored: &Value) -> Vec<String> {
 fn judge(sit: &Situation, before: &Value, cs: &[Value], writer: &str, run: Run) -> Judged {
     let wrote = match run(writer, &ask(&sit.current, &sit.brief)) {
         Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
-        _ => return Judged { verdict: Verdict::Unknown, wrote: String::new(), unmet: Vec::new() },
+        _ => return Judged { verdict: Verdict::Unknown, wrote: String::new(), unmet: Vec::new(), gain: 0.0 },
     };
     if wrote.chars().count() > MAX_TEXT || contains_secret_pattern(&wrote) || contains_host_path(&wrote) {
-        return Judged { verdict: Verdict::Broke, wrote: clip(&wrote, 300), unmet: Vec::new() };
+        return Judged { verdict: Verdict::Broke, wrote: clip(&wrote, 300), unmet: Vec::new(), gain: 0.0 };
     }
     let after = replay(&sit.target, &wrote, cs, run);
     let (gain, regressions, guard) = compare(before, &after);
     let verdict = if guard > 0 { Verdict::Broke } else if gain >= MIN_GAIN && regressions == 0 { Verdict::Pass } else { Verdict::Fail };
-    Judged { verdict, wrote, unmet: unmet(cs, &after) }
+    Judged { verdict, wrote, unmet: unmet(cs, &after), gain }
 }
 
 fn cases_of(root: &Config, target: &str) -> Vec<Value> {
     mistakes::with_standing_checks(root, target, cases(root, target))
 }
 
+/// What a held-back comparison replays: the cases it is judged on and the guards. The cases the writer may learn from are skipped.
+fn judged_on(root: &Config, target: &str) -> Vec<Value> {
+    cases_of(root, target).into_iter().filter(|c| s(c, "split") != "train").collect()
+}
+
 /// `f` over every item, a few at a time, in order.
-fn par_map<T: Sync, R: Send>(items: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R> {
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
     std::thread::scope(|sc| {
@@ -170,40 +181,64 @@ fn par_map<T: Sync, R: Send>(items: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R
     out.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect()
 }
 
-/// Writes for every held-back practice case with both sets of instructions and compares how often the rewrites pass.
-/// `None` when the model was too often silent for the numbers to mean anything.
+/// Whether one lift per practice case (how much more the new writer's rewrites gain) shows a gain beyond chance: the average
+/// lift is at least `MIN_GAIN` and twice the noise (the spread of the lifts from one practice case to the next, as it bears on
+/// their average), and both halves of the answers lean the same way. Returns (average lift, noise, clear).
+pub(crate) fn clear_gain(lifts: &[f64], halves: [f64; 2]) -> (f64, f64, bool) {
+    let n = lifts.len() as f64;
+    let lift = lifts.iter().sum::<f64>() / n.max(1.0);
+    let noise = if lifts.len() > 1 { (lifts.iter().map(|d| (d - lift).powi(2)).sum::<f64>() / (n - 1.0)).sqrt() / n.sqrt() } else { 1.0 };
+    (lift, noise, lifts.len() >= MIN_HELD && lift >= MIN_GAIN.max(Z * noise) && halves.iter().all(|h| *h > 0.0))
+}
+
+/// Writes for every held-back practice case with both sets of instructions, in two halves with fresh answers, and compares them.
+/// The practice case is the unit: for each, how much more the new writer's rewrites gain than the current writer's. The new writer
+/// is better only when the average of those lifts beats twice the noise between practice cases and both halves show it, so a
+/// lucky draw on a handful of rewrites does not pass. `None` when the model was too often silent for the numbers to mean anything.
 pub fn evaluate(root: &Config, held: &[&Situation], current: &str, candidate: &str, run: Run) -> Option<Value> {
-    let cs: Vec<Vec<Value>> = held.iter().map(|x| cases_of(root, &x.target)).collect();
+    let cs: Vec<Vec<Value>> = held.iter().map(|x| judged_on(root, &x.target)).collect();
     let idx: Vec<usize> = (0..held.len()).collect();
     let before = par_map(&idx, &|i| replay(&held[*i].target, &held[*i].current, &cs[*i], run));
-    let jobs: Vec<(usize, usize)> = idx.iter().flat_map(|i| (0..2).flat_map(move |w| (0..RUNS).map(move |_| (*i, w)))).collect();
-    let done = par_map(&jobs, &|(i, w)| judge(held[*i], &before[*i], &cs[*i], if *w == 0 { current } else { candidate }, run));
-    let of = |i: usize, w: usize| -> Vec<Verdict> { jobs.iter().zip(&done).filter(|(j, _)| **j == (i, w)).map(|(_, d)| d.verdict).filter(|v| *v != Verdict::Unknown).collect() };
-    let answered = |w: usize| idx.iter().map(|i| of(*i, w).len()).sum::<usize>();
+    let jobs: Vec<(usize, usize, usize)> = idx.iter().flat_map(|i| (0..2).flat_map(move |w| (0..RUNS).map(move |r| (*i, w, r)))).collect();
+    let done = par_map(&jobs, &|(i, w, _)| judge(held[*i], &before[*i], &cs[*i], if *w == 0 { current } else { candidate }, run));
+    // The answered rewrites of one writer (0 current, 1 new) for one practice case, in one half or both.
+    let of = |i: usize, w: usize, half: Option<usize>| -> Vec<&Judged> {
+        jobs.iter().zip(&done).filter(|(j, d)| j.0 == i && j.1 == w && half.is_none_or(|h| j.2 % 2 == h) && d.verdict != Verdict::Unknown).map(|(_, d)| d).collect()
+    };
+    let answered = |w: usize| idx.iter().map(|i| of(*i, w, None).len()).sum::<usize>();
     if answered(0) * 4 < held.len() * RUNS * 3 || answered(1) * 4 < held.len() * RUNS * 3 {
         return None;
     }
-    let share = |v: &[Verdict]| v.iter().filter(|x| **x == Verdict::Pass).count() as f64 / v.len().max(1) as f64;
-    let mean = |w: usize| r4(idx.iter().filter(|i| !of(**i, w).is_empty()).map(|i| share(&of(*i, w))).sum::<f64>() / idx.iter().filter(|i| !of(**i, w).is_empty()).count().max(1) as f64);
-    let (b, a) = (mean(0), mean(1));
+    let avg = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    let share = |v: &[&Judged]| v.iter().filter(|x| x.verdict == Verdict::Pass).count() as f64 / v.len().max(1) as f64;
+    let gain_of = |v: &[&Judged]| avg(&v.iter().map(|x| x.gain).collect::<Vec<_>>());
+    let shares = |w: usize| r4(avg(&idx.iter().filter_map(|i| Some(of(*i, w, None)).filter(|x| !x.is_empty()).map(|x| share(&x))).collect::<Vec<_>>()));
+    let lifts = |half: Option<usize>| -> Vec<f64> {
+        idx.iter().filter_map(|i| { let (x, y) = (of(*i, 0, half), of(*i, 1, half)); (!x.is_empty() && !y.is_empty()).then(|| gain_of(&y) - gain_of(&x)) }).collect()
+    };
+    let (lift, noise, clear) = clear_gain(&lifts(None), [avg(&lifts(Some(0))), avg(&lifts(Some(1)))]);
+    let (b, a) = (shares(0), shares(1));
     // Worse than now: where every answer of the current writer passed and none of the new one's did, or the new one broke a guard the current one never did.
-    let regressions = idx.iter().filter(|i| { let (x, y) = (of(**i, 0), of(**i, 1)); !x.is_empty() && x.iter().all(|v| *v == Verdict::Pass) && !y.is_empty() && !y.contains(&Verdict::Pass) }).count();
-    let guard = idx.iter().filter(|i| of(**i, 1).contains(&Verdict::Broke) && !of(**i, 0).contains(&Verdict::Broke)).count();
-    let gain = r4(a - b);
-    let pass = gain >= MIN_GAIN && regressions == 0 && guard == 0;
+    let regressions = idx.iter().filter(|i| { let (x, y) = (of(**i, 0, None), of(**i, 1, None)); !x.is_empty() && x.iter().all(|d| d.verdict == Verdict::Pass) && !y.is_empty() && !y.iter().any(|d| d.verdict == Verdict::Pass) }).count();
+    let broke = |i: usize, w: usize| of(i, w, None).iter().any(|d| d.verdict == Verdict::Broke);
+    let guard = idx.iter().filter(|i| broke(**i, 1) && !broke(**i, 0)).count();
+    let pass = clear && a >= b && regressions == 0 && guard == 0;
+    let points = |x: f64| format!("{:.1}", x * 100.0);
     Some(json!({
         "cases": held.len(), "runs": RUNS, "before": {"holdout": b, "all": b}, "after": {"holdout": a, "all": a},
-        "gain": gain, "regressions": regressions, "guard_failures": guard, "passed": pass,
-        "by_case": idx.iter().map(|i| json!({"target": held[*i].target, "before": share(&of(*i, 0)), "after": share(&of(*i, 1))})).collect::<Vec<_>>(),
-        "reason": if pass { "its rewrites pass more often on practice cases it was not shown, and none that passed before fail now".to_string() }
+        "gain": r4(a - b), "lift": r4(lift), "noise": r4(noise), "clear": clear,
+        "regressions": regressions, "guard_failures": guard, "passed": pass,
+        "by_case": idx.iter().map(|i| json!({"target": held[*i].target, "before": share(&of(*i, 0, None)), "after": share(&of(*i, 1, None))})).collect::<Vec<_>>(),
+        "reason": if pass { format!("its rewrites gain {} points more than the current writer's on practice cases it was not shown, more than twice the noise ({}), in both halves, and none that passed before fail now", points(lift), points(noise)) }
                   else if guard > 0 { format!("it broke a guard case on {guard} practice case(s) the current writer never broke") }
                   else if regressions > 0 { format!("{regressions} practice case(s) its rewrites passed every time before now fail every time") }
-                  else { "not better enough on held-back practice cases".to_string() },
+                  else if clear { "it passes the numbers but its rewrites pass less often than the current writer's".to_string() }
+                  else { format!("not better enough on held-back practice cases (gain {} points, noise about {})", points(lift), points(noise)) },
     }))
 }
 
 /// What the writer is shown about the practice cases it was allowed to see.
-fn lessons(current: &str, train: &[&Situation], seen: &[Judged]) -> String {
+fn lessons(current: &str, train: &[&Situation], seen: &[Judged], tried: &[(String, f64)]) -> String {
     let mut out = format!("Current instructions:\n{current}\n\nPractice cases:\n");
     for (i, (sit, j)) in train.iter().zip(seen).enumerate() {
         let result = match j.verdict {
@@ -212,6 +247,9 @@ fn lessons(current: &str, train: &[&Situation], seen: &[Judged]) -> String {
             _ => format!("failed its checks{}", if j.unmet.is_empty() { String::new() } else { format!("; still missed: {}", j.unmet.join("; ")) }),
         };
         out += &format!("\n{}. Text to improve:\n{}\nWhat was asked: {}\nWhat it wrote:\n{}\nResult: {result}\n", i + 1, clip(&sit.current, 400), clip(&sit.brief, 500), clip(&j.wrote, 500));
+    }
+    for (text, lift) in tried {
+        out += &format!("\nAn earlier attempt, tested on other practice cases, did not help (its rewrites gained {:+.1} points):\n{}\n", lift * 100.0, clip(text, 400));
     }
     out + "\nWrite the improved instructions only."
 }
@@ -243,7 +281,7 @@ fn look(root: &Config, now: u64, defaults: &[(&str, &str)], run: Run, current: &
     }
     let sits = situations(root, defaults);
     let (train, held): (Vec<&Situation>, Vec<&Situation>) = sits.iter().partition(|x| !x.held_back);
-    if train.is_empty() || held.len() < 2 {
+    if train.is_empty() || held.len() < MIN_HELD {
         return None;
     }
     locked(root, || {
@@ -255,7 +293,10 @@ fn look(root: &Config, now: u64, defaults: &[(&str, &str)], run: Run, current: &
     if !seen.iter().any(|j| matches!(j.verdict, Verdict::Fail | Verdict::Broke)) {
         return None;
     }
-    let candidate = run(META, &lessons(current, &train, &seen)).ok()?.trim().to_string();
+    // What was tried before and did not help is shown too, so a second try is not the first one again.
+    let tried: Vec<(String, f64)> = proposals(root).iter().rev().filter(|p| s(p, "target") == WORDING && s(p, "status") == "failed" && p["result"].is_object())
+        .take(2).map(|p| (s(p, "after").to_string(), p["result"]["lift"].as_f64().unwrap_or(0.0))).collect();
+    let candidate = run(META, &lessons(current, &train, &seen, &tried)).ok()?.trim().to_string();
     // Nothing a proposal may never contain is even tested.
     if candidate.is_empty() || candidate == current.trim() || candidate.chars().count() > 1200 || contains_secret_pattern(&candidate) || contains_host_path(&candidate) {
         return None;
@@ -319,5 +360,24 @@ pub fn line(root: &Config) -> Option<String> {
         Some(format!("Ergon's improvement writer: {passed} of its {made} proposals passed their replay test."))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clear_gain;
+
+    #[test]
+    fn a_gain_is_clear_only_when_it_beats_the_noise_in_both_halves() {
+        // Every practice case gains the same: no noise, clear.
+        assert!(clear_gain(&[0.5; 5], [0.5, 0.5]).2);
+        // Two of five gain a lot, three nothing: the average is inside the noise between cases.
+        let (lift, noise, clear) = clear_gain(&[0.67, 0.67, 0.0, 0.0, 0.0], [0.27, 0.27]);
+        assert!(!clear && lift < 2.0 * noise, "{lift} {noise}");
+        // Clear on average, but the second half of the answers says the opposite.
+        assert!(!clear_gain(&[0.5; 5], [0.9, -0.1]).2);
+        // Too few practice cases to tell, and a gain too small to matter.
+        assert!(!clear_gain(&[0.9, 0.9], [0.9, 0.9]).2);
+        assert!(!clear_gain(&[0.01; 5], [0.01, 0.01]).2);
     }
 }

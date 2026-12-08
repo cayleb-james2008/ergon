@@ -353,7 +353,8 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
 }
 
 fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
-    if !ctx.auth.has_users() {
+    // One PC with no accounts has one person at it, who is its administrator; only changes to people need accounts.
+    if !ctx.auth.has_users() && p["kind"].as_str() != Some("update") {
         return Err("sign-in is not turned on yet: create the first administrator account before managing people".to_string());
     }
     match p["kind"].as_str().unwrap_or("") {
@@ -512,6 +513,11 @@ fn plan_restore(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     })
 }
 
+/// What a step Ergon does not do is called: something the person must do, or something left as it is.
+pub fn later_label(id: &str) -> &'static str {
+    if matches!(id, "outside" | "connect_apps" | "ai_key" | "first_signin" | "waiting") { "Still to do" } else { "Left as it is" }
+}
+
 /// "2 years" for whole years, else "90 days".
 fn span(days: u64) -> String {
     if days >= 365 && days % 365 == 0 { format!("{} year{}", days / 365, if days == 365 { "" } else { "s" }) } else { format!("{days} days") }
@@ -665,6 +671,9 @@ pub fn propose_patch(root: &Config, dir: &Path, payload: &Value, now: u64) -> Op
 
 /// "Update Ergon": the newest version is tried on a copy of the company's recent work, then installed or held back.
 /// When a version was already held back, this installs it on purpose instead, after a yes that repeats why.
+/// What a person must do for a version that is installed to start: on a PC Ergon runs as a service, so only a restart of the computer does it.
+const RESTART: &str = "Ergon is next restarted (on a PC, when the computer restarts)";
+
 fn plan_update(ctx: &Ctx) -> Result<Plan, String> {
     if let Some((version, line)) = crate::update::held_on_disk(&ctx.root.data_dir) {
         return Ok(Plan {
@@ -674,7 +683,7 @@ fn plan_update(ctx: &Ctx) -> Result<Plan, String> {
             hold: false,
             steps: vec![
                 Step { id: "install", text: format!("Install version {version} even though it was held back. {line} The version now running is kept, and Ergon goes back to it by itself if the new one does not start"), later: false },
-                Step { id: "restart", text: format!("Version {version} starts the next time Ergon restarts"), later: true },
+                Step { id: "restart", text: format!("Version {version} starts when {RESTART}"), later: true },
             ],
         });
     }
@@ -685,8 +694,8 @@ fn plan_update(ctx: &Ctx) -> Result<Plan, String> {
         hold: false,
         steps: vec![
             Step { id: "try", text: "Try the newest version on a copy of your last tasks first. Nothing is sent from the copy and it is deleted afterwards. This takes a few minutes".to_string(), later: false },
-            Step { id: "install", text: "If none of them got worse, install it. If some did, it is held back and Box Health says which kinds of task".to_string(), later: false },
-            Step { id: "restart", text: "The new version starts the next time Ergon restarts".to_string(), later: true },
+            Step { id: "install", text: "If none of them got worse and it does not cost clearly more than this version, install it. Otherwise it is held back, and I say here why".to_string(), later: false },
+            Step { id: "restart", text: format!("The new version starts when {RESTART}"), later: true },
         ],
     })
 }
@@ -701,13 +710,13 @@ fn apply_update(ctx: &Ctx, plan: &Plan, entry: Value) -> Result<String, String> 
     if snap["available"] != true {
         return step("try", Ok(snap["error"].as_str().map_or("Ergon is already on the newest version. Nothing was changed".to_string(), |e| format!("Could not look for a newer version: {e}"))));
     }
-    // The try takes minutes: it runs on its own, and Box Health shows it and then what became of it.
+    // The try takes minutes: it runs on its own, and the asking chat hears what became of it.
     let version = snap["latest"].as_str().unwrap_or("the newest version").to_string();
     let tell = ctx.tell.clone();
     std::thread::spawn(move || {
         let held = |u: &crate::update::Updater| u.snapshot()["held"]["line"].is_string();
         let said = match updater.apply_authorized() {
-            Ok(v) => format!("I tried version {v} on a copy of your recent work and none of it got worse, so it is installed. It starts the next time Ergon restarts."),
+            Ok(v) => format!("I tried version {v} on a copy of your recent work and none of it got worse, so it is installed. It starts when {RESTART}."),
             Err(e) if held(&updater) => format!("{e} Say \"install the held update anyway\" if you want it regardless."),
             Err(e) => format!("Ergon was not updated: {e}"),
         };
@@ -716,7 +725,8 @@ fn apply_update(ctx: &Ctx, plan: &Plan, entry: Value) -> Result<String, String> 
             tell(said);
         }
     });
-    step("try", Ok(format!("Trying version {version} on a copy of your recent tasks. It takes a few minutes; I will say here how it went, installed or held back with the reason")))
+    // Not "Done": nothing is finished yet.
+    step("try", Ok(format!("Trying version {version} on a copy of your recent tasks. It takes a few minutes; I will say here how it went, installed or held back with the reason"))).map(|s| s.replacen("Done.", "Started.", 1))
 }
 
 /// The backups an administrator can restore, newest first. The safety copies a restore leaves are not among them.
@@ -806,7 +816,7 @@ pub fn restore_from_backup(archive: &Path, data_dir: &Path, force: bool) -> Resu
 
 /// Parks one change for approval in the asking administrator's own list.
 pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input: &Value, thread_id: &str) -> Result<Value, String> {
-    if !ctx.auth.has_users() {
+    if !ctx.auth.has_users() && input["kind"].as_str() != Some("update") {
         return Err("sign-in is not turned on yet: create the first administrator account before managing people".to_string());
     }
     if !ctx.auth.role_for_person(requester_person_id).is_admin() {
@@ -915,8 +925,7 @@ fn finish(ctx: &Ctx, mut entry: Value, plan: &Plan, done: Done, extra: Value) ->
     }
     // Only what the person must do is a to-do; the rest is what was left as it is.
     for s in plan.steps.iter().filter(|s| s.later) {
-        let todo = matches!(s.id, "outside" | "connect_apps" | "ai_key");
-        lines.push(format!("{}: {}", if todo { "Still to do" } else { "Left as it is" }, s.text));
+        lines.push(format!("{}: {}", later_label(s.id), s.text));
     }
     Ok(lines.join("\n"))
 }

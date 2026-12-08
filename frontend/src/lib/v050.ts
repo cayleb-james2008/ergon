@@ -1,6 +1,16 @@
 import { call, type Person, type Res, type SupportTicket, type WorkspaceFile } from "@/lib/api";
 
 // Scrub internal engine jargon (#155) before rendering any user-facing text.
+/** Hides tags the agent adds to its OWN prose (request ids, "(member)"). Never for what a person typed or what will be sent. */
+export function hideAgentTags(text: string): string {
+  return text
+    .replace(/\s*\(decision d[\w-]+\)/gi, "")
+    .replace(/\b(decision) d\d[\w-]*/gi, "$1")
+    .replace(/\s*\(role: \w+\)/gi, "")
+    .replace(/\s*\((?:member|admin|administrator|manager|project manager|pm|estimator|owner|ae|viewer)(?: account)?(?:, turned off)?\)/gi, "")
+    .replace(/\s*\(\w+,? id [\w-]+\)/gi, "");
+}
+
 export function scrubUserText(raw: unknown): string {
   if (raw === null || raw === undefined) return "";
   const text = typeof raw === "string" ? raw : String(raw);
@@ -11,11 +21,6 @@ export function scrubUserText(raw: unknown): string {
     .replace(/^Paused at human checkpoint:\s*/i, "")
     .replace(/\s*[—-]\s*answer the checkpoint card to resume automatically\.?/i, "")
     .replace(/\s*\(?RFC[- ]?4180\)?/gi, "")
-    .replace(/\s*\(decision d[\w-]+\)/gi, "")
-    .replace(/\b(decision) d\d[\w-]*/gi, "$1")
-    .replace(/\s*\(role: \w+\)/gi, "")
-    .replace(/\s*\((?:member|admin|administrator|manager|project manager|estimator|owner|ae|viewer)(?: account)?\)/gi, "")
-    .replace(/\s*\((?:member|admin|manager|owner|\w+),? id [\w-]+\)/gi, "")
     .replace(/<title>\.csv/gi, "a spreadsheet file")
     .replace(/Rune script/gi, "workflow script")
     .replace(/Rune skill/gi, "workflow")
@@ -80,6 +85,8 @@ export type PermissionGateCardData = {
   diff_preview?: string | null;
   status: "pending" | "approved" | "denied" | "revised" | "failed";
   yes?: string;
+  /** Cards with the same group (rows for one web app) are shown and answered together. */
+  group?: string;
 };
 
 export type SetupWizardCardData = {

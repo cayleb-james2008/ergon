@@ -2,17 +2,11 @@ name: backup-scale
 
 # The backup proof at size: a 1 GiB file, a 40 MiB file and 200,000 small files back up, verify, restore
 # and drill on a real Linux and a real Windows machine, and a backup killed part-way leaves the last good one.
-# Runs when backup code changes, weekly, and on request.
+# Runs weekly and on request (never per pull request: it queued behind every change; the everyday backup tests run in ci).
 on:
   workflow_dispatch:
   schedule:
     - cron: "17 5 * * 0"
-  pull_request:
-    paths:
-      - src/backup.rs
-      - src/watch.rs
-      - tests/backup_restore.rs
-      - .github/workflows/backup-scale.yml
 
 permissions:
   contents: read
