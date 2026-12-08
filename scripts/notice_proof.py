@@ -70,6 +70,48 @@ def stock_ok(text, rows):
     low, every = stock_low(rows), {r[0] for r in rows[1:]}
     return all(i in text for i in low) and not any(i in text for i in every - low)
 
+OWNERS = ["Dana", "Sam", "Lena", "Omar"]
+THINGS = ["call Northwind about the lobby chairs", "send the revised floor plan", "book the loading dock", "confirm the paint colour",
+          "chase the delivery date", "order the extra shelving", "check the fire exit sign", "update the install schedule"]
+
+
+def notes(day, rng):
+    rows = [["owner", "action", "due"]]
+    for t in rng.sample(THINGS, 5):
+        rows.append([rng.choice(OWNERS), f"{t} ({day[5:]})", f"{rng.choice(['Dec', 'Jan'])} {rng.randint(2, 28)}"])
+    return rows
+
+
+def notes_text(rows):
+    """What the meeting notes look like on the page: headings, chatter and the actions mixed in."""
+    out = ["# Ops sync", "Attendees: everyone", "Weather was bad so we started late.", ""]
+    for i, (o, a, d) in enumerate(rows[1:]):
+        out.append(f"- [{o}] {a} (due {d})")
+        if i == 1:
+            out.append("Side chat about parking, nothing to do.")
+    return "\n".join(out) + "\n"
+
+
+def notes_ok(text, rows):
+    lines = [l for l in text.splitlines() if l.strip()]
+    return all(any(a in l and o in l and d in l for l in lines) for o, a, d in rows[1:]) and "parking" not in text.lower()
+
+
+PRICES = {"Folding chair": 41.5, "Stack table": 118.0, "Lectern": 260.0, "Book cart": 189.9}
+
+
+def order(day, rng):
+    rows = [["item", "qty"]]
+    for it in rng.sample(list(PRICES), 3):
+        rows.append([it, str(rng.randint(2, 40))])
+    return rows
+
+
+def order_ok(text, rows):
+    flat = text.replace(",", "")
+    has = lambda x: f"{x:.2f}".rstrip("0").rstrip(".") in flat  # 1234.50 may be written 1234.5
+    return has(sum(int(q) * PRICES[i] for i, q in rows[1:])) and all(has(int(q) * PRICES[i]) for i, q in rows[1:])
+
 
 SCENARIOS = [
     {"name": "sales totals", "who": "erin", "role": "office", "make": register, "ok": register_ok,
@@ -86,7 +128,22 @@ SCENARIOS = [
               "Weekly count is in stock-{d}.csv. Same as last week: what is at or below its reorder level, by supplier, saved as reorder-{d}.csv (supplier,item,on_hand,reorder_at).",
               "Please make the reorder list from stock-{d}.csv again, by supplier, as reorder-{d}.csv with supplier,item,on_hand,reorder_at."],
      "fresh_ask": "Reorder list from stock-{d}.csv please, by supplier. Save it as reorder-{d}.csv."},
+    {"name": "meeting actions", "who": "lena", "role": "office", "make": notes, "ok": notes_ok, "text": notes_text,
+     "days": ["2026-12-01", "2026-12-02", "2026-12-03"], "fresh": "2026-12-04",
+     "file": "notes-{d}.md", "out": "actions-{d}.csv",
+     "asks": ["Pull the action items out of notes-{d}.md into a table with owner, action and due, saved as actions-{d}.csv.",
+              "Same as last time for notes-{d}.md: just the action items (owner,action,due), no chatter. Save as actions-{d}.csv.",
+              "notes-{d}.md from today's sync. Action items table please, owner,action,due, as actions-{d}.csv."],
+     "fresh_ask": "Action items from notes-{d}.md, like always, into actions-{d}.csv."},
+    {"name": "quote from price list", "who": "omar", "role": "office", "make": order, "ok": order_ok, "shared": {"prices.csv": [["item", "unit_price"]] + [[k, str(v)] for k, v in PRICES.items()]},
+     "days": ["2026-12-01", "2026-12-02", "2026-12-03"], "fresh": "2026-12-04",
+     "file": "order-{d}.csv", "out": "quote-{d}.csv",
+     "asks": ["Price order-{d}.csv from prices.csv: a line total for each item and a TOTAL row. Save it as quote-{d}.csv with item,qty,unit_price,line_total.",
+              "Another one: order-{d}.csv needs a quote from the usual prices.csv, line totals and a TOTAL row, saved as quote-{d}.csv.",
+              "Please quote order-{d}.csv against prices.csv, same layout as before (item,qty,unit_price,line_total plus TOTAL), as quote-{d}.csv."],
+     "fresh_ask": "Quote for order-{d}.csv from the price list please, the usual layout, saved as quote-{d}.csv."},
 ]
+
 ONE_OFFS = ["Write a short thank-you note to Acme Supply for order 1042 and save it as thanks-acme.md.",
             "Draft three names for our new spring pastry and save them as pastry-names.md.",
             "Write a polite two-line note telling the landlord the back door lock is broken. Save it as landlord-note.md."]
@@ -125,7 +182,7 @@ class Box:
         st, js = self.call("POST", "/api/auth/setup", {"username": "admin", "password": PASSWORD, "display_name": "Pat Owner", "email": "pat@bakery.example", "setup_code": SETUP}, who="admin")
         assert st in (200, 201), (st, js)
         self.person = {}
-        for u in ("erin", "sam", "ned", "dana"):
+        for u in ("erin", "sam", "lena", "omar", "ned", "dana"):
             st, js = self.call("POST", "/api/auth/users", {"username": u, "password": PASSWORD, "role": "office", "display_name": u.title(), "email": f"{u}@bakery.example"}, who="admin")
             assert st == 201, (st, js)
             self.person[u] = js["user"]["person_id"]
@@ -215,10 +272,15 @@ def run(box, only):
     scs = [s for s in SCENARIOS if not only or only in s["name"]]
     for s in scs:
         ws = box.workspace(s["who"])
+        for name, rows in s.get("shared", {}).items():
+            write_csv(os.path.join(ws, name), rows)
         for d in s["days"] + [s["fresh"]]:
             rows = s["make"](d, rng)
             files[(s["name"], d)] = rows
-            write_csv(os.path.join(ws, s["file"].format(d=d)), rows)
+            if "text" in s:
+                open(os.path.join(ws, s["file"].format(d=d)), "w").write(s["text"](rows))
+            else:
+                write_csv(os.path.join(ws, s["file"].format(d=d)), rows)
     log = []
     t_jobs = time.time()
     for s in scs:  # the jobs, one per "day", asked the way a person would
