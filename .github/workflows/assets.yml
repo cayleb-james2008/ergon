@@ -1,0 +1,54 @@
+name: assets
+
+# The built screens (assets/) are what the program ships, but pull requests never commit them: two pull requests that both
+# changed the screens always conflicted on the built files, and ci.yml now refuses a pull request that carries assets/.
+# After a merge that changes frontend/, this rebuilds assets/ from frontend/ and commits it to main, so a plain `cargo build`
+# of main and the Dockerfile still find them. Releases and every CI job that needs the screens build them from frontend/.
+on:
+  push:
+    branches: [main]
+    paths: ["frontend/**", ".github/workflows/assets.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One at a time, each from the newest main, so the last run always leaves assets/ matching frontend/.
+concurrency:
+  group: assets
+  cancel-in-progress: false
+
+jobs:
+  assets:
+    name: Rebuild assets/ on main
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    steps:
+      # No saved credentials: the install and build below run other people's code and must not be able to push.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the screens from nothing
+        run: rm -rf assets && cd frontend && npm ci && npm run build
+      - name: Commit what changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -A assets
+          if git diff --cached --quiet; then echo "assets/ already matches frontend/"; exit 0; fi
+          git config user.name "Cayleb Alvarez-James"; git config user.email "caylebalvarezjames@gmail.com"
+          git commit -m "Rebuild assets/ from frontend/"
+          # Main may have moved while this ran; only assets/ is ours, so replaying the commit on top cannot conflict.
+          for try in 1 2 3 4; do
+            git pull --rebase --quiet origin main
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main && exit 0
+            sleep $((try * 5))
+          done
+          exit 1

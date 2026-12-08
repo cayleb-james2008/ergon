@@ -19,7 +19,7 @@ fn preset(app: &str) -> Option<(&'static str, &'static str, &'static str, (&'sta
     }
 }
 
-fn at<'a>(v: &'a Value, path: &str) -> &'a Value {
+pub(crate) fn at<'a>(v: &'a Value, path: &str) -> &'a Value {
     path.split('.').filter(|p| !p.is_empty()).fold(v, |v, k| &v[k])
 }
 

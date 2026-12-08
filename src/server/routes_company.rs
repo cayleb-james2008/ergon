@@ -164,6 +164,7 @@ pub(super) fn try_route_company_work(
                 return Some(match records::edit_pending_draft(&runtime.cfg.data_dir, &id, &body) {
                     Ok(old) => {
                         crate::improve::note_edit(root_cfg, &id, &old, &body);
+                        crate::desk_learning::learn_later(&effective_cfg(state, runtime), crate::desk_learning::Moment::edit(&old, &body));
                         respond_json(stream, 200, &json!({"ok": true}))
                     }
                     Err(e) => respond_err(stream, 400, &e),
