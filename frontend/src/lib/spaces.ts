@@ -19,7 +19,9 @@ export type SpaceRow = {
 };
 
 /** What a working agent is doing this moment: the tool, and the file it names. */
-export type Doing = { task: string; tool: string | null; path: string | null; since: number | null };
+export type Step = { tool: string; path: string; since: number };
+/** What an agent is on right now (`done`: that step is over and it is thinking), and the file steps just before it. */
+export type Doing = { task: string; tool: string | null; path: string | null; since: number | null; done?: boolean; earlier?: Step[] };
 export type SpaceMember = { person: string; name: string; role: SpaceRole; host: boolean; here: boolean; working: boolean; doing?: Doing | null };
 
 export type SpaceMessage = {
@@ -52,6 +54,7 @@ export type SpaceState = {
   changes: SpaceChange[];
   conflicts: HeldVersion[];
   files: { path: string; size: number; mtime_ms: number }[];
+  now_ms?: number;
 };
 
 export type AuditLine = { ts: number; by: string; name: string; action: string; detail: string };

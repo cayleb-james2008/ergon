@@ -606,7 +606,11 @@ pub fn state(w: &Who, id: &str) -> Result<Value, String> {
     who.extend(s.members.iter().map(|(p, a)| (p.clone(), a.as_str())));
     let doing = files::doing_in(id);
     let members: Vec<Value> = who.iter().map(|(p, r)| json!({"person": p, "name": name_of(w.people, p), "role": if *r == "host" { "drive" } else { r }, "host": *r == "host", "here": here.contains(p), "working": working.contains(p),
-        "doing": doing.iter().find(|d| d.0 == *p).map(|(_, task, now)| json!({"task": task, "tool": now.as_ref().map(|n| &n.0), "path": now.as_ref().and_then(|n| n.1.as_ref()), "since": now.as_ref().map(|n| n.2)}))})).collect();
+        "doing": doing.iter().find(|d| d.0 == *p).and_then(|(_, task, steps)| {
+            let now = steps.last();
+            let earlier: Vec<Value> = steps.iter().rev().skip(1).filter(|s| s.1.is_some()).map(|s| json!({"tool": s.0, "path": s.1, "since": s.2})).collect();
+            Some(json!({"task": task, "tool": now.map(|n| &n.0), "path": now.and_then(|n| n.1.as_ref()), "since": now.map(|n| n.2), "done": now.is_some_and(|n| n.3), "earlier": earlier}))
+        })})).collect();
     let messages = store(w.root, id).lock().unwrap_or_else(|p| p.into_inner()).thread_json(id).map_or(json!([]), |t| t["messages"].clone());
     let all = files::changes(&sdir);
     let recent: Vec<Value> = all[all.len().saturating_sub(40)..].iter().rev().map(|c| named(c, w.people)).collect();
@@ -614,7 +618,7 @@ pub fn state(w: &Who, id: &str) -> Result<Value, String> {
     Ok(json!({"space": {"id": s.id, "title": s.title, "host": s.host, "host_name": name_of(w.people, &s.host), "folder": s.folder, "you": w.me, "you_can": level.as_str(), "you_host": s.host == w.me, "link": link,
         "computer": s.device.as_ref().map(|h| json!({"name": h.name, "online": crate::space_device::online(&s), "synced_ms": crate::space_device::synced_ms(w.root, id), "path": (s.host == w.me).then_some(&h.path),
             "folder": h.path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next(), "left_out": crate::space_device::left_out(w.root, id)}))},
-        "members": members, "messages": messages, "changes": recent, "conflicts": files::conflicts(&sdir, &folder), "files": files::files(&folder)}))
+        "members": members, "messages": messages, "changes": recent, "conflicts": files::conflicts(&sdir, &folder), "files": files::files(&folder), "now_ms": now_millis()}))
 }
 
 // ---------------------------------------------------------------------------

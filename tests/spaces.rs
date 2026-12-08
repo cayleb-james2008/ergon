@@ -522,10 +522,22 @@ fn everyone_in_a_space_can_see_which_agent_is_on_which_file_and_what_it_was_aske
         let d = bob_doing(viewer);
         assert_eq!((d["task"].as_str(), d["tool"].as_str(), d["path"].as_str()), (Some("add the delivery line"), Some("read_file"), Some("plan.md")), "{d}");
     }
+    // The file as it was is served for what is being changed now, before the change is even recorded.
+    let before = |path: &str| http(addr, "GET", &format!("/api/spaces/{id}/file?path={path}&before=1"), None, Some(&c.host));
+    assert_eq!(before("plan.md").body, "", "the file was first added as it is, so nothing came before it");
     execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "plan.md", "content": "plan v2"})).unwrap();
-    assert_eq!(bob_doing(&c.host)["tool"], "write_file");
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "notes.md", "content": "a new file"})).unwrap();
+    let d = bob_doing(&c.host);
+    assert_eq!((d["tool"].as_str(), d["path"].as_str(), d["done"].as_bool()), (Some("write_file"), Some("notes.md"), Some(false)), "{d}");
+    assert_eq!((d["earlier"][0]["tool"].as_str(), d["earlier"][0]["path"].as_str()), (Some("write_file"), Some("plan.md")), "a quick step is not lost behind the next: {d}");
+    assert_eq!(d["earlier"][1]["path"], "plan.md", "{d}");
+    assert_eq!(before("plan.md").body, "plan", "mid-run the screen can still tell what the agent added");
+    assert_eq!(before("notes.md").body, "", "a file that did not exist before had nothing");
+    ergon_rs::space_files::note_done();
+    assert_eq!(bob_doing(&c.host)["done"], true, "between two steps the agent is thinking, and the screen says so");
     drop(guard);
     assert!(bob_doing(&c.host).is_null(), "when the agent is done nobody is shown as working");
+    assert_eq!(before("plan.md").body, "plan", "after the run the newest change still says what it was before");
 }
 
 /// Opens the stream every window holds open and passes on each "space changed" it hears (with the space it is about).

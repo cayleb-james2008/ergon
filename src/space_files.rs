@@ -33,11 +33,14 @@ pub struct ActiveRun {
     reads: Mutex<HashMap<String, Option<String>>>,
     touched: Mutex<HashSet<String>>,
     sdir: PathBuf,
-    /// What the agent is doing this moment: the tool and the file it names, for everyone watching the space.
-    doing: Mutex<Option<(String, Option<String>, u64)>>,
+    /// The last few things the agent did, newest last: tool, the file it names, when it began, and whether it is over.
+    /// The newest is what it is doing this moment, for everyone watching the space.
+    doing: Mutex<Vec<Step>>,
     /// What the person asked for, in their words, so everyone can see what the agent is on.
     task: Mutex<String>,
 }
+
+pub type Step = (String, Option<String>, u64, bool);
 
 static ACTIVE: Mutex<Vec<Arc<ActiveRun>>> = Mutex::new(Vec::new());
 
@@ -64,8 +67,24 @@ pub fn note_doing(tool: &str, args: &Value) {
     CURRENT.with(|c| {
         let Some(run) = c.borrow().as_ref().cloned() else { return };
         let file = ["path", "to", "from", "file", "input_file"].iter().find_map(|k| args[*k].as_str()).and_then(|p| rel_in(&run, &run.folder.join(p.trim_start_matches("./"))));
-        *run.doing.lock().unwrap_or_else(|p| p.into_inner()) = Some((tool.to_string(), file, now_millis()));
+        let mut steps = run.doing.lock().unwrap_or_else(|p| p.into_inner());
+        steps.push((tool.to_string(), file, now_millis(), false));
+        if steps.len() > 4 {
+            steps.remove(0);
+        }
         crate::space_events::touch_dir(&run.sdir, "doing", &[]);
+    });
+}
+
+/// The tool the agent was using has finished; until its next one it is thinking, and the screen should say so.
+pub fn note_done() {
+    CURRENT.with(|c| {
+        let Some(run) = c.borrow().as_ref().cloned() else { return };
+        let mut steps = run.doing.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(last) = steps.last_mut() {
+            last.3 = true;
+            crate::space_events::touch_dir(&run.sdir, "doing", &[]);
+        }
     });
 }
 
@@ -79,8 +98,8 @@ pub fn note_task(text: &str) {
     });
 }
 
-/// For each agent working in the space: who, what it was asked, and the tool and file it is on this moment.
-pub fn doing_in(space: &str) -> Vec<(String, String, Option<(String, Option<String>, u64)>)> {
+/// For each agent working in the space: who, what it was asked, and its last few steps (the newest is the one it is on).
+pub fn doing_in(space: &str) -> Vec<(String, String, Vec<Step>)> {
     active_in(space).iter().map(|r| (r.person.clone(), r.task.lock().unwrap_or_else(|p| p.into_inner()).clone(), r.doing.lock().unwrap_or_else(|p| p.into_inner()).clone())).collect()
 }
 
@@ -111,7 +130,7 @@ impl RunGuard {
             reads: Mutex::new(HashMap::new()),
             touched: Mutex::new(HashSet::new()),
             sdir: sdir.to_path_buf(),
-            doing: Mutex::new(None),
+            doing: Mutex::new(Vec::new()),
             task: Mutex::new(String::new()),
         });
         ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).push(run.clone());
@@ -394,6 +413,22 @@ pub fn kept(sdir: &Path, sha: &str) -> Option<Vec<u8>> {
 /// The folder (`<root>/spaces/<id>`) of the space the agent on this thread is working in.
 pub fn current_dir() -> Option<PathBuf> {
     CURRENT.with(|c| c.borrow().as_ref().map(|r| r.sdir.clone()))
+}
+
+/// The file as it was before its newest change, so the screen can mark what that change added. A change an agent is still
+/// making is not recorded yet: the record then still holds the version it started from. A file that is new comes back empty.
+pub fn before_latest(sdir: &Path, folder: &Path, rel: &str) -> Result<Vec<u8>, String> {
+    let now = sha256_hex(&read_file(folder, rel)?);
+    let recorded = load_manifest(sdir).get(rel).map(|e| e.sha.clone());
+    let from = if recorded.as_deref() != Some(now.as_str()) {
+        recorded
+    } else {
+        changes(sdir).iter().rev().find(|c| c["path"] == rel && matches!(c["op"].as_str(), Some("edit" | "create")) && c["undone_by"].is_null()).and_then(|c| c["before"].as_str().map(str::to_string))
+    };
+    match from {
+        None => Ok(Vec::new()),
+        Some(sha) => std::fs::read(blob(sdir, &sha)).map_err(|_| "the earlier version was not kept".to_string()),
+    }
 }
 
 /// Called after a write went through.

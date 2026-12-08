@@ -134,7 +134,12 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
         ("GET", p) if p.ends_with("/file") => {
             let id = &p[1..p.len() - 5];
             let Some(s) = spaces::load(root, id).filter(|s| s.access(&person.id).is_some()) else { return Some(respond_err(stream, 404, "there is no such space")) };
-            match crate::space_files::read_file(&spaces::folder_of(root, &s), &query_param(&req.query, "path").unwrap_or_default()) {
+            let (folder, rel) = (spaces::folder_of(root, &s), query_param(&req.query, "path").unwrap_or_default());
+            let read = match query_param(&req.query, "before") {
+                Some(_) => crate::space_files::before_latest(&spaces::dir(root, id), &folder, &rel),
+                None => crate::space_files::read_file(&folder, &rel),
+            };
+            match read {
                 Ok(bytes) => respond_bytes(stream, 200, "application/octet-stream", &bytes, &[("Content-Disposition", "attachment".to_string()), ("X-Content-Type-Options", "nosniff".to_string())]),
                 Err(e) => respond_err(stream, 404, &e),
             }

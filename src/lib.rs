@@ -4238,6 +4238,7 @@ fn run_loop(
                             (Ok(_), Err(e)) => Err(e),
                             (r, _) => r,
                         };
+                        space_files::note_done();
                         if dynamic_skills.contains(&tool) {
                             for (id, values, worked) in skills::take_nested() {
                                 if !worked {

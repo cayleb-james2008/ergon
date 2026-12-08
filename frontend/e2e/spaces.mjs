@@ -80,20 +80,53 @@ try {
   await step("Dana watches Marcus's agent work: who and what is on the screen while it happens, then the new words are marked", async () => {
     await say(marcus, "ASK:slow write the site notes");
     const canvas = dana.getByTestId("space-canvas");
-    await canvas.getByText(/Marcus Bell's agent is reading/).waitFor({ timeout: 20000 });
-    const reading = await canvas.getByText("plan.md").count();
+    // Between two steps the agent is thinking, and the step it just finished is still named.
+    await canvas.getByText(/Marcus Bell's agent is thinking about the next step/).waitFor({ timeout: 20000 });
+    const before = await canvas.getByText(/Just before: read plan\.md/).count();
+    const asked = await canvas.getByText(/Asked: ASK:slow write the site notes/).count();
     await shot(dana, "02b-dana-watches-agent-work");
     await canvas.getByRole("heading", { name: "notes.md" }).waitFor({ timeout: 30000 });
     await canvas.getByText("site visit Tuesday").waitFor({ timeout: 15000 });
+    // The view reached the new file after its text landed: its lines are still marked.
     const marked = await canvas.getByText(/new lines are marked/).count();
     await shot(dana, "02c-dana-sees-the-new-file");
     await canvas.getByText("No agent is working right now.").waitFor({ timeout: 30000 });
-    return { pass: reading > 0 && marked > 0, detail: "agent at work seen live, then notes.md opened on its own with its new line marked" };
+    return { pass: before > 0 && asked > 0 && marked > 0, detail: "agent at work seen live (what it just did, what it was asked), then notes.md opened on its own with its new line marked" };
+  });
+
+  await step("a quick edit far down a long file is marked, brought into view, and named, even after the agent moves on", async () => {
+    fs.writeFileSync(path.join(ws.dana, "Quotes", "long.md"), Array.from({ length: 160 }, (_, i) => `line ${i + 1}`).join("\n"));
+    await say(marcus, "ASK:long edit the long file");
+    const canvas = dana.getByTestId("space-canvas");
+    await canvas.getByRole("heading", { name: "long.md" }).waitFor({ timeout: 30000 });
+    const line = canvas.locator("[data-fresh]").first();
+    await line.waitFor({ timeout: 15000 });
+    await dana.waitForTimeout(500);
+    const inView = await line.evaluate((el) => { const o = el.closest("ol").getBoundingClientRect(), r = el.getBoundingClientRect(); return r.top >= o.top && r.bottom <= o.bottom; });
+    const words = await line.innerText();
+    const named = await canvas.getByText(/Just before: .*edited long\.md/).count();
+    const stays = await canvas.getByRole("heading", { name: "Right now" }).isVisible();
+    await shot(dana, "02e-long-file-marked");
+    await canvas.getByText("No agent is working right now.").waitFor({ timeout: 30000 });
+    return { pass: inView && /line 120 EDITED by marcus/.test(words) && named > 0 && stays, detail: `marked line in view: ${inView}; "${words.replace(/\s+/g, " ")}"; Right now stays on screen: ${stays}` };
+  });
+
+  await step("a file picked in Files or in Changes opens in the canvas", async () => {
+    await dana.getByRole("tab", { name: "Files" }).click();
+    await dana.getByRole("button", { name: "plan.md" }).first().click();
+    const canvas = dana.getByTestId("space-canvas");
+    await canvas.getByRole("heading", { name: "plan.md" }).waitFor({ timeout: 10000 });
+    await dana.getByRole("tab", { name: "Changes" }).click();
+    await dana.getByRole("button", { name: "notes.md" }).first().click();
+    await canvas.getByRole("heading", { name: "notes.md" }).waitFor({ timeout: 10000 });
+    await canvas.getByLabel("File shown").selectOption({ label: "Follow the work" });
+    return { pass: true, detail: "Files and Changes rows open the file where the work is shown" };
   });
 
   await step("on a smaller laptop the chat sits beside the canvas and the rest of the space is one tap away", async () => {
     await dana.setViewportSize({ width: 1280, height: 800 });
     await dana.getByRole("tab", { name: "Live" }).waitFor({ timeout: 10000 });
+    await dana.getByRole("tab", { name: "Live" }).click();
     await dana.getByTestId("space-canvas").waitFor({ timeout: 10000 });
     const tabs = await dana.getByRole("tab").allInnerTexts();
     await shot(dana, "02d-laptop-1280");
@@ -166,7 +199,7 @@ try {
     const fits = await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
     await shot(ph, "06-phone-chat");
     await ph.getByRole("tab", { name: "Live" }).click();
-    await ph.getByTestId("space-canvas").getByRole("heading", { name: /plan\.md|notes\.md|dock4\.md/ }).waitFor({ timeout: 10000 });
+    await ph.getByTestId("space-canvas").getByRole("heading", { name: /plan\.md|notes\.md|dock4\.md|long\.md/ }).waitFor({ timeout: 10000 });
     await shot(ph, "06b-phone-live");
     const liveFits = await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
     await ph.getByRole("tab", { name: "Changes" }).click();
