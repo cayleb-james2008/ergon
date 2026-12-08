@@ -661,6 +661,17 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
     })
 }
 
+/// "Not now": the question stays open, but is not put in front of the person again until `until_ms`. Not an answer.
+pub fn snooze_decision(person_data_dir: &Path, id: &str, until_ms: u64) -> bool {
+    with_records_lock(person_data_dir, || {
+        let mut items = load_decisions(person_data_dir);
+        let Some(d) = items.iter_mut().find(|d| d["id"] == id && d["status"] == "pending") else { return false };
+        d["snoozed_until"] = json!(until_ms);
+        save_array(&decisions_path(person_data_dir), "decisions", &items);
+        true
+    })
+}
+
 pub fn expire_decision(person_data_dir: &Path, id: &str, why: &str) {
     with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
@@ -951,6 +962,16 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
             work.iter().position(|e| e["thread_id"] == thread && e["ts"].as_u64().unwrap_or(0) >= asked)
         })
         .collect();
+    let answered_runs: Vec<(Value, u64, String)> = decisions
+        .iter()
+        .filter(|d| d["status"].as_str() == Some("approved") && !d["outcome"].as_str().unwrap_or("").trim().is_empty() && d["kind"] != "connector_delivery")
+        .filter_map(|d| {
+            let thread = d["thread_id"].as_str().filter(|t| !t.is_empty())?;
+            let asked = d["ts"].as_u64().unwrap_or(0);
+            let e = work.iter().find(|e| e["thread_id"] == thread && e["ts"].as_u64().unwrap_or(0) >= asked)?;
+            Some((e["thread_id"].clone(), e["ts"].as_u64().unwrap_or(0), d["outcome"].as_str()?.trim().to_string()))
+        })
+        .collect();
     // Only finished work counts as finished in the brief — a run
     // that stopped early is visible in Today, not celebrated here.
     let recent: Vec<&Value> = work
@@ -969,11 +990,13 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
         .take(8)
         .map(|e| {
             let task_str = e["task"].as_str().unwrap_or("");
+            // The run that asked for a yes wrote its line while the yes was open: once answered, the line is what the record says happened.
+            let said = answered_runs.iter().find(|(thread, ts, _)| *thread == e["thread_id"] && *ts == e["ts"].as_u64().unwrap_or(0)).map_or_else(|| e["summary"].clone(), |(_, _, outcome)| json!(outcome));
             let fam = crate::quality_bar::task_family_key(task_str);
             let mut item = json!({
                 "date": date_string_local(e["ts"].as_u64().unwrap_or(0)),
                 "task": e["task"],
-                "summary": e["summary"],
+                "summary": said,
                 "files": e["files"],
                 "thread_id": e["thread_id"],
                 "ts": e["ts"],

@@ -166,6 +166,32 @@ await step("a page that got half of an update says so and loads again by itself"
   }
 });
 
+// The skyline on Today is off until it is turned on in Settings.
+await step("Today has no skyline until Settings turns it on, and it goes away again when turned off", async () => {
+  await reset();
+  const { ctx, p } = await open(1440, 900, "light");
+  try {
+    await p.goto(CHAT());
+    await waitChat(p);
+    await place(p, "Today");
+    await p.locator("#today-view h1").waitFor({ timeout: 10000 });
+    const off = await p.locator("#today-view canvas").count();
+    await openSettings(p);
+    await p.getByTestId("skyline-toggle").check();
+    await p.keyboard.press("Escape");
+    await p.locator("#today-view canvas").waitFor({ timeout: 8000 });
+    const on = await p.locator("#today-view canvas").count();
+    await openSettings(p);
+    await p.getByTestId("skyline-toggle").uncheck();
+    await p.keyboard.press("Escape");
+    await p.waitForTimeout(500);
+    const again = await p.locator("#today-view canvas").count();
+    return { pass: off === 0 && on === 1 && again === 0, detail: `default=${off} on=${on} off again=${again}` };
+  } finally {
+    await ctx.close();
+  }
+});
+
 // 2. Chat spine: boot, composer, a real run through the stub model, and the reply actions.
 await reset();
 {
