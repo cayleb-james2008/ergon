@@ -233,6 +233,10 @@ export function ChatSpine({
   // Repeating work sits in the same list as goals: one place for everything that runs in the background.
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [savingGoal, setSavingGoal] = useState(false);
+  // With goals running, the repeating jobs stay one click behind so the goals read as before; with none, they are the list.
+  const [routinesPref, setRoutinesPref] = useState<boolean | null>(null);
+  const routinesOpen = routinesPref ?? goals.length === 0;
+  const setRoutinesOpen = (open: boolean) => setRoutinesPref(open);
 
   const groupedSuggestions = useMemo(() => {
     return OUTCOME_GROUPS.map((g) => ({
@@ -831,7 +835,7 @@ export function ChatSpine({
                 </span>
                 <ChevronDown className={cn("ml-auto size-4 text-icon transition-transform", (trayOpen ?? anyGoalActive) && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
               </button>
-              {(trayOpen ?? anyGoalActive) && (
+              {(trayOpen ?? anyGoalActive) && goals.length > 0 && (
                 <ul className="flex max-h-40 flex-col divide-y sm:max-h-56 divide-hairline overflow-y-auto border-t border-hairline">
             {goals.map((g) => (
               <li
@@ -881,10 +885,29 @@ export function ChatSpine({
                 )}
               </li>
             ))}
-            {routines.map((r) => (
-              <RepeatingRow key={r.id} r={r} onToggle={(x) => void toggleRoutine(x)} />
-            ))}
                 </ul>
+              )}
+              {(trayOpen ?? anyGoalActive) && routines.length > 0 && (
+                <div className="border-t border-hairline">
+                  {goals.length > 0 && (
+                    <button
+                      type="button"
+                      aria-expanded={routinesOpen}
+                      onClick={() => setRoutinesOpen(!routinesOpen)}
+                      className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[13px] text-ink-2 transition-colors hover:bg-board focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      Repeating work
+                      <ChevronDown className={cn("ml-auto size-4 text-icon transition-transform", routinesOpen && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  )}
+                  {routinesOpen && (
+                    <ul className="flex max-h-56 flex-col divide-y divide-hairline overflow-y-auto border-t border-hairline first:border-t-0">
+                      {routines.map((r) => (
+                        <RepeatingRow key={r.id} r={r} onToggle={(x) => void toggleRoutine(x)} />
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
             </div>
           )}
