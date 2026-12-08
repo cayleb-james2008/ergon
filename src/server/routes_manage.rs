@@ -69,6 +69,7 @@ fn watch_inputs(state: &AppState) -> watch::Inputs {
         cert: state.tls.as_ref().map(|t| t.cert_path.clone()),
         keys,
         uptime_secs: state.started_at.elapsed().as_secs(),
+        model_base_url: state.model_cfg.lock().unwrap_or_else(|p| p.into_inner()).model_base_url.clone(),
     }
 }
 
@@ -662,6 +663,18 @@ pub fn try_route_manage(
             }
             let by = principal.map(|p| p.display_name.clone()).unwrap_or_else(|| person.name.clone());
             match watch::confirm_recovery_saved(&state.cfg.data_dir, &by, watch::now()) {
+                Ok(()) => respond_json(stream, 200, &watch::collect(&watch_inputs(state), watch::now())),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        // An admin says the AI service's no-training setting is on. Ergon cannot see that setting, so this is their word.
+        ("POST", "/api/management/watch/provider-confirmed") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let by = principal.map(|p| p.display_name.clone()).unwrap_or_else(|| person.name.clone());
+            let url = state.model_cfg.lock().unwrap_or_else(|p| p.into_inner()).model_base_url.clone();
+            match watch::confirm_provider_no_training(&state.cfg.data_dir, &url, &by, watch::now()) {
                 Ok(()) => respond_json(stream, 200, &watch::collect(&watch_inputs(state), watch::now())),
                 Err(e) => respond_err(stream, 400, &e),
             }

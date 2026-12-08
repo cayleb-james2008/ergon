@@ -95,6 +95,8 @@ pub enum UiCard {
         risk_tier: String, // low | medium | high
         diff_preview: Option<String>,
         status: String, // pending | approved | denied | revised
+        /// What the yes button says when "Yes, go ahead" would hide the act ("Erase for good").
+        yes: String,
     },
     SetupWizardCard {
         id: String,
@@ -242,7 +244,7 @@ impl UiCard {
                     .map(|s| scrub_user_text(&crate::truncate(s.trim(), 400)))
                     .unwrap_or_default(),
                 risk_tier: match v["risk_tier"].as_str().unwrap_or("medium") {
-                    "low" | "medium" | "high" => v["risk_tier"].as_str().unwrap().to_string(),
+                    s @ ("low" | "medium" | "high") => s.to_string(),
                     _ => "medium".to_string(),
                 },
                 diff_preview: v["diff_preview"]
@@ -250,11 +252,10 @@ impl UiCard {
                     .filter(|s| !contains_unsafe_markup(s))
                     .map(|s| crate::truncate(s, 2400)),
                 status: match v["status"].as_str().unwrap_or("pending") {
-                    "pending" | "approved" | "denied" | "revised" | "failed" => {
-                        v["status"].as_str().unwrap().to_string()
-                    }
+                    s @ ("pending" | "approved" | "denied" | "revised" | "failed") => s.to_string(),
                     _ => "pending".to_string(),
                 },
+                yes: validate_safe_text(v["yes"].as_str().unwrap_or(""), 40, "yes").unwrap_or_default(),
             }),
             "SetupWizardCard" => {
                 let mut fields = Vec::new();
@@ -269,7 +270,7 @@ impl UiCard {
                             name: name.to_string(),
                             label: scrub_user_text(label),
                             kind: match f["kind"].as_str().unwrap_or("text") {
-                                "secret" | "url" | "select" => f["kind"].as_str().unwrap().to_string(),
+                                s @ ("secret" | "url" | "select") => s.to_string(),
                                 _ => "text".to_string(),
                             },
                             required: f["required"].as_bool().unwrap_or(false),
@@ -293,9 +294,7 @@ impl UiCard {
                         "app_name",
                     )?,
                     auth_kind: match v["auth_kind"].as_str().unwrap_or("oauth2") {
-                        "oauth2" | "api_key" | "local_cli" | "form" => {
-                            v["auth_kind"].as_str().unwrap().to_string()
-                        }
+                        s @ ("oauth2" | "api_key" | "local_cli" | "form") => s.to_string(),
                         _ => "oauth2".to_string(),
                     },
                     oauth_start_url: validate_opt_safe_url(
@@ -304,9 +303,7 @@ impl UiCard {
                     )?,
                     fields,
                     status: match v["status"].as_str().unwrap_or("pending") {
-                        "pending" | "connecting" | "connected" | "dismissed" => {
-                            v["status"].as_str().unwrap().to_string()
-                        }
+                        s @ ("pending" | "connecting" | "connected" | "dismissed") => s.to_string(),
                         _ => "pending".to_string(),
                     },
                     connected_label: v["connected_label"]
@@ -338,9 +335,7 @@ impl UiCard {
                     "latest_capture_url",
                 )?,
                 status: match v["status"].as_str().unwrap_or("running") {
-                    "running" | "waiting" | "done" | "error" => {
-                        v["status"].as_str().unwrap().to_string()
-                    }
+                    s @ ("running" | "waiting" | "done" | "error") => s.to_string(),
                     _ => "running".to_string(),
                 },
             }),
@@ -349,9 +344,7 @@ impl UiCard {
                 title: validate_safe_text(v["title"].as_str().unwrap_or(""), 160, "title")?,
                 path: validate_safe_text(v["path"].as_str().unwrap_or(""), 260, "path")?,
                 kind: match v["kind"].as_str().unwrap_or("document") {
-                    "document" | "spreadsheet" | "report" | "archive" | "code" => {
-                        v["kind"].as_str().unwrap().to_string()
-                    }
+                    s @ ("document" | "spreadsheet" | "report" | "archive" | "code") => s.to_string(),
                     _ => "document".to_string(),
                 },
                 summary: v["summary"]
@@ -376,7 +369,7 @@ impl UiCard {
                 id,
                 title: validate_safe_text(v["title"].as_str().unwrap_or(""), 160, "title")?,
                 format: match v["format"].as_str().unwrap_or("table") {
-                    "table" | "chart" | "metrics" => v["format"].as_str().unwrap().to_string(),
+                    s @ ("table" | "chart" | "metrics") => s.to_string(),
                     _ => "table".to_string(),
                 },
                 columns: v["columns"]
@@ -449,8 +442,8 @@ impl UiCard {
                 )?,
                 title: validate_safe_text(v["title"].as_str().unwrap_or(""), 160, "title")?,
                 status: match v["status"].as_str().unwrap_or("open") {
-                    "open" | "triaging" | "in_progress" | "verifying" | "resolved"
-                    | "escalated_human" => v["status"].as_str().unwrap().to_string(),
+                    s @ ("open" | "triaging" | "in_progress" | "verifying" | "resolved"
+                    | "escalated_human") => s.to_string(),
                     _ => "open".to_string(),
                 },
                 filed_by: match v["filed_by"].as_str().unwrap_or("employee") {
@@ -511,9 +504,11 @@ impl UiCard {
                 risk_tier,
                 diff_preview,
                 status,
+                yes,
             } => json!({
                 "id": id,
                 "kind": "PermissionGateCard",
+                "yes": yes,
                 "decision_id": decision_id,
                 "title": title,
                 "summary": summary,
@@ -672,5 +667,31 @@ mod summary_card_tests {
         assert_eq!(j["fields"][0]["before"], "$10");
         assert!(UiCard::from_json(&json!({"kind": "SummaryCard", "id": "c2", "title": "<script>x</script>"})).is_err());
         assert!(UiCard::from_json(&json!({"kind": "SummaryCard", "id": "c3", "title": "T", "link_url": "javascript:alert(1)"})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod card_defaults_tests {
+    use super::*;
+
+    /// The agent's `ui_card` call may leave out any choice field: the card then takes its usual value, and the request must not die.
+    #[test]
+    fn a_card_that_leaves_out_its_choice_fields_takes_the_usual_value() {
+        let make = |v: Value| UiCard::from_json(&v).unwrap().to_json();
+        let gate = make(json!({"kind": "PermissionGateCard", "id": "c1", "decision_id": "d1", "title": "Send it?", "summary": "One email"}));
+        assert_eq!((gate["risk_tier"].as_str(), gate["status"].as_str()), (Some("medium"), Some("pending")));
+        let wizard = make(json!({"kind": "SetupWizardCard", "id": "c2", "plugin_id": "outlook", "app_name": "Outlook"}));
+        assert_eq!((wizard["auth_kind"].as_str(), wizard["status"].as_str()), (Some("oauth2"), Some("pending")));
+        let swarm = make(json!({"kind": "SwarmProgressCard", "id": "c3", "swarm_id": "s1", "title": "Checking"}));
+        assert_eq!(swarm["status"], "running");
+        let file = make(json!({"type": "DeliverableCard", "id": "c4", "title": "Quote", "path": "quote.txt"}));
+        assert_eq!(file["file_kind"], "document");
+        let data = make(json!({"kind": "DataOutputCard", "id": "c5", "title": "Jobs"}));
+        assert_eq!(data["format"], "table");
+        let ticket = make(json!({"kind": "SupportTicketCard", "id": "c6", "ticket_id": "t1", "title": "Printer"}));
+        assert_eq!(ticket["status"], "open");
+        // What they do say still counts.
+        let said = make(json!({"kind": "PermissionGateCard", "id": "c7", "decision_id": "d2", "title": "Erase?", "summary": "Sam", "risk_tier": "high", "status": "approved"}));
+        assert_eq!((said["risk_tier"].as_str(), said["status"].as_str()), (Some("high"), Some("approved")));
     }
 }
