@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
-  Copy,
   Laptop,
   LogOut,
   Mic,
@@ -17,7 +16,6 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
-  Smartphone,
   Sun,
   X,
 } from "lucide-react";
@@ -34,6 +32,7 @@ import { SlidingNumber } from "@/components/ui/sliding-number";
 import { FocusSheet, openThing } from "@/chrome/FocusSheet";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill, Tag } from "@/parts";
+import { PhoneCode } from "@/shell/PhoneCode";
 import { BackupsPanel } from "@/shell/BackupsPanel";
 import { EmailPanel } from "@/shell/EmailPanel";
 import { ImportPanel } from "@/shell/ImportPanel";
@@ -348,6 +347,8 @@ export function SettingsSheet({
             </div>
           )}
 
+          {phoneUrls.length > 0 && <PhoneCode urls={phoneUrls} signedIn={Boolean(auth?.user)} />}
+
           <details className="group flex flex-col gap-2.5 border-t border-hairline pt-4" data-testid="account-details">
             <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-ink-3 [&::-webkit-details-marker]:hidden">
               <Shield className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -402,33 +403,6 @@ export function SettingsSheet({
                       />
                     )}
                   </div>
-                </div>
-              )}
-              {phoneUrls.length > 0 && (
-                <div className="flex flex-col gap-1.5 border-t border-hairline pt-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs text-ink-3">
-                    <Smartphone className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                    Open on your phone
-                  </span>
-                  {phoneUrls.map((url) => (
-                    <div key={url} className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-xs text-ink">{url}</span>
-                      <Button
-                        variant="outline"
-                        size="xs"
-                        aria-label={`Copy ${url}`}
-                        onClick={() => {
-                          if (typeof navigator !== "undefined" && navigator.clipboard) {
-                            void navigator.clipboard.writeText(url);
-                            toast.success("Copied");
-                          }
-                        }}
-                      >
-                        <Copy className="size-3" strokeWidth={1.5} aria-hidden="true" />
-                        Copy
-                      </Button>
-                    </div>
-                  ))}
                 </div>
               )}
             </div>
