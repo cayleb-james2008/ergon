@@ -113,6 +113,24 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
         });
         crate::duties::improve_cycle(&office, now);
         super::routes_improve::library_cycle(&st, now, false);
+        // The nightly check of the company's notes reads them all and asks the model, so it runs on its own thread.
+        if crate::memory_keeper::due(&st.cfg.data_dir, now) {
+            let st = st.clone();
+            std::thread::spawn(move || {
+                let mut model = st.cfg.clone();
+                {
+                    let live = st.model_cfg.lock().unwrap();
+                    (model.model_base_url, model.model_id, model.api_key) = (live.model_base_url.clone(), live.model_id.clone(), live.api_key.clone());
+                }
+                let keeper = crate::memory_keeper::Ctx { root: &st.cfg, auth: &st.auth, people: &st.people };
+                crate::memory_keeper::run(&keeper, &model, now, |pid, title, body| {
+                    let person = st.people.read().unwrap().people.iter().find(|p| p.id == pid).cloned();
+                    if let Some(p) = person {
+                        watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), pid, "memory", title, body);
+                    }
+                });
+            });
+        }
         // Anything that arrived while no one was looking (or that the model could not file earlier) gets its category.
         let mut model = st.cfg.clone();
         {

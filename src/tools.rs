@@ -2105,6 +2105,10 @@ pub fn execute_tool_full(
                 &ctx.person_id,
                 role,
             );
+            if args["tidied"].as_bool() == Some(true) {
+                // Notes the nightly check took out, with the way back, which is not in the tool line (the prompt has no room).
+                return Ok(serde_json::json!({"tidied": crate::memory_keeper::tidied(&ctx.root_data_dir, role, &allowed), "put_back": "write_company_memory with {\"restore\": \"<id>\"} puts one back"}).to_string());
+            }
             let query = args["query"]
                 .as_str()
                 .map(|s| s.trim().to_ascii_lowercase())
@@ -2132,6 +2136,11 @@ pub fn execute_tool_full(
             .to_string())
         }
         "write_company_memory" => {
+            if let Some(id) = args["restore"].as_str() {
+                let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+                let note = crate::memory_keeper::restore(&ctx.root_data_dir, role, id).map_err(|(_, m)| m)?;
+                return Ok(serde_json::json!({"ok": true, "entry": note.to_json()}).to_string());
+            }
             let category = args["category"].as_str().unwrap_or("fact");
             let scope = args["scope"].as_str().unwrap_or("company");
             let content = args["content"]
@@ -2139,13 +2148,14 @@ pub fn execute_tool_full(
                 .ok_or("write_company_memory needs args.content")?;
             crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, content)?;
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-            let entry = company_db::add_company_memory(
+            let entry = company_db::add_company_memory_from(
                 &ctx.root_data_dir,
                 role,
                 &ctx.person_id,
                 category,
                 scope,
                 content,
+                "agent",
             )
             .map_err(|(_, msg)| msg)?;
             Ok(serde_json::json!({
