@@ -817,6 +817,14 @@ pub fn think_next_step(on: bool) {
     THINK.with(|t| t.set(on as u8));
 }
 
+fn first_step_effort() -> &'static str {
+    match std::env::var("ERGON_FIRST_EFFORT").as_deref() {
+        Ok("low") => "low",
+        Ok("medium") => "medium",
+        _ => "high",
+    }
+}
+
 /// The next call is the task's first step (`ERGON_REASONING_EFFORT=first` thinks only here).
 pub fn think_first_step() {
     THINK.with(|t| t.set(2));
@@ -988,7 +996,7 @@ fn call_model_inner(
         if let Some(effort) = std::env::var("ERGON_REASONING_EFFORT").ok().filter(|e| !e.trim().is_empty()).or(default) {
             let effort = match effort.trim() {
                 "auto" if THINK.with(|t| t.get()) >= 1 => "high",
-                "first" if THINK.with(|t| t.get()) == 2 => "high",
+                "first" if THINK.with(|t| t.get()) == 2 => first_step_effort(),
                 "auto" | "first" => "none",
                 e => e,
             };

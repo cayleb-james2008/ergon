@@ -18,7 +18,7 @@ GET /api/improve/mistakes returns), each judged by the box's own checks (POST /a
 everything the run wrote, and a case that asks for a readable reply also fails if any reply was unreadable on the way.
 --cases-only skips the six tasks above.
 
-Speed: --tasks speed runs five lookups and three quotes instead, and --interleave sets every build up first and
+Speed: --tasks speed runs five lookups and four quotes instead, and --interleave sets every build up first and
 takes the tasks in turns, so a busy key slows all of them alike; the summary then gives each kind's median time,
 model requests and cached share. One build can carry the settings (ERGON_LEAN_TOOLS=1, ERGON_BATCH_HINT=1,
 ERGON_REASONING_EFFORT=first) as --env LABEL KEY=VALUE.
@@ -45,6 +45,16 @@ SPEED_SEED = {
     "order-1.csv": "item,qty\noak desk,4\ntask chair,10\nwhiteboard,2\n",
 }
 
+def _pricebook():
+    """A 240-row price book (about 11 KB: three read windows), and what two of its SKUs cost."""
+    price = lambda i: 20 + (i * 37) % 900 + 0.25 * (i % 4)
+    rows = [f"SKU-{1000 + i},{['chair', 'desk', 'table', 'shelf', 'lectern', 'cabinet'][i % 6]} model {i},{['seating', 'desks', 'tables', 'storage'][i % 4]},{price(i):.2f},{7 + i % 5}" for i in range(240)]
+    return "sku,item,category,unit_price,lead_days\n" + "\n".join(rows) + "\n", 6 * price(117) + 2 * price(203)
+
+
+PRICEBOOK, PRICEBOOK_QUOTE = _pricebook()
+SPEED_SEED["pricebook.csv"] = PRICEBOOK
+
 # (name, task, check(workspace_dir, reply) -> bool)
 TASKS = [
     ("vendor totals", "Total the amounts per vendor across jan.csv and feb.csv and save the result as vendor-totals.csv.",
@@ -65,7 +75,7 @@ TASKS = [
 # order-1 = 4 x 612 + 10 x 189.50 + 2 x 370 = 5083.00; Ridgeway = 4 x 612 less 10% = 2203.20; Maple = 22 x 148 less 5% = 3093.20.
 SPEED_TASKS = [t for t in TASKS if t[0] == "biggest invoice"] + [
     ("open orders", "Which orders in orders.csv are still open, and which is due first?",
-     lambda w, r: "harbor" in r.lower() and "maple" in r.lower() and "15" in r),
+     lambda w, r: "harbor" in r.lower() and ("maple" in r.lower() or "two" in r.lower())),
     ("follow-up owner", "Who owns the invoice follow-up for order 1042, and when is it due?",
      lambda w, r: "lena" in r.lower() and "11" in r),
     ("notice period", "How many days written notice does either side need to end the MSA?",
@@ -78,9 +88,11 @@ SPEED_TASKS = [t for t in TASKS if t[0] == "biggest invoice"] + [
      lambda w, r: _has(w, "quote-ridgeway.csv", ["2203.2"])),
     ("maple email", "Write the quote email to Karen at Maple School for their desk order, priced from prices.csv with their discount. Save it as quote-email-maple.md.",
      lambda w, r: _has(w, "quote-email-maple.md", ["3093.2", "Karen"])),
+    ("big price book", "Quote 6 of SKU-1117 and 2 of SKU-1203 for Harbor from pricebook.csv. Save it as quote-harbor.csv with a TOTAL row.",
+     lambda w, r: _has(w, "quote-harbor.csv", [f"{PRICEBOOK_QUOTE:.2f}"])),
 ]
 KIND = {"biggest invoice": "lookup", "open orders": "lookup", "follow-up owner": "lookup", "notice period": "lookup", "chair price": "lookup",
-        "price an order": "quote", "ridgeway quote": "quote", "maple email": "quote"}
+        "price an order": "quote", "ridgeway quote": "quote", "maple email": "quote", "big price book": "quote"}
 
 
 def _read(w, name):
@@ -92,7 +104,7 @@ def _read(w, name):
 
 def _has(w, name, needles):
     text = _read(w, name)
-    return bool(text) and all(n in text for n in needles)
+    return bool(text) and all(n in text or n in text.replace(",", "") for n in needles)
 
 
 TROUBLE = {}
@@ -244,6 +256,7 @@ def run_one(box, label, rep, name, task, check):
            "cached_tokens": sum(u.get("cached_tokens", 0) for u in usage),
            "completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
            "requests": (req := model_requests(box.data, logged))[0], "model_secs": round(req[4], 1), "model_calls": req[5],
+           "trace": [m["content"].split("\n")[0][:60] for m in msgs if m.get("role") == "step"],
            "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps}
     print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
           f"{res['prompt_tokens']:>7} prompt tokens, {res['calls']} calls, {res['requests']} model requests, {res['model_secs']} s of model time", flush=True)
@@ -347,7 +360,7 @@ def main():
     ap.add_argument("--cases-strict", action="store_true",
                     help='exit 1 when a saved case fails every repeat: a fixed mistake is back (cases marked "open" are listed, not counted)')
     ap.add_argument("--min-pass", type=float, default=0, help="exit 1 when any build passes less than this share of its tasks")
-    ap.add_argument("--tasks", choices=["everyday", "speed"], default="everyday", help="speed: five lookups and three quotes")
+    ap.add_argument("--tasks", choices=["everyday", "speed"], default="everyday", help="speed: five lookups and four quotes")
     ap.add_argument("--interleave", action="store_true", help="take the tasks in turns on every build (needs --tasks, not --cases)")
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")

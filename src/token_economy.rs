@@ -816,7 +816,7 @@ pub fn fold_builtin_tools(prompt: String, st: &TokenEconomyState, task: Option<&
         let name = body.split(' ').next().unwrap_or("");
         let is_tool = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
         let fold = if lean_tools() {
-            !LEAN_TOOLS.contains(&name) && !recently_used(st, name) && !named_by_task(name, "", task)
+            !LEAN_TOOLS.contains(&name) && !recently_used(st, name) && (std::env::var("ERGON_LEAN_STABLE").is_ok() || !named_by_task(name, "", task))
         } else {
             !CORE_BUILTIN_TOOLS.contains(&name) && should_fold_optional_tool(st, name, "", task)
         };

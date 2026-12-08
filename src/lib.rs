@@ -3838,6 +3838,23 @@ fn park_budget_gate_decision(
     (did, msg, card)
 }
 
+/// The look nearly every task opens with, done before the first model call: the model starts on the file it
+/// needs. It reads exactly as if the model had asked (and is as untrusted as any tool result).
+fn prefetch_listing(cfg: &Config, messages: &mut Vec<Value>) {
+    const SHOWN: usize = 60;
+    let Ok(listing) = tools::execute_tool(cfg, "list_dir", &json!({"path": "."})) else { return };
+    let names: Vec<&str> = listing.lines().filter(|l| !l.starts_with('(')).collect();
+    if names.is_empty() {
+        return;
+    }
+    let mut text = names.iter().take(SHOWN).copied().collect::<Vec<_>>().join("\n");
+    if names.len() > SHOWN {
+        text.push_str(&format!("\n…and {} more: list_dir or search_vault finds them", names.len() - SHOWN));
+    }
+    messages.push(json!({"role": "assistant", "content": json!({"tool": "list_dir", "args": {"path": "."}}).to_string()}));
+    messages.push(json!({"role": "user", "content": tripwire::spotlight("list_dir", &text)}));
+}
+
 /// One agent loop: model → tool → model → … until done or the step
 /// cap. Steps are pushed into the thread as they happen (subagent
 /// steps are labelled with the subagent's name). Returns the done
@@ -3877,10 +3894,11 @@ fn run_loop(
     // Subagent runs get their own provider session: if the provider
     // keys conversation state on the session header, the two
     // personas must not interleave in one server-side conversation.
+    let key = if std::env::var("ERGON_SESSION_KEY").is_ok_and(|v| v == "person") { ctx.person_id.as_str() } else { thread_id };
     let session = if session_tag.is_empty() {
-        format!("ergon-{thread_id}")
+        format!("ergon-{key}")
     } else {
-        format!("ergon-{thread_id}-{session_tag}")
+        format!("ergon-{key}-{session_tag}")
     };
     let mut messages: Vec<Value> = vec![json!({"role": "system", "content": system})];
     messages.extend(
@@ -3890,6 +3908,9 @@ fn run_loop(
             .cloned(),
     );
     messages.push(json!({"role": "user", "content": prompt_override.unwrap_or(task)}));
+    if label.is_none() && allow_delegate && prior_steps.is_empty() && std::env::var("ERGON_PREFETCH").is_ok_and(|v| v == "1") {
+        prefetch_listing(cfg, &mut messages);
+    }
     let mut steps: Vec<String> = prior_steps.to_vec();
 
     // Two caps, both enforced: this loop's own step cap, and the
