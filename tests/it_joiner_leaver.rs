@@ -439,6 +439,7 @@ fn erasing_a_turned_off_person_deletes_their_folder_and_account_and_nothing_of_a
 
     let outcome = w.answer(shown["id"].as_str().unwrap(), true);
     assert!(outcome.starts_with("Done.") && outcome.contains("Deleted Lee Leaver's account"), "{outcome}");
+    assert!(outcome.contains("Left as it is:") && !outcome.contains("Still to do"), "what stays is not a to-do\n{outcome}");
     assert!(!lcfg.data_dir.exists(), "their whole folder is gone");
     assert!(ergon_rs::auth::AuthStore::load(&w.cfg.data_dir).find_by_username("lee").is_none());
     assert!(!w.can_sign_in("lee"));
@@ -483,6 +484,8 @@ fn a_chat_rule_set_by_an_admin_deletes_old_chat_on_the_running_box_and_keeps_new
     assert!(before.contains("tender figures from long ago"), "Sam's open chat has the old message before any rule: {before}");
 
     // Too short a rule is refused; a real one waits for the yes and says how much it would delete.
+    assert!(w.ask(&w.admin, json!({"kind": "retention", "days": 730})).unwrap().contains("older than 2 years"));
+    w.answer(&w.pending()[0]["id"].as_str().unwrap().to_string(), false);
     assert!(w.ask(&w.admin, json!({"kind": "retention", "days": 3})).unwrap_err().contains("at least 7 days"));
     assert!(w.ask(&sam, json!({"kind": "retention", "days": 90})).unwrap_err().contains("only an administrator"));
     let card = w.ask(&w.admin, json!({"kind": "retention", "days": 90})).unwrap();
