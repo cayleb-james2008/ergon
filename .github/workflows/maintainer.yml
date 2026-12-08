@@ -2,15 +2,17 @@ name: maintainer
 
 # Ergon fixes its own small bugs. A small fix a box finds in itself reaches this repository as an issue labelled
 # `ergon-fix` (see improve::file_fix). This workflow then: refuses it if it asks to loosen a safety rule, has an agent
-# write the fix and a test (scripts/maintainer.py), runs the whole CI on the branch, merges, checks the merged commit with the
-# real AI, and only then bumps the version and starts the release, so every box's updater offers it. If the real-model check
-# fails twice the merge is taken back and nothing is released.
+# write the fix and a test (scripts/maintainer.py), runs the whole CI on the branch, merges, tries the merged code on a company's
+# own recent work the way every box does before it installs a version (scripts/maintainer_judge.py, the update trial: nothing may
+# get worse, cost clearly more, or run much slower), and only then bumps the version and starts the release, so every box's
+# updater offers it. If the trial holds it twice the merge is taken back and nothing is released.
 #
 # Who may start it: a person with write access labelling an issue that a collaborator opened, or running this by hand. Anyone
 # else's issue is ignored. Kill switch: set the repository variable ERGON_MAINTAINER to "off" (Settings > Variables).
-# A drill that touches nothing real: push a branch named maintainer-trial/<name> holding .maintainer-trial.json
-# ({"title", "body", "plant": "patch that brings an old bug back", "inject": "patch to use instead of the agent"}); the work then
-# lands on a throwaway branch (maintainer-sandbox/<run>) and nothing is released. evidence/maintainer/ holds the drills.
+# A drill that touches nothing real: run this by hand with `drill` set to one of evidence/maintainer/drills/*.json (or push a branch
+# named maintainer-trial/<name> holding .maintainer-trial.json). A drill is {"title", "body", "plant": "patch that brings an old bug
+# back", "inject": "patch to use instead of the agent"}; the work lands on a throwaway branch (maintainer-sandbox/<run>), nothing
+# is released, and both branches are deleted when it ends. evidence/maintainer/ holds the drills.
 on:
   issues:
     types: [labeled]
@@ -20,7 +22,10 @@ on:
     inputs:
       issue:
         description: Number of an issue to run again
-        required: true
+        required: false
+      drill:
+        description: Or a drill to run on a throwaway branch (evidence/maintainer/drills/<name>.json)
+        required: false
 
 permissions: {}
 
@@ -56,6 +61,7 @@ jobs:
           ISSUE: ${{ toJSON(github.event.issue) }}
           SENDER: ${{ github.event.sender.login }}
           ASKED: ${{ inputs.issue }}
+          DRILL: ${{ inputs.drill }}
         run: |
           set -euo pipefail
           t="$RUNNER_TEMP/ticket.json"
@@ -63,15 +69,27 @@ jobs:
             case "$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$SENDER/permission" --jq .permission)" in admin|write|maintain) ;; *) return 1;; esac
             case "$(jq -r .author_association "$1")" in OWNER|MEMBER|COLLABORATOR) ;; *) return 1;; esac
           }
+          drill=""
           case "$GITHUB_EVENT_NAME" in
             issues) printf '%s' "$ISSUE" > "$RUNNER_TEMP/issue.json" ;;
-            workflow_dispatch) gh api "repos/$GITHUB_REPOSITORY/issues/$ASKED" > "$RUNNER_TEMP/issue.json"; SENDER="$GITHUB_ACTOR" ;;
+            push) drill=.maintainer-trial.json ;;
+            workflow_dispatch)
+              if [ -n "$DRILL" ]; then drill="$DRILL"
+              else
+                [ -n "$ASKED" ] || { echo "Give an issue number, or a drill."; exit 1; }
+                gh api "repos/$GITHUB_REPOSITORY/issues/$ASKED" > "$RUNNER_TEMP/issue.json"; SENDER="$GITHUB_ACTOR"
+              fi ;;
           esac
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            [ -f .maintainer-trial.json ] || { echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
-            jq '{number: 0, title, body: (.body // ""), inject: (.inject // "")}' .maintainer-trial.json > "$t"
+          if [ -n "$drill" ]; then
+            case "$drill" in
+              *..*) drill="" ;;
+              .maintainer-trial.json | evidence/maintainer/drills/*.json) ;;
+              *) drill="" ;;
+            esac
+            [ -n "$drill" ] && [ -f "$drill" ] || { echo "No such drill: ${DRILL:-.maintainer-trial.json}" | tee -a "$GITHUB_STEP_SUMMARY"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+            jq '{number: 0, title, body: (.body // ""), inject: (.inject // "")}' "$drill" > "$t"
             # A drill can first bring back a bug that was fixed before (plant: a patch that undoes the old fix and its test).
-            plant=$(jq -r '.plant // ""' .maintainer-trial.json)
+            plant=$(jq -r '.plant // ""' "$drill")
             if [ -n "$plant" ]; then
               git config user.name "Cayleb Alvarez-James"; git config user.email "caylebalvarezjames@gmail.com"
               git apply "$plant" && git commit -qam "Drill: bring the bug back"
@@ -229,29 +247,38 @@ jobs:
           done
           say ergon-failed "Could not merge the fix after three tries."; exit 1
 
-      - name: Hand the AI key to the check
+      - name: Hand the AI key to the judge
         if: steps.land.outputs.sha != ''
         env:
           KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: umask 077; printf %s "$KEY" > "$RUNNER_TEMP/model-key"
 
-      # The same six tasks the nightly check runs, on exactly the commit that was just merged. A bad run is repeated once, so a
-      # busy AI service does not undo a good fix.
-      - name: Check the merged commit with the real AI
+      # The update trial every box runs before it installs a version, run on this merge: the code before it is the running build,
+      # the code after it the new one, tried on a company the real AI made. A held verdict is asked for once more, so a busy AI
+      # service does not undo a good fix.
+      - name: Try the merged code on a company's own work
         id: check
         if: steps.land.outputs.sha != ''
+        env:
+          LAND: ${{ steps.land.outputs.sha }}
         run: |
           set -uo pipefail
           . scripts/maintainer-lib.sh
-          clean cargo build --locked --bin ergon || { echo "green=false" >> "$GITHUB_OUTPUT"; exit 0; }
-          green=false
-          for try in 1 2; do
-            if python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --min-pass 0.5 --out "$RUNNER_TEMP/eval.json" main=target/debug/ergon | tee "$RUNNER_TEMP/eval.txt"; then green=true; break; fi
-            sleep 90
-          done
+          build() { clean cargo build --locked --bin ergon && cp target/debug/ergon "$1" && strip "$1"; }
+          green=false; line="The merged code did not build."
+          if build "$RUNNER_TEMP/after" && git checkout -q "$LAND~1" && build "$RUNNER_TEMP/before" && git checkout -q "$LAND"; then
+            for try in 1 2; do
+              rm -f "$RUNNER_TEMP/judge.json"
+              python3 scripts/maintainer_judge.py --key-file "$RUNNER_TEMP/model-key" --before "$RUNNER_TEMP/before" --after "$RUNNER_TEMP/after" --out "$RUNNER_TEMP/judge.json" | tee "$RUNNER_TEMP/judge.txt"
+              line=$(jq -r '.line | gsub("\n"; " ")' "$RUNNER_TEMP/judge.json" 2>/dev/null || echo "The trial did not finish.")
+              [ "$(jq -r .code "$RUNNER_TEMP/judge.json" 2>/dev/null)" = 0 ] && { green=true; break; }
+              sleep 90
+            done
+          fi
           rm -f "$RUNNER_TEMP/model-key"
-          { echo '```'; tail -n 1 "$RUNNER_TEMP/eval.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; echo "$line"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           echo "green=$green" >> "$GITHUB_OUTPUT"
+          echo "line=$line" >> "$GITHUB_OUTPUT"
 
       - name: Release it, or take it back
         if: steps.land.outputs.sha != ''
@@ -260,6 +287,7 @@ jobs:
           TARGET: ${{ steps.ticket.outputs.target }}
           LAND: ${{ steps.land.outputs.sha }}
           GREEN: ${{ steps.check.outputs.green }}
+          LINE: ${{ steps.check.outputs.line }}
           CI_URL: ${{ steps.ci.outputs.url }}
           TRIES: ${{ steps.ci.outputs.tries }}
         run: |
@@ -275,17 +303,31 @@ jobs:
             done
             [ "$ok" = true ] || { say ergon-failed "The fix is merged and checked but the release could not be prepared. A person needs to look."; exit 1; }
             [ "$TARGET" = "$DEFAULT_BRANCH" ] && gh workflow run release.yml --ref "$TARGET"
-            say ergon-shipped "Fixed in $v. All the tests passed$([ "$TRIES" = 2 ] && echo " on the second try (one check failed on its own the first time)") ($CI_URL) and the real-model check passed on the merged code. Every box's updater now offers it."
+            say ergon-shipped "Fixed in $v. All the tests passed$([ "$TRIES" = 2 ] && echo " on the second try (one check failed on its own the first time)") ($CI_URL) and the update trial every box runs passed on the merged code. $LINE Every box's updater now offers it."
             [ "$N" = 0 ] || gh issue close "$N" >/dev/null || true
           else
             ok=false
             for try in 1 2 3; do
               git fetch -q origin "$TARGET"; git reset -q --hard "origin/$TARGET"
-              git revert --no-edit "$LAND" >/dev/null || { git revert --abort; say ergon-failed "The real-model check failed after the fix was merged, and it could not be taken back cleanly. A person needs to look now."; exit 1; }
-              git commit -q --amend -m "Take back: $TITLE" -m "Ergon-Fix: #$N (the real-model check failed)"
+              git revert --no-edit "$LAND" >/dev/null || { git revert --abort; say ergon-failed "The update trial held the merged fix, and it could not be taken back cleanly. A person needs to look now."; exit 1; }
+              git commit -q --amend -m "Take back: $TITLE" -m "Ergon-Fix: #$N (the update trial held it)"
               push HEAD:"$TARGET" && { ok=true; break; }
             done
-            [ "$ok" = true ] || { say ergon-failed "The real-model check failed after the fix was merged and taking it back did not push. A person needs to look now."; exit 1; }
-            say ergon-reverted "The real-model check failed twice after the fix was merged, so it was taken back and nothing was released."
+            [ "$ok" = true ] || { say ergon-failed "The update trial held the merged fix and taking it back did not push. A person needs to look now."; exit 1; }
+            say ergon-reverted "The update trial held the fix twice after it was merged ($LINE), so it was taken back and nothing was released."
             exit 1
           fi
+
+      # A landed fix leaves its branch behind, and a drill is all throwaway. A fix that did not land keeps its branch for a person to read.
+      - name: Tidy up
+        if: always() && steps.ticket.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.fix.outputs.branch }}
+          LANDED: ${{ steps.land.outputs.sha }}
+          TARGET: ${{ steps.ticket.outputs.target }}
+        run: |
+          gh auth setup-git >/dev/null 2>&1
+          gone=""; [ -n "$LANDED" ] && gone="$BRANCH"
+          case "$TARGET" in maintainer-sandbox/*) gone="$BRANCH $TARGET" ;; esac
+          for b in $gone; do git push -q origin --delete "$b" || true; done
