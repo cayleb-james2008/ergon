@@ -57,6 +57,7 @@ Tests named below were run on the current tree (see the end of the file for the 
 | 33 | Our software is MIT-licensed, no lock-in | **Proven** | `LICENSE` | |
 | 34 | Cost of about $165 a month to start | **Not proven** | Plan prices from the provider; no invoice exists yet | Depends on what the customer buys. Re-check before saying it |
 | 35 | The provider keeps the customer's requests 0 days; no training on them | **Not proven by us** | Provider's published terms, read on 5 Dec | Terms change; re-read before the meeting |
+| 36 | Any app with a web API can be connected from its docs: the agent reads, a sign-in button asks for the key once, changes always wait for a yes | **Proven (stand-in apps, real model)** | `tests/app_connect.rs`, `scripts/connect_apps_proof.py`, `evidence/connect-apps/`, `docs/APP-CONNECT.md` | Six stand-in apps on this computer, not real products. Real model (DeepSeek V4.1 Flash): 15 of 15 apps connected and answered in three runs, then 10 of 10 on the code that merged, then 12 of 12 on six apps after the last fix; every change held then sent once after a yes, 0 keys found anywhere. Before a wording fix the docs-page-only app missed its change 2 of 8 times. Not done: browser pop-up sign-in, company-wide shared keys, YAML files read by the tool |
 
 ## The honest gaps on the meeting page, one by one
 
