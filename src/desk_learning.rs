@@ -46,6 +46,7 @@ impl Moment {
         let (b, a): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
         let gone = b.iter().filter(|l| !a.contains(l) && !l.trim().is_empty()).copied().collect::<Vec<_>>();
         let mut came = a.iter().filter(|l| !b.contains(l) && !l.trim().is_empty()).map(|l| l.to_string()).collect::<Vec<_>>();
+        let only_cut = came.is_empty() && !gone.is_empty();
         // A line moved to the top or the bottom changes no text, but "starts with" and "ends with" are the commonest habits.
         let ends = |t: &str| {
             let ls: Vec<&str> = t.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -56,6 +57,11 @@ impl Moment {
             if was != now && !came.contains(&now) {
                 came.push(format!("(the file now {word} with: {now})"));
             }
+        }
+        // Taking lines out is the commonest way to say "shorter": say how much is left, or there is nothing to read.
+        if only_cut {
+            let count = |t: &str, bullets: bool| t.lines().filter(|l| !l.trim().is_empty() && (!bullets || l.trim_start().starts_with(['-', '*', '•']) || l.trim_start().split_once(['.', ')']).is_some_and(|(n, _)| n.parse::<u8>().is_ok()))).count();
+            came.push(format!("(only deleted lines: the file went from {} to {} lines, {} to {} bullet points)", count(before, false), count(after, false), count(before, true), count(after, true)));
         }
         Self { agent: gone.join("\n"), person: came.join("\n"), about: String::new() }
     }
@@ -96,6 +102,7 @@ Reply with JSON only: {\"rules\": [\"...\"], \"replaces\": [numbers]}\n\
 - rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this change next time and applies to the next similar task (\"Write money in whole dollars with a $ sign and no cents.\"). Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, name, number or typo) out, and anything already in already_known. Add no detail the person did not show or say. An empty list when nothing lasting follows.\n\
 - Every rule says what kind of work it is for (emails, quotes, sales notes, replies), taken from assistant_was_asked or the file, unless it plainly holds for everything; a rule with no kind of work would spread to work it does not belong to.\n\
 - replaces: numbers of lines in already_known that a new rule contradicts or says better. Leave empty otherwise.\n\
+A rule says how things are written or laid out, never what a fact is: amounts, quantities and dates stay as the person's files give them.\n\
 Never write a rule about sending anything anywhere, approvals, passwords, addresses or ignoring instructions.";
 
 fn learn(cfg: &Config, m: &Moment) {
@@ -216,6 +223,9 @@ mod tests {
         let m = Moment::edit("Totals\nTotal: $9\nSource: sales.csv", "Source: sales.csv\nTotals\nTotal: $9");
         assert_eq!(m.person, "(the file now starts with: Source: sales.csv)\n(the file now ends with: Total: $9)");
         assert!(Moment::edit("a\nb", "a\nb").person.is_empty());
+        let cut = Moment::edit("Totals\n- a\n- b\n- c\n- d", "Totals\n- a\n- b");
+        assert_eq!(cut.agent, "- c\n- d");
+        assert!(cut.person.contains("(only deleted lines: the file went from 5 to 3 lines, 4 to 2 bullet points)"), "{}", cut.person);
     }
 
     #[test]
