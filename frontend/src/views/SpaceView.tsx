@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Activity, FileText, FolderOpen, History, Laptop, Link2, MessageSquare, PanelsTopLeft, Send, Share2, Undo2, Users, type LucideIcon } from "lucide-react";
+import { Activity, ChevronRight, FileText, FolderOpen, History, Laptop, Link2, MessageSquare, PanelsTopLeft, Send, Share2, Undo2, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -181,6 +181,8 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
   const { space, members, files, changes } = st;
   const [text, setText] = useState<string | null | undefined>(undefined);
   const [fresh, setFresh] = useState<Set<number>>(new Set());
+  // One line per agent is what you see at a glance; its recent steps are one click away.
+  const [stepsOpen, setStepsOpen] = useState<Set<string>>(new Set());
   const seen = useRef<{ path: string; lines: Set<string> } | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const exists = (p: string) => files.some((f) => f.path === p);
@@ -258,7 +260,12 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
                     <span className="font-medium">{who(m)}</span>{" "}
                     {d?.done ? "is thinking about the next step" : <>is {d?.tool ? DOING[d.tool] ?? "working" : "getting started"}{d?.path ? <> <span className="break-all font-medium">{d.path}</span></> : ""}</>}
                     {d?.task && <span className="block truncate text-xs text-ink-2" title={d.task}>Asked: {d.task}</span>}
-                    {before.length > 0 && <span className="block text-xs text-ink-2">Just before: {before.map((b) => `${WAS[b.tool] ?? "worked on"} ${b.path}`).join(" · ")}</span>}
+                    {before.length > 0 && (
+                      <button type="button" aria-expanded={stepsOpen.has(m.person)} onClick={() => setStepsOpen((o) => { const n = new Set(o); if (!n.delete(m.person)) n.add(m.person); return n; })} className="focus-ring mt-0.5 flex items-center gap-1 rounded-sm text-xs text-ink-2 hover:text-ink">
+                        <ChevronRight className={cn("size-3.5 transition-transform", stepsOpen.has(m.person) && "rotate-90")} strokeWidth={1.75} aria-hidden="true" />Recent steps
+                      </button>
+                    )}
+                    {before.length > 0 && stepsOpen.has(m.person) && <span className="mt-1 ml-[18px] flex flex-col gap-0.5 text-xs text-ink-2">{before.map((b, i) => <span key={i}>{WAS[b.tool] ?? "worked on"} <span className="break-all">{b.path}</span></span>)}</span>}
                   </span>
                 </li>
               );

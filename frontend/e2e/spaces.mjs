@@ -82,7 +82,8 @@ try {
     const canvas = dana.getByTestId("space-canvas");
     // Between two steps the agent is thinking, and the step it just finished is still named.
     await canvas.getByText(/Marcus Bell's agent is thinking about the next step/).waitFor({ timeout: 20000 });
-    const before = await canvas.getByText(/Just before: read plan\.md/).count();
+    await canvas.getByRole("button", { name: "Recent steps" }).click();
+    const before = await canvas.getByText("read plan.md", { exact: true }).count();
     const asked = await canvas.getByText(/Asked: ASK:slow write the site notes/).count();
     await shot(dana, "02b-dana-watches-agent-work");
     await canvas.getByRole("heading", { name: "notes.md" }).waitFor({ timeout: 30000 });
@@ -104,7 +105,9 @@ try {
     await dana.waitForTimeout(500);
     const inView = await line.evaluate((el) => { const o = el.closest("ol").getBoundingClientRect(), r = el.getBoundingClientRect(); return r.top >= o.top && r.bottom <= o.bottom; });
     const words = await line.innerText();
-    const named = await canvas.getByText(/Just before: .*edited long\.md/).count();
+    const steps = canvas.getByRole("button", { name: "Recent steps" });
+    if ((await steps.getAttribute("aria-expanded")) !== "true") await steps.click();
+    const named = await canvas.getByText(/^edited long\.md$/).count();
     const stays = await canvas.getByRole("heading", { name: "Right now" }).isVisible();
     await shot(dana, "02e-long-file-marked");
     await canvas.getByText("No agent is working right now.").waitFor({ timeout: 30000 });
