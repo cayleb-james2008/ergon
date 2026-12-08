@@ -105,7 +105,14 @@ fn wake_all(dir: &Path) {
 }
 
 /// Decisions a person may answer straight from the lock screen: a plain yes or no, where the question says it all.
-const ANSWERABLE: &[&str] = &["question", "tool_offer", "connector_delivery", "plugin_action", "cli_adapter", "mcp_tool_call", "pc_work", "memory_note", "repeat_task", "install_app"];
+/// A question the agent asked in its own words ("checkpoint") counts too, but only when the alert shows all of it.
+const ANSWERABLE: &[&str] = &["question", "checkpoint", "tool_offer", "connector_delivery", "plugin_action", "cli_adapter", "mcp_tool_call", "pc_work", "memory_note", "repeat_task", "install_app"];
+/// How much of a question the alert shows. A Yes is only offered on what the person can read in full.
+const SHOWN: usize = 240;
+
+fn clip(s: &str) -> String {
+    if s.chars().count() <= SHOWN { s.to_string() } else { format!("{}…", s.chars().take(SHOWN - 1).collect::<String>().trim_end()) }
+}
 
 /// What a woken phone shows: the last few things that need this person and are still unread, newest first.
 pub fn alerts(dir: &Path) -> Vec<Value> {
@@ -119,9 +126,10 @@ pub fn alerts(dir: &Path) -> Vec<Value> {
         .take(3)
         .map(|n| {
             let d = pending.iter().find(|d| d["status"] == "pending" && n.card_type == "decision" && d["id"] == n.card_id.as_str());
-            let simple = d.filter(|d| d["input_mode"] != "choice" && d["kind"].as_str().is_some_and(|k| ANSWERABLE.contains(&k)));
             let body = d.and_then(|d| d["summary"].as_str()).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or(n.body);
-            json!({"id": n.id, "title": n.title, "body": crate::truncate(&body, 160), "decision": simple.map(|d| d["id"].clone())})
+            let plain = |d: &Value| matches!(d["input_mode"].as_str(), None | Some("approve_reject")) && d["inspect_files"].as_array().is_none_or(|f| f.is_empty());
+            let simple = d.filter(|d| plain(d) && d["kind"].as_str().is_some_and(|k| ANSWERABLE.contains(&k)) && body.chars().count() <= SHOWN);
+            json!({"id": n.id, "title": n.title, "body": clip(&body), "decision": simple.map(|d| d["id"].clone())})
         })
         .collect()
 }
@@ -147,5 +155,27 @@ mod tests {
         let claims: Value = serde_json::from_slice(&crate::tripwire::base64_decode(signed.split('.').nth(1).unwrap()).unwrap()).unwrap();
         assert_eq!(claims["aud"], "https://fcm.googleapis.com");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_yes_is_only_offered_on_a_question_the_alert_shows_in_full() {
+        let alert = |n: usize, prompt: &str, extra: Value| {
+            let dir = std::env::temp_dir().join(format!("ergon-phone-alerts-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let id = crate::records::add_decision_with(&dir, "checkpoint", prompt, None, "t", extra);
+            crate::proactive_offers::emit_notification(&dir, None, "pat", "approval_parked", "Checkpoint awaiting your input", prompt, "decision", &id);
+            let got = alerts(&dir).remove(0);
+            let _ = std::fs::remove_dir_all(&dir);
+            (got, id)
+        };
+        let (a, id) = alert(1, "Send Harbor Dental the quote for $4,680?", json!({"input_mode": "approve_reject"}));
+        assert_eq!(a["decision"], id.as_str(), "a short yes-or-no the agent asked can be answered from the alert");
+        let long = "Is this right? ".repeat(30);
+        let (a, _) = alert(2, &long, json!({"input_mode": "approve_reject"}));
+        assert!(a["decision"].is_null() && a["body"].as_str().unwrap().chars().count() <= SHOWN, "a question too long to show in full opens Ergon");
+        let (a, _) = alert(3, "Which day?", json!({"input_mode": "choice", "choices": ["Tue", "Wed"]}));
+        assert!(a["decision"].is_null(), "a question with named choices opens Ergon");
+        let (a, _) = alert(4, "Is the draft fine?", json!({"input_mode": "approve_reject", "inspect_files": ["draft.md"]}));
+        assert!(a["decision"].is_null(), "files to look at open Ergon");
     }
 }
