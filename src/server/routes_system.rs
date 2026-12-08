@@ -1794,11 +1794,8 @@ pub(super) fn try_route_system(
                 }
             };
             let _guard = state.backup_lock.lock().unwrap_or_else(|p| p.into_inner());
-            let restored = backup::restore_backup(&resolved, &root_cfg.data_dir, true);
-            crate::watch::note_restore(&root_cfg.data_dir, name, restored.as_ref().map(|s| (s.restored_files, s.total_bytes)).map_err(String::as_str));
-            match restored {
+            match crate::it_desk::restore_from_backup(&resolved, &root_cfg.data_dir, true) {
                 Ok(summary) => {
-                    crate::it_desk::replay_erasures(&root_cfg.data_dir);
                     reload_state_after_restore(state);
                     let next_cfg = backup::load_backup_config(&root_cfg.data_dir);
                     let next_dir = next_cfg.effective_local_dir(&root_cfg.data_dir);

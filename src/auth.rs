@@ -1291,6 +1291,20 @@ impl AuthStore {
         }
     }
 
+    /// After a restore put other files back: take the accounts and company sign-in the files now hold. Sessions are
+    /// not read from them (one that was ended on purpose must not come back); the live ones stay, except those of an
+    /// account the restore removed or turned off.
+    pub fn reload_from_disk(&self) {
+        let users = Self::load_users_file(&Self::users_path(&self.root_data_dir));
+        let mut oidc = Self::load_oidc_file(&self.root_data_dir);
+        oidc.apply_env_overrides();
+        let mut inner = self.inner.write().unwrap_or_else(|p| p.into_inner());
+        inner.sessions.retain(|_, s| users.iter().any(|u| u.id == s.user_id && !u.disabled));
+        inner.users = users;
+        inner.oidc = oidc;
+        let _ = self.persist_sessions_locked(&inner);
+    }
+
     fn load_users_file(path: &Path) -> Vec<AuthUser> {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Vec::new();
