@@ -250,7 +250,7 @@ impl UiCard {
                     .filter(|s| !contains_unsafe_markup(s))
                     .map(|s| crate::truncate(s, 2400)),
                 status: match v["status"].as_str().unwrap_or("pending") {
-                    "pending" | "approved" | "denied" | "revised" => {
+                    "pending" | "approved" | "denied" | "revised" | "failed" => {
                         v["status"].as_str().unwrap().to_string()
                     }
                     _ => "pending".to_string(),

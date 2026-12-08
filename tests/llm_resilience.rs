@@ -304,6 +304,8 @@ fn mid_run_sigkill_crash_auto_resumes_on_restart_and_completes() {
     let mock_addr = mock_listener.local_addr().unwrap();
     let (entered_call2_tx, entered_call2_rx) = mpsc::channel::<()>();
     let (release_call2_tx, release_call2_rx) = mpsc::channel::<()>();
+    let (entered_resume_tx, entered_resume_rx) = mpsc::channel::<()>();
+    let (release_resume_tx, release_resume_rx) = mpsc::channel::<()>();
     let resumed_bodies: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let resumed_bodies_bg = resumed_bodies.clone();
     let mock_calls = Arc::new(AtomicUsize::new(0));
@@ -325,6 +327,10 @@ fn mid_run_sigkill_crash_auto_resumes_on_restart_and_completes() {
             }
             if idx >= 2 {
                 resumed_bodies_bg.lock().unwrap().push(req_body);
+            }
+            if idx == 2 {
+                let _ = entered_resume_tx.send(());
+                let _ = release_resume_rx.recv_timeout(Duration::from_secs(20));
             }
             let payload = match idx {
                 0 => json!({
@@ -451,6 +457,22 @@ fn mid_run_sigkill_crash_auto_resumes_on_restart_and_completes() {
     let mut restart_cfg = td.cfg.clone();
     restart_cfg.model_base_url = format!("http://127.0.0.1:{}/v1", mock_addr.port());
     let restarted_addr = spawn_inproc_server(restart_cfg);
+
+    // A browser sends a cut-off request again by itself: while the first copy is being resumed it must not run twice.
+    entered_resume_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("resumed run reached the model");
+    let (again_tx, again_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let body = json!({"message": "Write phase1.md then phase2.md and summarize."}).to_string();
+        let _ = again_tx.send(http_req(restarted_addr, "POST", "/api/chat", &body));
+    });
+    let again = again_rx.recv_timeout(Duration::from_secs(5));
+    let _ = release_resume_tx.send(());
+    let (st_again, again_v) = again.expect("the resent request started a second run instead of answering at once");
+    assert_eq!(st_again, 202, "{again_v}");
+    assert_eq!(again_v["run_id"], json!(crashed_run_id), "{again_v}");
+    assert_eq!(again_v["thread_id"], json!(crashed_thread_id), "{again_v}");
 
     // 5. Wait for automatic startup recovery + resume to complete cleanly.
     let deadline = Instant::now() + Duration::from_secs(10);
