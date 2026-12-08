@@ -1875,6 +1875,13 @@ fn offers_a_decision(tool: &str, result_text: &str) -> bool {
     tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
 
+/// A "what/why/how...?" asked of the agent that only looked things up: an answer, not work done for the person.
+fn is_plain_question(task: &str, tools_seen: &str) -> bool {
+    let t = task.trim().to_ascii_lowercase();
+    let asks = ["what", "why", "how", "when", "where", "who", "which", "did", "does", "is", "are", "was", "has", "have"].iter().any(|w| t.strip_prefix(w).is_some_and(|r| r.starts_with(' ')));
+    asks && t.ends_with('?') && !["send_mail", "invoke_connector", "run_plugin_action", "request_it_change", "write_file", "delete_file"].iter().any(|w| tools_seen.contains(w))
+}
+
 /// The learned facts and preferences in a memory file: every bullet
 /// that is not an identity line. Identity is exactly the two seeded
 /// lines (`- Name: …`, `- Role: …`); everything else in the file is
@@ -2360,7 +2367,22 @@ fn system_prompt_for_session(
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
     }
-    let today_line = records::today_line(&cfg.data_dir, records::now_millis());
+    let mut today_line = records::today_line(&cfg.data_dir, records::now_millis());
+    // What became of the requests asked recently comes from the record, never from memory of a chat.
+    {
+        let now = records::now_millis();
+        let mut asked: Vec<Value> = records::load_decisions(&cfg.data_dir).into_iter().filter(|d| now.saturating_sub(d["ts"].as_u64().unwrap_or(0)) < 7 * 86_400_000).collect();
+        asked.sort_by_key(|d| d["resolved_ts"].as_u64().or(d["ts"].as_u64()).unwrap_or(0));
+        for d in asked.iter().rev().take(6) {
+            let what = truncate(d["summary"].as_str().unwrap_or(""), 120);
+            match d["status"].as_str() {
+                Some("approved") => today_line.push_str(&format!("\nYour person answered YES to \"{what}\": {}", truncate(d["outcome"].as_str().unwrap_or(""), 160))),
+                Some("denied") => today_line.push_str(&format!("\nYour person answered NO to \"{what}\": nothing was done, and it is NOT waiting any more")),
+                Some("pending") => today_line.push_str(&format!("\nStill waiting for your person's answer: \"{what}\"")),
+                _ => {}
+            }
+        }
+    }
     let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
         .iter()
         .find(|n| remote_tunnel::is_node_connected(&n.id))
@@ -2396,6 +2418,7 @@ fn system_prompt_for_session(
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - Facts from records only: say a job, quote or invoice is paid, invoiced, shipped, delivered or overdue, give a date, a past price or an invoice number, only when a record you read this run says so; otherwise say \"I found no record of it\" and do not guess from a similar record.\n\
+         - Say a length of time over a year in years (730 days is 2 years), and never print request ids or account ids.\n\
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
@@ -4589,12 +4612,14 @@ fn run_loop(
             let (mut question, mut detail) = plain_ask(&tool, &args, &result_text);
             let mut risk_tier = risk_tier;
             // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
+            let mut yes_label = String::new();
             if tool == "request_it_change" {
                 if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
                     // A change that cannot be undone (an erase) shows the "Big step" mark, as the Today card does.
                     if d["hold"] == true || d["payload"]["hold"] == true {
                         risk_tier = "high";
                     }
+                    yes_label = d["payload"]["yes"].as_str().or_else(|| d["yes"].as_str()).unwrap_or("").chars().take(40).collect();
                     if let Some(t) = d["payload"]["title"].as_str().or_else(|| d["title"].as_str()).filter(|t| !t.trim().is_empty()) {
                         question = t.to_string();
                     }
@@ -4605,7 +4630,7 @@ fn run_loop(
                     }
                 }
             }
-            let card = ui_cards::permission_gate_card(
+            let mut card = ui_cards::permission_gate_card(
                 &decision_id,
                 if tool == "run_plugin_action" && args["action"] == "send_mail" { "send_mail" } else { &tool },
                 path_opt,
@@ -4614,6 +4639,9 @@ fn run_loop(
                 risk_tier,
                 detail.or(diff_preview),
             );
+            if let contracts::UiCard::PermissionGateCard { yes, .. } = &mut card {
+                *yes = yes_label;
+            }
             let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
             if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
                 ui_cards_acc.push(card.clone());
@@ -6096,7 +6124,7 @@ fn run_agent_inner(
             engagement_id.as_deref(),
             Some(&run_usage),
         );
-    } else if ledger.written.is_empty() && (ledger.ok_steps == 0 || stuck) {
+    } else if ledger.written.is_empty() && (ledger.ok_steps == 0 || stuck || is_plain_question(task, &ledger.tools_seen)) {
         run_usage.finalize_attribution(true, true, 0, 0, hourly_rate_usd);
         record_ledger(&run_usage, true, true);
         records::append_answer_with_usage(
@@ -7878,6 +7906,7 @@ mod answer_source_tests {
     #[test]
     fn the_decision_a_tool_raised_is_found_in_either_wording() {
         assert_eq!(decision_id_in("parked for your person's approval (decision d1796-3): send it"), "d1796-3");
+        assert!(is_plain_question("What happened to that request?", "read_file") && !is_plain_question("Can you email Ray the quote?", "") && !is_plain_question("What is the total? Then send it?", "send_mail"));
         assert_eq!(with_unseen_note("Parked (decision d17-3) for you. Your decision d9-1 is on Today.".into(), &WriteLedger::default(), &[]), "Parked for you. Your decision is on Today.");
         assert_eq!(decision_id_in("raised as decision d1796698408687-0 in your person's decisions inbox"), "d1796698408687-0");
         assert_eq!(decision_id_in("the decision to wait stands"), "");

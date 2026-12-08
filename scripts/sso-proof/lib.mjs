@@ -111,7 +111,8 @@ export const kc = async (method, p, body) => {
   return r.headers.get("content-type")?.includes("json") ? r.json() : null;
 };
 
-export const launch = () => chromium.launch({ args: ["--disable-gpu"] });
+// CI uses the runner's own Chrome (E2E_CHROME) so the proof needs no package install; locally Playwright's browser is used.
+export const launch = () => chromium.launch({ args: ["--disable-gpu"], ...(process.env.E2E_CHROME && { executablePath: process.env.E2E_CHROME }) });
 export const shot = (page, name) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
 export const me = (page) => page.evaluate(async () => (await fetch("/api/auth/me")).json());
 
