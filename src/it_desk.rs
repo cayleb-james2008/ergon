@@ -329,7 +329,11 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             let chosen = if newest {
                 all.first()
             } else {
-                all.iter().find(by_name).or_else(|| all.iter().find(|b| backup_day(&b.name).as_deref() == Some(want.as_str())))
+                let at = want.trim_end_matches("utc").trim().replace('t', " ");
+                all.iter()
+                    .find(by_name)
+                    .or_else(|| all.iter().find(|b| backup_day(&b.name).as_deref() == Some(want.as_str())))
+                    .or_else(|| all.iter().find(|b| want.contains(':') && stamp(b).contains(&at)))
             };
             let Some(b) = chosen else {
                 let have: Vec<String> = all.iter().take(10).map(when).collect();
@@ -728,6 +732,14 @@ fn when(b: &backup::BackupListEntry) -> String {
     }
 }
 
+/// "2026-12-08 02:00:03": the second a backup was taken (what a person or the agent can ask for).
+fn stamp(b: &backup::BackupListEntry) -> String {
+    match b.created_at_utc.as_deref() {
+        Some(t) if t.len() >= 19 => t[..19].replace('T', " "),
+        _ => date(b.modified_ms),
+    }
+}
+
 /// The date (UTC) a backup's file name carries, as 2026-12-08.
 fn backup_day(name: &str) -> Option<String> {
     let d = name.strip_prefix("ergon-backup-")?.get(..8)?;
@@ -739,6 +751,9 @@ fn plan_restore_backup(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let name = text(p, "backup");
     let b = restorable(ctx.root, "backup").into_iter().chain(restorable(ctx.root, "pre_restore")).find(|b| b.name == name).ok_or("that backup is not on this server any more")?;
     let taken = when(&b);
+    // Only the text changes when a new backup lands between the ask and the yes, never the step ids the yes is checked against.
+    let others: Vec<String> = restorable(ctx.root, &b.kind).iter().filter(|o| o.name != b.name).take(6).map(|o| format!("{} UTC", stamp(o))).collect();
+    let others = if others.is_empty() { String::new() } else { format!(". Other backups you can ask for instead, by date and time: {}", others.join("; ")) };
     let (title, summary) = if b.kind == "pre_restore" {
         (format!("Undo the last restore, back to how things were at {taken}?"), format!("Undo the last restore: back to how things were at {taken}"))
     } else {
@@ -752,7 +767,7 @@ fn plan_restore_backup(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         steps: vec![
             Step { id: "safety", text: "First save a safety copy of everything as it is now, in the backups folder, so this can be undone".to_string(), later: false },
             Step { id: "restore", text: format!("Put everything back as it was at {taken}: files, accounts, settings and records. Whatever was made or changed since then is replaced, and accounts made since are removed, so those people can no longer sign in"), later: false },
-            Step { id: "left", text: "The backups themselves and the downloaded add-ons (voice, the document reader, the memory model) are not touched".to_string(), later: true },
+            Step { id: "left", text: format!("The backups themselves and the downloaded add-ons (voice, the document reader, the memory model) are not touched{others}"), later: true },
         ],
     })
 }

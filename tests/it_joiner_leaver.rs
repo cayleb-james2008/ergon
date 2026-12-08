@@ -828,3 +828,26 @@ fn an_administrator_can_ask_for_a_backup_to_be_restored_and_it_is_put_back_only_
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "after", "undo puts back what the restore replaced");
     assert!(w.can_sign_in("mo"), "and the account the restore removed");
 }
+
+#[test]
+fn with_several_backups_the_checklist_names_the_others_and_a_time_picks_one() {
+    let w = World::new("restore-which");
+    let cookie = [("Cookie", w.admin_cookie.as_str())];
+    let write = |text: &str| assert!(matches!(http(w.port, "POST", "/api/files/upload", Some(&json!({"path": "notes.txt", "content": text})), &cookie).0, 200 | 201));
+    write("one");
+    let (_, first, _) = http(w.port, "POST", "/api/backups/run", Some(&json!({})), &cookie);
+    let older = first["backup"]["filename"].as_str().unwrap().to_string();
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    write("two");
+    let (_, second, _) = http(w.port, "POST", "/api/backups/run", Some(&json!({})), &cookie);
+    let newer = second["backup"]["filename"].as_str().unwrap().to_string();
+    let taken = |name: &str| second["backups"].as_array().unwrap().iter().find(|b| b["name"] == name).unwrap()["created_at_utc"].as_str().unwrap().replace('T', " ").trim_end_matches('Z').to_string();
+
+    let card = w.ask(&w.admin, json!({"kind": "restore_backup", "backup": "latest"})).unwrap();
+    assert!(card.contains("Other backups") && card.contains(&taken(&older)[..16]), "the checklist names the other backup, so the agent can tell the truth: {card}");
+    assert_eq!(w.pending()[0]["payload"]["backup"], newer.as_str());
+    w.answer(w.pending()[0]["id"].as_str().unwrap(), false);
+
+    w.ask(&w.admin, json!({"kind": "restore_backup", "backup": taken(&older)})).unwrap();
+    assert_eq!(w.pending()[0]["payload"]["backup"], older.as_str(), "a date and time picks that very backup");
+}
