@@ -2207,6 +2207,10 @@ pub fn execute_tool_full(
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
         }
+        "company_app" => {
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            crate::appkit::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
+        }
         "tally_imported" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::tally(&ctx.root_data_dir, role, &args).map(|v| v.to_string())
