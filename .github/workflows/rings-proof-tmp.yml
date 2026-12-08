@@ -3,8 +3,8 @@ name: rings-proof-tmp
 # TEMPORARY: lives only on the push-30 branch and is removed in its last commit.
 # It runs only when a commit message on this branch contains [proof].
 # Job 1: the real-AI proof for the plain-words asks about updating PCs in rings.
-# Jobs 2 and 3: the Windows employee builds (a good one and one that cannot start) and the Linux hub build the
-# Windows 11 VM proof needs (the lab PC downloads them; no heavy build on the desktop).
+# Jobs 2 and 3: the Windows employee builds (a good one and one that cannot start) and the Linux hub and employee
+# builds the Windows 11 VM proof needs (the lab PC downloads them; no heavy build on the desktop).
 on:
   push:
     branches: [claude/project-thread-fxa30v]
@@ -109,7 +109,7 @@ jobs:
           retention-days: 3
 
   linux-hub-build:
-    name: Linux management build (the hub for the VM proof)
+    name: Linux builds (the hub, and a Linux PC, for the VM proof)
     if: github.repository == 'cayleb-james2008/ergon' && contains(github.event.head_commit.message, '[proof]')
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -119,10 +119,16 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - name: Build the management program
-        run: cargo build --release --locked --bin ergon
+      - name: Build the management program (the hub)
+        run: |
+          cargo build --release --locked --bin ergon
+          mkdir -p out && cp target/release/ergon out/ergon-hub
+      - name: Build the employee program (a second, Linux PC for the second ring)
+        run: |
+          cargo build --release --locked --no-default-features --bin ergon
+          cp target/release/ergon out/ergon-employee
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: linux-hub-build
-          path: target/release/ergon
+          name: linux-builds
+          path: out/
           retention-days: 3
