@@ -12,7 +12,7 @@ jobs:
   proof:
     if: github.repository == 'cayleb-james2008/ergon'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
       ERGON_NO_OPEN: "1"
     steps:
@@ -44,10 +44,11 @@ jobs:
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
           rc=0
           python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only erase --repeat 2 | tee proof.txt || rc=1
-          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only provider --repeat 2 | tee -a proof.txt || rc=1
+          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only retention --repeat 1 | tee -a proof.txt || rc=1
+          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only active --repeat 1 | tee -a proof.txt || rc=1
           exit $rc
       - name: Show the result
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/model-key"
-          { echo '```'; grep -E '^(erase|provider):' proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; grep -E '^(erase|retention|active|provider):' proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

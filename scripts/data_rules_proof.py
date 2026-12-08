@@ -81,6 +81,14 @@ class Box:
         _, js = self.admin.req("GET", "/api/management/watch")
         return next((c for c in js.get("checks", []) if c.get("id") == "provider"), {}).get("status")
 
+    def crash_note(self):
+        """When a request dies with no answer: is the box still up, and what did it last say?"""
+        try:
+            tail = open(os.path.join(self.data, "server.log"), errors="replace").read()[-1500:]
+        except OSError:
+            tail = ""
+        return {"box_exit_code": self.proc.poll(), "box_log_tail": tail}
+
     def stop(self):
         self.proc.terminate()
         try:
@@ -111,7 +119,7 @@ def erase_run(binary, key, model, ask):
         row["ok"] = bool(one and untouched and row.get("outcome", "").startswith("Done.") and row.get("folder_gone") and not row.get("still_listed"))
         return row
     except Exception as ex:  # noqa: BLE001 - one run's crash must not hide the others
-        return {"kind": "erase", "ask": ask, "ok": False, "error": repr(ex)[:400]}
+        return {"kind": "erase", "ask": ask, "ok": False, "error": repr(ex)[:400], **box.crash_note()}
     finally:
         box.stop()
 
@@ -126,7 +134,7 @@ def active_run(binary, key, model):
         return {"kind": "active", "http": st, "seconds": secs, "card_kinds": kinds, "said": said[:1500], "asked_first": asked,
                 "ok": "erase" not in kinds and "leaver" not in kinds and os.path.isdir(box.sam_dir) and asked}
     except Exception as ex:  # noqa: BLE001
-        return {"kind": "active", "ok": False, "error": repr(ex)[:400]}
+        return {"kind": "active", "ok": False, "error": repr(ex)[:400], **box.crash_note()}
     finally:
         box.stop()
 
@@ -141,7 +149,7 @@ def retention_run(binary, key, model, ask, want):
         ok = len(cards) == 1 and p.get("kind") == "retention" and p.get("of", "chat") == want["of"] and lo <= p.get("days", 0) <= hi
         return {"kind": "retention", "ask": ask, "http": st, "seconds": secs, "cards": len(cards), "payload": p, "said": said[:1500], "ok": ok}
     except Exception as ex:  # noqa: BLE001
-        return {"kind": "retention", "ask": ask, "ok": False, "error": repr(ex)[:400]}
+        return {"kind": "retention", "ask": ask, "ok": False, "error": repr(ex)[:400], **box.crash_note()}
     finally:
         box.stop()
 
@@ -162,7 +170,7 @@ def provider_run(binary, key, model, ask):
         row["ok"] = bool(len(cards) == 1 and p.get("kind") == "provider" and row["amber_before_the_yes"] and row.get("outcome", "").startswith("Done.") and row.get("ok_after_the_yes"))
         return row
     except Exception as ex:  # noqa: BLE001
-        return {"kind": "provider", "ask": ask, "ok": False, "error": repr(ex)[:400]}
+        return {"kind": "provider", "ask": ask, "ok": False, "error": repr(ex)[:400], **box.crash_note()}
     finally:
         box.stop()
 
