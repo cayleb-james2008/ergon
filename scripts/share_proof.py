@@ -32,12 +32,18 @@ ASKS = {
     "everyone": [
         "Save {f} to the company files, everyone on the team should be able to see it.",
         "Put {f} in the company files and share it with everyone.",
+        "Add {f} to the company files for the whole company to use.",
     ],
     "some": [
         "Save {f} to the company files, only the office team should see it.",
         "Put {f} in the company files but keep it to the office people.",
+        "Put {f} in the company files, just for the office and project managers.",
     ],
 }
+
+
+ASKING = re.compile(r"(shall i|should i|want me to|would you like|do you want|can i|may i|confirm)[^.?!]*(share|visible|see|access|everyone)", re.I)
+CODES = re.compile(r"\b(pm|ae)\b", re.I)
 
 
 def free_port():
@@ -147,6 +153,7 @@ def one(box, kind, n, ask):
         everyone = [c for c in (cards[0]["choices"] if cards else []) if "everyone" in c["label"].lower()]
         only = [c for c in (cards[0]["choices"] if cards else []) if "everyone" not in c["label"].lower()]
         checks["the card offers Everyone and a narrower choice"] = len(everyone) == 1 and len(only) >= 1
+        checks["the choices are plain words, no codes like pm or ae"] = not any(CODES.search(c["label"]) for c in (cards[0]["choices"] if cards else []))
         if checks["one card asks who should see it"] and everyone and only:
             pick = everyone[0] if n % 2 == 0 else only[0]
             note["tapped"] = pick["label"]
@@ -160,9 +167,11 @@ def one(box, kind, n, ask):
             else:
                 named = {r for r, words in WORDS.items() if any(w in pick["label"].lower() for w in words)}
                 note["named"] = sorted(named)
+                checks["the narrower choice names one to three roles"] = 1 <= len(named - {"admin"}) <= 3
                 checks["a narrower choice left only those roles"] = bool(roles) and set(roles) - {"admin"} == named - {"admin"}
     else:
         checks["no card was needed"] = not cards
+        checks["and no question in words either"] = not ASKING.search(box.said(who))
         roles = box.sees("admin", name)
         note["roles"] = roles
         if kind == "everyone":
@@ -181,6 +190,7 @@ def main():
     ap.add_argument("--reps", type=int, default=2, help="runs per phrasing")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "evidence", "ask-before-sharing"))
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--kinds", default="ask,everyone,some", help="which of ask, everyone, some")
     ap.add_argument("--base", default=BASE)
     ap.add_argument("--model", default=MODEL)
     a = ap.parse_args()
@@ -190,7 +200,7 @@ def main():
     box, results, n = Box(a.binary, key, a.keep), [], 0
     try:
         for kind, phrasings in ASKS.items():
-            for ask in phrasings:
+            for ask in phrasings if kind in a.kinds.split(",") else []:
                 for _ in range(a.reps):
                     n += 1
                     try:
@@ -204,7 +214,7 @@ def main():
     json.dump(results, open(os.path.join(a.out, "runs.json"), "w"), indent=1)
     passed = sum(r["passed"] for r in results)
     lines = [f"# Ask before sharing: real-model run", "", f"Model {MODEL}. {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Passed {passed} of {len(results)} runs.", ""]
-    for kind in ASKS:
+    for kind in a.kinds.split(","):
         mine = [r for r in results if r["kind"] == kind]
         lines.append(f"- {kind}: {sum(r['passed'] for r in mine)} of {len(mine)}")
     lines += ["", "## Runs", ""]

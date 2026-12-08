@@ -123,7 +123,8 @@ fn parse_roles(v: &Value) -> Result<Vec<String>, String> {
             out.push(name);
         }
     }
-    Ok(out)
+    // Every role listed is everyone: one plain setting, not six names on the screen.
+    Ok(if Role::ALL.iter().all(|r| out.iter().any(|o| o == r)) { vec![] } else { out })
 }
 
 /// Copies the file's current bytes into the versions folder; the copy's name (its key) when that worked.
@@ -436,6 +437,14 @@ pub fn listing(root: &Path, role: Role, person: &str, q: &str, category: &str) -
     json!({ "files": files, "tables": tables, "categories": crate::filing::CATEGORIES })
 }
 
+/// Who sees a file, in plain words for the agent to quote.
+fn visible_to(roles: &Value) -> String {
+    match roles_of(&json!({ "roles": roles })) {
+        r if r.is_empty() => "everyone".into(),
+        r => format!("only {} (and the person who saved it, and admins)", r.join(", ")),
+    }
+}
+
 /// Whom a new file is for. When the agent names nobody, the file stays with its saver and admins until their person has been
 /// asked and said (`share`), so a private file never reaches everyone by the agent's default. A file already there keeps its roles.
 fn audience(root: &Path, path: &str, args: &Value) -> Result<(Option<Value>, bool), String> {
@@ -452,13 +461,11 @@ fn under_asked_category(root: &Path, role: Role, person: &str, args: &Value, sav
         Some(c) => categorize(root, role, person, saved["path"].as_str().unwrap_or(""), Some(c))?,
         None => saved,
     };
-    let mut out = json!({ "saved": saved });
+    let mut out = json!({ "saved": saved, "visible_to": visible_to(&saved["roles"]) });
     if asked {
-        out["only_you_and_admins_can_see_it_yet"] = json!(true);
         out["next"] = json!(format!(
-            "Unless your person already said who sees it, ask them once for all files saved this way: request_checkpoint with input_mode \"choice\", a prompt like \"Who should see {}?\" and choices [\"Everyone\", \"Only <the roles that fit: {}>\"]. Then company_files share with their answer (roles \"everyone\" or a list).",
-            saved["name"].as_str().unwrap_or("this file"),
-            Role::ALL.join(", ")
+            "Nothing is shared yet. If your person's request already said who should see it, call company_files share now with exactly that and ask nothing. If not, ask once for all files saved this way: request_checkpoint with input_mode \"choice\", prompt \"Who should see {}?\" and choices [\"Everyone\", \"Only <one to three roles in plain words>\"] (admin, pm = project managers, ae = account execs, office, installer, member); then company_files share with their answer.",
+            saved["name"].as_str().unwrap_or("this file")
         ));
     }
     Ok(out.to_string())
@@ -511,7 +518,7 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
         "share" => {
             let shared = share(root, role, person, path, args.get("roles").ok_or("share needs args.roles: \"everyone\" or a list like [\"office\", \"pm\"]")?);
             crate::filing::kick(cfg, root); // a file open to everyone may now be read for its category
-            shared.map(|r| json!({ "shared": r }).to_string())
+            shared.map(|r| json!({ "visible_to": visible_to(&r["roles"]), "shared": r }).to_string())
         }
         "delete" => delete(root, role, person, path).map(|_| json!({ "deleted": path, "can_restore_for_30_days": true }).to_string()),
         "restore" => {

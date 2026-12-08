@@ -332,7 +332,7 @@ fn a_new_file_the_agent_saves_stays_private_until_its_person_says_who_sees_it() 
     // The installer brings a supplier sheet and the agent files it without being told who sees it: only the saver and admins do,
     // and the answer tells the agent to ask the person.
     let saved = inst_agent(json!({ "action": "write", "path": "suppliers/prices.csv", "content": "supplier,price\nAcme,4" })).unwrap();
-    assert_eq!(saved["only_you_and_admins_can_see_it_yet"], true, "{saved}");
+    assert!(saved["visible_to"].as_str().unwrap().starts_with("only admin"), "{saved}");
     assert!(saved["next"].as_str().unwrap().contains("request_checkpoint") && saved["next"].as_str().unwrap().contains("share"), "{saved}");
     assert_eq!((seen_by(&inst_agent), seen_by(&admin_agent), seen_by(&pm_agent)), (1, 1, 0), "the saver and admins see it, the PM does not");
     assert_eq!(http_req(addr, "GET", "/api/company/files/content?path=suppliers/prices.csv", None, Some(&pm)).status, 404);
@@ -347,15 +347,18 @@ fn a_new_file_the_agent_saves_stays_private_until_its_person_says_who_sees_it() 
 
     // A file saved over keeps who sees it; naming the audience up front asks nothing; a wrong format never opens a file to everyone.
     let again = pm_agent(json!({ "action": "write", "path": "suppliers/prices.csv", "content": "supplier,price\nAcme,5" })).unwrap();
-    assert!(again.get("only_you_and_admins_can_see_it_yet").is_none(), "{again}");
+    assert!(again.get("next").is_none() && again["visible_to"] == "everyone", "{again}");
     let named = pm_agent(json!({ "action": "write", "path": "finance/margins.txt", "content": "m", "roles": "office" })).unwrap();
     assert_eq!(named["saved"]["roles"], json!(["office"]), "{named}");
-    assert!(named.get("only_you_and_admins_can_see_it_yet").is_none());
+    assert!(named.get("next").is_none() && named["visible_to"].as_str().unwrap().starts_with("only office"), "{named}");
     for bad in [json!(5), json!(["offcie"]), json!("offcie")] {
         let err = pm_agent(json!({ "action": "write", "path": "finance/other.txt", "content": "m", "roles": bad })).unwrap_err();
         assert!(err.contains("roles") || err.contains("unknown role"), "{bad}: {err}");
     }
     assert_eq!(seen_by(&inst_agent), 1, "nothing leaked by those refusals");
     // The admin, saving a file the same way, also asks.
-    assert_eq!(admin_agent(json!({ "action": "write", "path": "notes.txt", "content": "n" })).unwrap()["only_you_and_admins_can_see_it_yet"], true);
+    assert!(admin_agent(json!({ "action": "write", "path": "notes.txt", "content": "n" })).unwrap().get("next").is_some());
+    // Every role named is the same as everyone, and it reads as one plain setting.
+    let all = inst_agent(json!({ "action": "share", "path": "suppliers/prices.csv", "roles": ["admin", "pm", "ae", "office", "installer", "member"] })).unwrap();
+    assert_eq!((all["visible_to"].as_str().unwrap(), &all["shared"]["roles"]), ("everyone", &json!([])), "{all}");
 }
