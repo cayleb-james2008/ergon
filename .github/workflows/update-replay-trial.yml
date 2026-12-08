@@ -1,0 +1,115 @@
+name: update-replay-trial
+
+# TEMPORARY: removed from the branch before it merges. Real-AI proof that a new version is tried on the company's
+# own work first: a build with a planted fault must be held, a clean build must install. One push runs it once.
+# The second job only builds the same pair for Windows (and the installer) so the lab PC can be shown the same thing.
+on:
+  push:
+    branches: [claude/project-thread-skutlp]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: A planted fault is held, a clean build installs
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build the good version
+        run: |
+          cargo build --locked --bin ergon
+          cp target/debug/ergon "$RUNNER_TEMP/good" && strip "$RUNNER_TEMP/good"
+      - name: Build the same version with one planted fault (read_file shows only the first 3 lines)
+        run: |
+          test "$(grep -c 'Ok(page_text(&content, rel, offset))' src/tools.rs)" = 1
+          perl -0pi -e 's/Ok\(page_text\(&content, rel, offset\)\)/Ok(page_text(&content.lines().take(3).collect::<Vec<_>>().join("\\n"), rel, offset))/' src/tools.rs
+          git diff --stat src/tools.rs
+          cargo build --locked --bin ergon
+          cp target/debug/ergon "$RUNNER_TEMP/regressed" && strip "$RUNNER_TEMP/regressed"
+          git checkout src/tools.rs
+      - name: Try both on a company made with the real AI
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/update_replay_proof.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 2 \
+            --good "$RUNNER_TEMP/good" --regressed "$RUNNER_TEMP/regressed" --out proof.json | tee proof.txt
+      - name: Show the result
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/model-key"
+          { echo '```'; tail -n 8 proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    name: Windows builds for the lab PC (good, planted fault, installer)
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: windows-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-installer-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-installer-
+      - name: Build the good version and its installer
+        shell: pwsh
+        run: |
+          cargo build --release --locked --no-default-features --bin ergon --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "ergon build failed" }
+          pwsh -File packaging/windows/build-setup.ps1 -CliExe target/x86_64-pc-windows-msvc/release/ergon.exe -OutDir dist
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/ergon.exe out/ergon-good.exe
+          Copy-Item dist/* out/
+      - name: Build the same version with one planted fault (read_file shows only the first 3 lines)
+        shell: pwsh
+        run: |
+          $f = "src/tools.rs"
+          $t = [IO.File]::ReadAllText($f)
+          $old = 'Ok(page_text(&content, rel, offset))'
+          if (([regex]::Matches($t, [regex]::Escape($old))).Count -ne 1) { throw "fault target not found exactly once" }
+          $new = 'Ok(page_text(&content.lines().take(3).collect::<Vec<_>>().join("\n"), rel, offset))'
+          [IO.File]::WriteAllText($f, $t.Replace($old, $new))
+          cargo build --release --locked --no-default-features --bin ergon --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "faulty build failed" }
+          Copy-Item target/x86_64-pc-windows-msvc/release/ergon.exe out/ergon-regressed.exe
+          git checkout src/tools.rs
+      - name: Keep the files for two days
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-builds
+          path: out/*
+          retention-days: 2
