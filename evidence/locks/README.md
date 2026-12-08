@@ -33,10 +33,17 @@ Not shown, said plainly:
 - The load generator is on the same four cores as the server, so absolute numbers are lower than a real box would show.
   Before and after were run back to back on the same machine, one run each.
 
+Real model (Dec 8, GitHub, DeepSeek V4.1 Flash, the six everyday tasks three times each, main built against this branch
+on the same runner): main 18/18 passed, 30,892 prompt tokens and 74.6 s per task, 0 unreadable replies, 0 model failures;
+this branch 18/18 passed, 28,847 prompt tokens and 66.5 s per task, 0 unreadable, 0 failures. Nothing changed for the AI.
+The seconds are mostly the shared AI key being busy (the same task took 4 s or 100 s), so only the pass count and the
+token count are comparable.
+
 Rerun: `python3 scripts/loadtest.py /path/to/ergon --users 500 --workers 6 --minutes 3 --think 5,15`
 (add `--think 0.5,2 --model-latency 0.1,0.4` for the hard pace).
 
-Tests: `tests/live_runs_per_person.rs` (one person's steps never rewrite another's file; the old file is split once;
+Tests: `tests/no_global_locks.rs` (fails if any source file adds a `static ...: Mutex<()>` again),
+`tests/live_runs_per_person.rs` (one person's steps never rewrite another's file; the old file is split once;
 a damaged file is set aside without touching the others), `tests/file_locks.rs` (24 threads saving to one file lose
 nothing; 12 companies in one process save side by side), and a unit test in `src/secret_store.rs` (holding one
 person's vault lock does not stop another person's save, and does stop its own).
