@@ -474,6 +474,12 @@ export function useErgonState() {
 
     // Raw model text per run, reset on each step; only its readable part is shown.
     const rawStreams = new Map<string, { step: number; raw: string }>();
+    // Runs that have looked something up: only then does streamed answer text show as it is written.
+    const grounded = new Set<string>();
+    const handleStepDone = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (d && !elsewhere(d) && typeof d.run_id === "string") grounded.add(d.run_id);
+    };
 
     const handleTokenDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
@@ -492,6 +498,8 @@ export function useErgonState() {
       }
       delta = scrubUserText(delta);
       if (!delta) return;
+      // A first reply, before any lookup ran, is the kind the server turns down (made up, nothing behind it): it shows once the check passes, never as a draft.
+      if (!grounded.has(runId)) return;
       setMessages((prev) => {
         const idx = prev.findIndex((m) => m.id === `run-${runId}`);
         if (idx >= 0) {
@@ -651,6 +659,11 @@ export function useErgonState() {
       void loadHarness();
     };
 
+    const handleSpaceChanged = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (d?.space) window.dispatchEvent(new CustomEvent("ergon:space-changed", { detail: { space: String(d.space) } }));
+    };
+
     const handleIdentityUpdated = (ev: MessageEvent) => {
       const d = parseData(ev);
       if (!d || !d.identity) return;
@@ -711,6 +724,7 @@ export function useErgonState() {
           thought_delta: handleThoughtDelta,
           token_delta: handleTokenDelta,
           draft_discarded: handleDraftDiscarded,
+          step_done: handleStepDone,
           reasoning_delta: handleReasoningDelta,
           agent_tool_activity: handleAgentToolActivity,
           file_written: handleFileWritten,
@@ -724,6 +738,7 @@ export function useErgonState() {
           node_status: handleNodeStatus,
           harness_updated: handleHarnessUpdated,
           identity_updated: handleIdentityUpdated,
+          space_changed: handleSpaceChanged,
           run_finished: handleRunFinished,
         },
       });
