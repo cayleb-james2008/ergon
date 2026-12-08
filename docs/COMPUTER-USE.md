@@ -100,4 +100,11 @@ never got the focus to begin with, so those measured nothing about disturbance.
 
 The held-back repeat of an approved step never fired in these runs; it is covered by a test only.
 
+Web runs rechecked on 8 Dec with the foreground window sampled about every millisecond (an instant
+switch made on purpose was caught both times): it never left the person's window in 11 real-model web
+runs. A browser that was already open still asked to flash its taskbar button in 2 of them; the flash
+was stopped and nothing stayed highlighted, though a very short blink may show. Submitting the form
+with the browser already open worked 2 of 4: in the other two the model pressed something named
+"Order form", which asks for a yes because "order" reads as buying.
+
 In none of these did the typing person lose a key, their window or their cursor.
