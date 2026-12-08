@@ -40,13 +40,21 @@ jobs:
         run: |
           cargo build --locked --bin ergon
           cp target/debug/ergon "$RUNNER_TEMP/good" && strip "$RUNNER_TEMP/good"
-      - name: Build the same version with one planted fault (read_file shows only the first 3 lines)
+      - name: Build the same version with a planted fault in reading (read_file shows only the first 3 lines)
         run: |
           test "$(grep -c 'Ok(page_text(&content, rel, offset))' src/tools.rs)" = 1
           perl -0pi -e 's/Ok\(page_text\(&content, rel, offset\)\)/Ok(page_text(&content.lines().take(3).collect::<Vec<_>>().join("\\n"), rel, offset))/' src/tools.rs
           git diff --stat src/tools.rs
           cargo build --locked --bin ergon
-          cp target/debug/ergon "$RUNNER_TEMP/regressed" && strip "$RUNNER_TEMP/regressed"
+          cp target/debug/ergon "$RUNNER_TEMP/reads" && strip "$RUNNER_TEMP/reads"
+          git checkout src/tools.rs
+      - name: Build the same version with a planted fault in saving (write_file keeps only the first 2 lines)
+        run: |
+          test "$(grep -c 'atomic_write_bytes(&full, content.as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;' src/tools.rs)" = 1
+          perl -0pi -e 's/atomic_write_bytes\(&full, content\.as_bytes\(\)\)\.map_err\(\|e\| format!\("write_file \{rel\}: \{e\}"\)\)\?;/atomic_write_bytes(&full, content.lines().take(2).collect::<Vec<_>>().join("\\n").as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;/' src/tools.rs
+          git diff --stat src/tools.rs
+          cargo build --locked --bin ergon
+          cp target/debug/ergon "$RUNNER_TEMP/writes" && strip "$RUNNER_TEMP/writes"
           git checkout src/tools.rs
       - name: Try both on a company made with the real AI
         env:
@@ -55,12 +63,12 @@ jobs:
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
           python3 scripts/update_replay_proof.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 2 \
-            --good "$RUNNER_TEMP/good" --regressed "$RUNNER_TEMP/regressed" --out proof.json | tee proof.txt
+            --good "$RUNNER_TEMP/good" --regressed reads="$RUNNER_TEMP/reads" --regressed writes="$RUNNER_TEMP/writes" --out proof.json | tee proof.txt
       - name: Show the result
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/model-key"
-          { echo '```'; tail -n 8 proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; tail -n 10 proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   windows:
     name: Windows builds for the lab PC (good, planted fault, installer)
@@ -94,14 +102,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/ergon.exe out/ergon-good.exe
           Copy-Item dist/* out/
-      - name: Build the same version with one planted fault (read_file shows only the first 3 lines)
+      - name: Build the same version with a planted fault in saving (write_file keeps only the first 2 lines)
         shell: pwsh
         run: |
           $f = "src/tools.rs"
           $t = [IO.File]::ReadAllText($f)
-          $old = 'Ok(page_text(&content, rel, offset))'
+          $old = 'atomic_write_bytes(&full, content.as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;'
           if (([regex]::Matches($t, [regex]::Escape($old))).Count -ne 1) { throw "fault target not found exactly once" }
-          $new = 'Ok(page_text(&content.lines().take(3).collect::<Vec<_>>().join("\n"), rel, offset))'
+          $new = 'atomic_write_bytes(&full, content.lines().take(2).collect::<Vec<_>>().join("\n").as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;'
           [IO.File]::WriteAllText($f, $t.Replace($old, $new))
           cargo build --release --locked --no-default-features --bin ergon --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw "faulty build failed" }

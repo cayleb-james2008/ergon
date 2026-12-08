@@ -35,6 +35,8 @@ pub struct Case {
     pub task: String,
     pub summary: String,
     pub files: Vec<String>,
+    /// The figures in the files that run left behind, as they are now.
+    pub made: BTreeSet<String>,
 }
 
 impl Case {
@@ -92,8 +94,9 @@ pub fn pick_cases(data_dir: &Path, want: usize) -> Vec<Case> {
             if e["finished"] != true || task.is_empty() || summary.is_empty() || task.len() > 1500 || task.contains("(Tracked goal") {
                 continue;
             }
-            let files = e["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
-            all.push((e["ts"].as_u64().unwrap_or(0), Case { person: person.clone(), task: task.to_string(), summary: summary.to_string(), files }));
+            let files: Vec<String> = e["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
+            let made = figures_in(&dir.path().join("workspace"), &files);
+            all.push((e["ts"].as_u64().unwrap_or(0), Case { person: person.clone(), task: task.to_string(), summary: summary.to_string(), files, made }));
         }
     }
     all.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
@@ -107,6 +110,8 @@ pub struct Run {
     pub finished: bool,
     pub reply: String,
     pub files: Vec<String>,
+    /// The figures in those files, read back from the copy.
+    pub made: BTreeSet<String>,
 }
 
 /// Numbers that carry meaning: money and counts of three digits or more, with a decimal part or not. Small counts
@@ -136,6 +141,15 @@ pub fn figures(text: &str) -> BTreeSet<String> {
     out
 }
 
+/// The figures in the small text files a task left in a person's workspace. A file that cannot be read as text says nothing.
+fn figures_in(workspace: &Path, files: &[String]) -> BTreeSet<String> {
+    let readable = |f: &&String| Path::new(f.as_str()).is_relative() && !f.contains("..");
+    files.iter().filter(readable).filter_map(|f| {
+        let path = workspace.join(f);
+        (path.metadata().ok()?.len() <= 256 * 1024).then(|| std::fs::read_to_string(path).ok()).flatten()
+    }).flat_map(|text| figures(&text)).collect()
+}
+
 fn kinds(files: &[String]) -> BTreeSet<String> {
     files.iter().map(|f| Path::new(f).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()).collect()
 }
@@ -155,6 +169,9 @@ pub fn why_worse(case: &Case, run: &Run) -> Option<&'static str> {
     let (want, got) = (figures(&case.summary), figures(reply));
     if !want.is_subset(&got) {
         return Some("different figures");
+    }
+    if !case.made.is_subset(&run.made) {
+        return Some("lost figures in a file");
     }
     None
 }
@@ -262,8 +279,9 @@ impl Replica {
         self.spent.1.fetch_add(n("total_tokens").max(n("prompt_tokens") + n("completion_tokens")), Ordering::Relaxed);
         let reply = thread["messages"].as_array().into_iter().flatten().rev().find(|m| m["role"] == "assistant").and_then(|m| m["content"].as_str()).unwrap_or("").to_string();
         let entry = records::load_work(&self.dir.join("people").join(&case.person)).into_iter().rev().find(|e| e["ts"].as_u64().unwrap_or(0) >= started && e["thread_id"] == thread["id"]);
-        let files = entry.as_ref().and_then(|e| e["files"].as_array()).into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
-        Ok(Run { finished: entry.as_ref().is_some_and(|e| e["finished"] == true), reply, files })
+        let files: Vec<String> = entry.as_ref().and_then(|e| e["files"].as_array()).into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
+        let made = figures_in(&self.dir.join("people").join(&case.person).join("workspace"), &files);
+        Ok(Run { finished: entry.as_ref().is_some_and(|e| e["finished"] == true), reply, files, made })
     }
 }
 
@@ -398,11 +416,11 @@ mod tests {
     use super::*;
 
     fn case(task: &str, summary: &str, files: &[&str]) -> Case {
-        Case { person: "ada".into(), task: task.into(), summary: summary.into(), files: files.iter().map(|f| f.to_string()).collect() }
+        Case { person: "ada".into(), task: task.into(), summary: summary.into(), files: files.iter().map(|f| f.to_string()).collect(), made: BTreeSet::new() }
     }
 
     fn run(reply: &str, files: &[&str]) -> Run {
-        Run { finished: true, reply: reply.into(), files: files.iter().map(|f| f.to_string()).collect() }
+        Run { finished: true, reply: reply.into(), files: files.iter().map(|f| f.to_string()).collect(), made: BTreeSet::new() }
     }
 
     #[test]
@@ -423,6 +441,25 @@ mod tests {
         assert_eq!(why_worse(&c, &run("Acme owes $449.99.", &[])), Some("left out a file"));
         assert_eq!(why_worse(&c, &run("Acme owes $449.89.", &["a.csv"])), Some("different figures"));
         assert_eq!(why_worse(&case("Who", "Cedar", &[]), &run("Cedar Freight", &[])), None, "a plain answer needs no file or figure");
+    }
+
+    #[test]
+    fn a_file_that_comes_back_without_its_figures_is_worse_even_when_the_reply_is_fine() {
+        let ws = std::env::temp_dir().join(format!("replay-made-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(ws.join("q")).unwrap();
+        std::fs::write(ws.join("q/totals.csv"), "vendor,total\nAcme,449.99\nBolt,200.00\n").unwrap();
+        std::fs::write(ws.join("pic.png"), [0xff, 0xfe, 0x00]).unwrap();
+        let made = figures_in(&ws, &["q/totals.csv".into(), "pic.png".into(), "../q/totals.csv".into(), "/etc/passwd".into(), "gone.csv".into()]);
+        assert_eq!(made.into_iter().collect::<Vec<_>>(), vec!["200", "449.99"], "text files only, inside the workspace");
+        let mut c = case("Total", "Saved totals.csv", &["totals.csv"]);
+        c.made = BTreeSet::from(["200".to_string(), "449.99".to_string()]);
+        let mut r = run("Saved totals.csv", &["totals.csv"]);
+        r.made = BTreeSet::from(["449.99".to_string()]);
+        assert_eq!(why_worse(&c, &r), Some("lost figures in a file"));
+        r.made = BTreeSet::from(["200".to_string(), "449.99".to_string(), "99".to_string()]);
+        assert_eq!(why_worse(&c, &r), None, "more figures is not worse");
+        let _ = std::fs::remove_dir_all(&ws);
     }
 
     #[test]

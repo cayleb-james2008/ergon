@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Real-model proof that a new version is tried on the company's own recent work before it installs.
 
-    python3 scripts/update_replay_proof.py --key-file KEY --good ergon-good --regressed ergon-regressed \\
-        [--reps 2] [--out proof.json]
+    python3 scripts/update_replay_proof.py --key-file KEY --good ergon-good \\
+        --regressed reads=ergon-reads --regressed writes=ergon-writes [--reps 2] [--out proof.json]
 
 `good` is the running build and also the clean candidate (its version text is changed so the box sees it as newer).
-`regressed` is a build of the same source with a planted fault (see the workflow that calls this). A company is built
+Each `--regressed label=path` is a build of the same source with one planted fault (see the workflow that calls this). A company is built
 once with the real AI (the six everyday tasks of model_eval.py, plus the warm-up notes), then for each repeat the box
 is asked to update to each candidate through the real update route, with a stand-in for GitHub only. A held version must
 come back as 409 with one plain line and the file untouched; a clean one must install. The key is handed to the server's
@@ -157,7 +157,7 @@ def main():
     ap.add_argument("--base-url", default="https://opencode.ai/inference/go/openai/v1")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
     ap.add_argument("--good", required=True)
-    ap.add_argument("--regressed", required=True)
+    ap.add_argument("--regressed", action="append", required=True, metavar="LABEL=PATH")
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--out")
     args = ap.parse_args()
@@ -169,9 +169,13 @@ def main():
     try:
         company = build_company(args.good, root, key, args)
         clean = with_version(args.good, os.path.join(root, "clean"), version, NEXT)
-        regressed = with_version(args.regressed, os.path.join(root, "regressed"), version, NEXT)
+        faults = {}
+        for spec in args.regressed:
+            label, _, path = spec.partition("=")
+            faults[label] = with_version(path, os.path.join(root, f"regressed-{label}"), version, NEXT)
         for rep in range(args.reps):
-            results.append(dict(scenario(f"regressed-{rep}", regressed, name, args.good, company, root, key, args), expect="held"))
+            for label, candidate in faults.items():
+                results.append(dict(scenario(f"{label}-{rep}", candidate, name, args.good, company, root, key, args), expect="held"))
             results.append(dict(scenario(f"clean-{rep}", clean, name, args.good, company, root, key, args), expect="installed"))
     finally:
         shutil.rmtree(root, ignore_errors=True)
