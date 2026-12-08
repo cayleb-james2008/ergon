@@ -161,15 +161,27 @@ class Box:
         _, d = self.call("GET", "/api/decisions", who=who)
         return [x for x in d.get("decisions", []) if x.get("kind") == "tool_offer" and x.get("status") == "pending"] if isinstance(d, dict) else []
 
+    def suggestions(self, who):
+        """Everything else Ergon put in front of this person as a suggestion."""
+        _, d = self.call("GET", "/api/offers", who=who)
+        return [x.get("title") for x in d.get("offers", []) if x.get("status") == "pending"] if isinstance(d, dict) else []
+
     def library_ids(self):
         _, lib = self.call("GET", "/api/library", who="admin")
         return {i["id"] for i in lib.get("items", []) if not i.get("builtin")}
 
-    def tokens(self, who):
-        p = os.path.join(self.data, "people", self.person[who], "usage_ledger.jsonl")
-        if not os.path.exists(p):
-            return 0
-        return sum((json.loads(l).get("usage") or {}).get("prompt_tokens", 0) + (json.loads(l).get("usage") or {}).get("completion_tokens", 0) for l in open(p) if l.strip())
+    def tokens(self):
+        """Model use so far by kind of call, read from the app log."""
+        out = {}
+        for name in os.listdir(os.path.join(self.data, "logs")) if os.path.isdir(os.path.join(self.data, "logs")) else []:
+            for l in open(os.path.join(self.data, "logs", name), errors="replace"):
+                m = re.search(r"call (\S+): (\d+) ms, (\d+) tokens in .*?, (\d+) out", l)
+                if m:
+                    c = out.setdefault(m.group(1), [0, 0, 0])
+                    c[0] += 1
+                    c[1] += int(m.group(3))
+                    c[2] += int(m.group(4))
+        return out
 
     def stop(self):
         self.proc.terminate()
@@ -219,7 +231,7 @@ def run(box, only):
     notes.append("## The jobs\n\n" + "\n".join(log) + f"\n\nThree people each did one job three times, and one person did three unrelated one-offs: {time.time() - t_jobs:.0f} s.")
 
     before_lib = box.library_ids()
-    tokens_before = {u: box.tokens(u) for u in box.person}
+    tokens_before = box.tokens()
     t0 = time.time()
     st, ran = box.call("POST", "/api/improve/library/run", {}, who="admin")
     checks["the housekeeping pass ran"] = st == 200
@@ -232,10 +244,14 @@ def run(box, only):
             break
         time.sleep(5)
     wait = time.time() - t0
-    notes.append(f"## The wait\n\nFrom the housekeeping pass to the last card: {wait:.0f} s. Model tokens spent by each person's agent: "
-                 + ", ".join(f"{u} {box.tokens(u) - tokens_before[u]}" for u in box.person) + ".")
-    pat_cards = box.offers("ned")
+    used = {k: [v[0] - tokens_before.get(k, [0, 0, 0])[0], v[1] - tokens_before.get(k, [0, 0, 0])[1], v[2] - tokens_before.get(k, [0, 0, 0])[2]] for k, v in box.tokens().items()}
+    notes.append(f"## The wait\n\nFrom the housekeeping pass to the last card: {wait:.0f} s. Model calls since then (calls, tokens in, tokens out): {used}.")
+    pat_cards = box.offers("ned") + box.suggestions("ned")
     checks["nobody with only one-offs was offered anything"] = not pat_cards
+    other = {s["who"]: box.suggestions(s["who"]) for s in scs}
+    checks["nothing unrelated was suggested to the people who repeat a job"] = not any(other.values())
+    if any(other.values()):
+        notes.append(f"Unrelated suggestions shown: {other}")
     shown = []
     for s in scs:
         mine = cards.get(s["who"], [])

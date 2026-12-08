@@ -640,6 +640,7 @@ pub fn analyze_proactive_offers(
 
         for item in &library.items {
             if item.author == person_id
+                || item.author == "ergon" // what ships with Ergon is already in everyone's reach
                 || item.retired
                 || item.builtin
                 || suite.installed.iter().any(|id| id == &item.id)
@@ -754,6 +755,7 @@ pub fn analyze_proactive_offers(
         let messages = build_model_messages(&digest, &known_after_lib, &known_tools(&cfg.data_dir, library), &offered);
         match call_model_with_usage(cfg, "ergon-proactive-offers", &messages) {
             Ok((reply, _usage)) => {
+                crate::logging::info("ergon::proactive_offers", &format!("looked at {} jobs: {}", digest.len(), truncate(&reply["offer"].to_string(), 240)));
                 if let Some(offer_spec) = reply.get("offer").and_then(|v| v.as_object()) {
                     let text = |k: &str| offer_spec.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
                     let key = slugify(text("key").or(text("tool_name")).or(text("title")).unwrap_or(""));
