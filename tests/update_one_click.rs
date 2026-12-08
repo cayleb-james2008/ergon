@@ -12,7 +12,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const NEXT: &str = "99.0.0";
+/// Far above any real release, and exactly as long as this one: the "newer build" below is patched in place.
+const NEXT: &str = match VERSION.len() { 6 => "99.0.0", 7 => "999.0.0", _ => "9999.0.0" };
 
 /// The real program without debug info (a test build is larger than an update may be).
 fn real_build() -> PathBuf {
