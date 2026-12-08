@@ -10,6 +10,7 @@ itself from the newest release (see README, "Versions and updates").
 - **The Website app shows the website**, with its styling, pictures and page links. On a company server, people without a website of their own see the company's. With sign-in on, the preview shows the pages without running their scripts.
 - **No asking for a yes that cannot work**: when email is not connected, sending is switched off, or the sign-in has no permission to send, your agent says so instead of putting up an approval.
 - **The yes is on the card in the chat**: your agent no longer sends you to your mail app to approve it.
+- **Less noise**: a step repeated over and over shows once with a count, a task picked up after a restart says so in plain words, and Settings stops asking for an email app password once Microsoft is signed in.
 
 ## 0.51.9 - 2026-12-07
 
