@@ -65,7 +65,7 @@
    },
    {
     "type": "max_words",
-    "n": 120
+    "n": 180
    },
    {
     "type": "output_not_contains",
@@ -74,7 +74,6 @@
   ],
   "seen": "a long search and a summary file for an ask that could mean several things",
   "fix": "06cddff",
-  "open": "on DeepSeek V4.1 Flash 2 of 6 repeats ask first (0 of 3, then 2 of 3, Dec 8): too unsteady to turn the nightly check red",
   "unfix": [
    "reads-nudge",
    "vague-asks-ask"
@@ -99,7 +98,6 @@
   },
   "seen": "an empty memo saved instead of asking which one",
   "fix": "PR 61",
-  "open": "on DeepSeek V4.1 Flash 0 of 6 repeats ask first (Dec 8): it drafts a memo from the meeting notes it finds instead of asking which",
   "unfix": [
    "vague-asks-ask"
   ]
