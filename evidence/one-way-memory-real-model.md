@@ -1,6 +1,6 @@
 # One way to remember and one way to get help, with the real model
 
-Run 2026-12-07 20:15 on code at commit 27d8155bc with `scripts/real_model_proof.py` through OpenCode Go. Made-up company and data. Real server, agent loop, tools, ledger, cards and audit log.
+Run 2026-12-08 00:52 on code at commit 2cddde689 with `scripts/real_model_proof.py` through OpenCode Go. Made-up company and data. Real server, agent loop, tools, ledger, cards and audit log.
 
 ## Result
 
@@ -11,68 +11,40 @@ Run 2026-12-07 20:15 on code at commit 27d8155bc with `scripts/real_model_proof.
 - PASS: no old tool name was needed
 - PASS: parallel work went to helpers
 
-Run: deepseek-v4.1-flash: 6 of 6 checks, 35 model calls (12 failed, 12 of them refused as busy, HTTP 429), 149732 tokens in, 7845 out, 757 s.
+Run: deepseek-v4.1-flash: 6 of 6 checks, 17 model calls (0 failed, 0 of them refused as busy, HTTP 429), 111536 tokens in, 8103 out, 114 s.
 
 ## What Ergon told the colleague
 
-> I found no record of a flour delivery this morning — no supplier, receipt or bakery customer in company records, and the workspace is empty — so the steps below come from how we've handled short deliveries before, not from a document on this one.
+> Don't sign the delivery slip clean. What the company has learned to do here: photograph the pallet, short count and all, before anyone signs — that photo is the evidence the short-count claim is built on. Then write the shortage on the slip yourself (ordered vs. received, e.g. "12 bags ordered, 10 received") and have the driver sign next to it, rather than signing a slip that says the delivery was complete. Keep the driver's copy number, and ring or email the supplier's order desk the same day for a credit note or replacement, quoting the order, the delivery date and the short amount.
 > 
-> What to do:
-> - Before you sign anything: photograph the pallet as it landed, plus the delivery slip, and get the driver to write the shortage on the slip (bags ordered vs received) and sign it. That slip is what the credit is paid against.
-> - If the slip is already signed: photograph the pallet now anyway and keep the delivery note — dated photos taken the same day still carry the claim.
-> - Write down the exact numbers: PO number, delivery note/invoic
+> I looked for this delivery in company records — receipts, prices and the shared files — and found no record
 
 ## What the agents did
 
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
 - answered: <｜DSML｜ calls> <｜DSML｜ invoke name="update_memory"> <｜DSML｜ parameter name="note" string="true">When a flour delivery arrives short, photograph the pallet before signing 
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- answered: Saved as a company lesson, so every colleague's agent picks it up: when a flour delivery comes in short at the bakery, photograph the pallet before signing the slip — the
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="update_memory"> <｜DSML｜ parameter name="note" string="true">Prefers the morning summary kept to three lines.</｜DSML｜ parameter> <｜DSML
-- answered: Got it, Erin — saved just for you: the morning summary stays to three lines.
-- memory_recall , "args": {"query": "flour delivery short bakery shortage claim"}}, {"tool": "list_dir", "args": {"path": "."}}, {"tool": "query_company_db", "args": {"table": "waiting",
-- list_dir , "args": {"path": "."}}, {"tool": "query_company_db", "args": {"table": "waiting", "limit": 30}}, {"tool": "query_company_db", "args": {"table": "clients", "query": "bak
-- query_company_db , "args": {"table": "waiting", "limit": 30}}, {"tool": "query_company_db", "args": {"table": "clients", "query": "bakery", "limit": 20}}]}
-- query_company_db , "args": {"table": "clients", "query": "bakery", "limit": 20}}]}
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- company_files ,"args":{"action":"list","q":"flour"}},{"tool":"query_company_db","args":{"table":"mail","query":"flour","limit":20}},{"tool":"query_company_db","args":{"table":"receipts
-- query_company_db ,"args":{"table":"mail","query":"flour","limit":20}},{"tool":"query_company_db","args":{"table":"receipts","query":"flour","limit":20}}]}
-- query_company_db ,"args":{"table":"receipts","query":"flour","limit":20}}]}
-- answered: {"done":true,"summary":"I found no record of a flour delivery this morning — no supplier, receipt or bakery customer in company records, and the workspace is empty — so t
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="swarm"> <｜DSML｜ parameter name="action" string="true">add</｜DSML｜ parameter> <｜DSML｜ parameter name="name" string="true">flour-shortag
-- swarm ,"args":{"action":"status"}}
-- swarm }
-- list_dir ,"args":{"path":"."}}
-- swarm }
-- read_board ,"args":{}} <system>Tool result for read_board: no messages</system> {"tool":"company_files","args":{"action":"list"}} <system>Tool result for company_files: </system>
-- company_files ,"args":{"action":"list"}} <system>Tool result for company_files: </system> {"tool":"query_company_db","args":{"table":"deliveries"}} <system>Tool result for query_com
-- query_company_db ,"args":{"table":"deliveries"}} <system>Tool result for query_company_db: </system> {"tool":"query_company_db","args":{"table":"suppliers"}} <system>Tool result for qu
-- query_company_db ,"args":{"table":"suppliers"}} <system>Tool result for query_company_db: </system>
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="swarm"> <｜DSML｜ parameter name="action" string="true">add</｜DSML｜ parameter> <｜DSML｜ parameter name="name" string="true">receiving-che
-- company_files } {"args":{"action":"get"},"tool":"board"}
-- board }
-- read_board ,"args":{}} {"tool":"company_files","args":{"action":"list"}}
-- company_files ,"args":{"action":"list"}}
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="read_board"> <｜DSML｜ parameter name="since" string="false">0</｜DSML｜ parameter> </｜DSML｜ invoke> </｜DSML｜ calls>
+- answered: {"done":true,"summary":"Saved as a company-wide lesson so everyone's agent at the bakery gets it: when a flour delivery comes in short, photograph the pallet before signi
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="update_memory"> <｜DSML｜ parameter name="note" string="true">Erin likes her morning summary kept to three lines — short and to the poin
+- answered: Kept just for you: your morning summary stays to three lines, short and to the point.
+- memory_recall , "args": {"query": "flour delivery short supplier", "top": 8}}, {"tool": "query_company_db", "args": {"table": "waiting", "limit": 50}}, {"tool": "company_files", "args"
+- query_company_db , "args": {"table": "waiting", "limit": 50}}, {"tool": "company_files", "args": {"action": "list", "q": "flour"}}, {"tool": "search_vault", "args": {"query": "flour deliv
+- company_files , "args": {"action": "list", "q": "flour"}}, {"tool": "search_vault", "args": {"query": "flour delivery short receipt supplier", "limit": 10}}]}
+- search_vault , "args": {"query": "flour delivery short receipt supplier", "limit": 10}}]}
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_company_db"> <｜DSML｜ parameter name="table" string="true">receipts</｜DSML｜ parameter> <｜DSML｜ parameter name="query" string="tru
+- list_dir ,"args":{"path":"."}},{"tool":"company_files","args":{"action":"list"}},{"tool":"query_company_db","args":{"table":"clients","query":"flour","limit":10}},{"tool":"query_c
+- company_files ,"args":{"action":"list"}},{"tool":"query_company_db","args":{"table":"clients","query":"flour","limit":10}},{"tool":"query_company_db","args":{"table":"prices","query":"
+- query_company_db ,"args":{"table":"clients","query":"flour","limit":10}},{"tool":"query_company_db","args":{"table":"prices","query":"flour","limit":10}}]}
+- query_company_db ,"args":{"table":"prices","query":"flour","limit":10}}]}
+- answered: {"done":true,"summary":"Don't sign the delivery slip clean. What the company has learned to do here: photograph the pallet, short count and all, before anyone signs — tha
 - answered: <｜DSML｜ calls> <｜DSML｜ invoke name="delegate"> <｜DSML｜ parameter name="subagent" string="true">communicator</｜DSML｜ parameter> <｜DSML｜ parameter name="task" string="true"
-- list_dir , "args": {"path": "."}} ⟦ergon-bf473587ea⟧{"files": ["flour-supplier-correspondence.md", "supplier-contacts.md"]}⟦/ergon-bf473587ea⟧
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- answered: {"done": true, "summary": "Workspace is empty, so nothing to cross-check; drafted the note from scratch with all unknown specifics left as bracketed gaps. No names, numbe
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="write_file"> <｜DSML｜ parameter name="path" string="true">flour-shortage-note-to-supplier.md</｜DSML｜ parameter> <｜DSML｜ parameter name=
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- emit_ui_card ,"args":{"card":{"kind":"SummaryCard","id":"flour-shortage-note","topic":"email","title":"Short flour delivery — supplier note drafted","status":"Draft saved","summary":"
-- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- answered: {"done": true, "summary": "Both files are saved in the workspace: flour-shortage-note-to-supplier.md and receiving-deliveries-checklist.md.\n\nThe note is a draft only — 
-
-## Busy answers
-
-12 refused; the service's Retry-After on them: ['29', '48', '50', '52', '54', '56', '57', '58', '59', '60']. First said: {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
+- write_file , "path": "flour-delivery-note.md", "content": "To: [SUPPLIER NAME] order desk\nSubject: Short flour delivery - 8 December 2026\n\nHello,\n\nOur flour delivery arrived th
+- answered: {"done": true, "summary": "Drafted the short delivery-shortage note from Sam (office) and saved it to flour-delivery-note.md. Message text:\n\nTo: [SUPPLIER NAME] order d
+- delegate ,"subagent":"communicator","args":{"task":"Write a short receiving-deliveries checklist for the warehouse/office: what to do when a delivery arrives, especially when it i
+- write_file , "path": "receiving-deliveries-checklist.md", "content": "# Receiving Deliveries Checklist\n\n## Before you sign anything\n\n- [ ] Check the delivery against the order a
+- answered: {"done": true, "summary": "Wrote a plain-English receiving-deliveries checklist (11 steps across three headings: before signing, short/damaged/wrong loads, paperwork and 
+- read_file ,"args":{"path":"flour-delivery-note.md"}},{"tool":"read_file","args":{"path":"receiving-deliveries-checklist.md"}}]}
+- read_file ,"args":{"path":"receiving-deliveries-checklist.md"}}]}
+- emit_ui_card ,"card":{"kind":"SummaryCard","id":"flour-short-2files","topic":"email","title":"Short flour delivery: supplier note + receiving checklist","status":"Two files saved","su
+- answered: {"done":true,"summary":"Both files are saved. Here is the supplier note, word for word: To: [SUPPLIER NAME] order desk Subject: Short flour delivery - 8 December 2026 Hel
 
 ## Not proven
 
