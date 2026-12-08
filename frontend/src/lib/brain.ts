@@ -9,7 +9,9 @@ import { call } from "@/lib/api";
 export type Mode = "agent" | "company";
 export type Kind = { id: string; label: string; color: string; thing?: boolean };
 export type LinkKind = "mention" | "similar" | "time" | "replaced" | "tie";
-export type CompanyEntry = { id: string; category: string; scope: string; content: string; author_person_id?: string; updated_ms?: number };
+export type CompanyEntry = { id: string; category: string; scope: string; content: string; author_person_id?: string; updated_ms?: number; source?: string; confirmed_ms?: number; trail?: string[]; flag?: string };
+/** A note Ergon's nightly check took out, kept so a person can put it back. */
+export type Tidied = { id: string; content: string; note: string };
 export type GNode = SimulationNodeDatum & {
   id: string;
   kind: string;
@@ -22,6 +24,8 @@ export type GNode = SimulationNodeDatum & {
   r: number;
   thing?: boolean;
   old?: boolean;
+  /** A question about this note is waiting for someone. */
+  flag?: boolean;
   entry?: CompanyEntry;
 };
 export type GLink = { a: string; b: string; kind: LinkKind; w: number };
@@ -34,6 +38,7 @@ export type Brain = {
   adj: Map<string, GLink[]>;
   canWrite: boolean;
   scopes: { value: string; label: string }[];
+  tidied: Tidied[];
 };
 
 export const LINKS: Record<LinkKind, { label: string; color: string; show: number; dash?: string }> = {
@@ -65,6 +70,8 @@ const COMPANY_KINDS: Kind[] = [
   { id: "group", label: "Groups", color: "var(--icon)", thing: true },
   { id: "data", label: "Imported data", color: "var(--tag-dev-fg)" },
 ];
+const HOW: Record<string, string> = { typed: ", typed in the brain", agent: ", told to their agent", app: ", saved by a connected app" };
+const WHY: Record<string, string> = { copy: "Same as another note", older: "The other note was chosen over it", newer: "The other note was chosen over it", out_of_date: "Said to be out of date" };
 const ROLES: Record<string, string> = { admin: "Admins", pm: "Project managers", ae: "Account execs", office: "Office", installer: "Installers", member: "Members" };
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
@@ -77,7 +84,7 @@ export function matches(n: GNode, tokens: string[]): boolean {
   return tokens.every((t) => hay.includes(t));
 }
 
-function assemble(mode: Mode, kinds: Kind[], nodes: GNode[], links: GLink[], canWrite = false, scopes: Brain["scopes"] = []): Brain {
+function assemble(mode: Mode, kinds: Kind[], nodes: GNode[], links: GLink[], canWrite = false, scopes: Brain["scopes"] = [], tidied: Tidied[] = []): Brain {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const kept = links.filter((l) => l.a !== l.b && byId.has(l.a) && byId.has(l.b));
   const adj = new Map<string, GLink[]>();
@@ -99,7 +106,7 @@ function assemble(mode: Mode, kinds: Kind[], nodes: GNode[], links: GLink[], can
     .force("collide", forceCollide<GNode>((n) => n.r + (n.thing ? 20 : 6)))
     .stop()
     .tick(nodes.length > 400 ? 160 : 280);
-  return { mode, kinds, nodes, links: kept, byId, adj, canWrite, scopes };
+  return { mode, kinds, nodes, links: kept, byId, adj, canWrite, scopes, tidied };
 }
 
 const dayText = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -152,7 +159,7 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 /** What the whole company knows: shared notes, people, clients and imported data. Not what each person asked: that stays in their own chats. */
 export async function loadCompany(): Promise<Brain | string> {
-  const mem = await call<{ entries?: CompanyEntry[]; can_write?: boolean }>("/api/company/memory");
+  const mem = await call<{ entries?: CompanyEntry[]; can_write?: boolean; tidied?: { id: string; content: string; why: string; ms: number }[] }>("/api/company/memory");
   if (!mem.ok) return mem.error || "Could not read the company's shared memory.";
   const [people, clients, data] = await Promise.all([rows("people", 200), rows("clients", 200), rows("imports", 60)]);
   const nodes: GNode[] = [];
@@ -184,7 +191,15 @@ export async function loadCompany(): Promise<Brain | string> {
     const audience = scopes.find((s) => s.value === e.scope)?.label ?? e.scope;
     add({
       id: e.id, kind: cat ? cat.id : "fact", label: clip(e.content, 70), text: e.content, entry: e,
-      facts: [`Shared with: ${audience}`, who ? `Added by ${str(who.name)}` : "", e.updated_ms ? `Updated ${ago(e.updated_ms)}` : ""].filter(Boolean),
+      flag: Boolean(e.flag),
+      facts: [
+        e.flag ?? "",
+        `Shared with: ${audience}`,
+        who ? `Added by ${str(who.name)}${HOW[e.source ?? ""] ?? ""}` : (HOW[e.source ?? ""] ?? "").replace(/^, /, "Added "),
+        e.updated_ms ? `Updated ${ago(e.updated_ms)}` : "",
+        e.confirmed_ms && e.confirmed_ms > (e.updated_ms ?? 0) ? `Confirmed still right ${ago(e.confirmed_ms)}` : "",
+        ...(e.trail ?? []),
+      ].filter(Boolean),
     });
     const target = e.scope === "company" ? "g:company" : e.scope.startsWith("role:") ? `r:${e.scope.slice(5)}` : `c:${e.scope.slice(7)}`;
     if (target.startsWith("r:") && !groups.has(target.slice(2))) {
@@ -198,7 +213,8 @@ export async function loadCompany(): Promise<Brain | string> {
     add({ id: `d:${str(d.source)}`, kind: "data", label: str(d.source), facts: [`${Number(d.rows ?? 0).toLocaleString()} rows`, typeof d.imported_ms === "number" ? `Brought in ${ago(d.imported_ms)}` : ""].filter(Boolean) });
     tie(`d:${str(d.source)}`, "g:company");
   }
-  return assemble("company", COMPANY_KINDS, nodes, links, Boolean(mem.data.can_write), scopes);
+  const tidied = (mem.data.tidied ?? []).slice().reverse().map((t) => ({ id: t.id, content: t.content, note: `${WHY[t.why] ?? "Taken out"}, ${ago(t.ms)}` }));
+  return assemble("company", COMPANY_KINDS, nodes, links, Boolean(mem.data.can_write), scopes, tidied);
 }
 
 export const kindWord = (b: Brain, id: string) => b.kinds.find((k) => k.id === id)?.label ?? word(id);

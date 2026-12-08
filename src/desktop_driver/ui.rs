@@ -91,8 +91,12 @@ pub fn needs_yes(method: &str, role: &str, name: &str, window: &str, args: &Valu
         }
         // Ctrl+Enter sends and Ctrl+D deletes in mail programs.
         "press" if matches!(key.as_str(), "ctrl+enter" | "ctrl+d" | "ctrl+delete") => Some(format!("Press {key} in {window}?")),
-        "press" if matches!(key.as_str(), "enter" | "space" | "delete") && !matches!(role, "document" | "edit") => {
-            Some(format!("Press {key} in {window}?"))
+        // A key can set a button off too (a plain Windows one even with Ctrl held), so the card names it.
+        "press" if matches!(key.as_str(), "enter" | "space" | "ctrl+space" | "delete") && !matches!(role, "document" | "edit") => {
+            Some(match name.trim() {
+                label if role == "button" && !label.is_empty() => format!("Press {key} on \"{label}\" in {window}?"),
+                _ => format!("Press {key} in {window}?"),
+            })
         }
         "press" if key == "enter" && role == "edit" => Some(format!("Press Enter to submit in {window}?")),
         _ => None,
@@ -114,6 +118,10 @@ mod tests {
     fn risky_steps_wait_and_plain_ones_do_not() {
         let none = json!({});
         assert!(needs_yes("click", "button", "Send (Ctrl+Enter)", "Mail", &none).is_some());
+        for key in ["space", "ctrl+space"] {
+            let ask = needs_yes("press", "button", "Submit order", "Log", &json!({"key": key}));
+            assert_eq!(ask, Some(format!("Press {key} on \"Submit order\" in Log?")));
+        }
         assert!(needs_yes("click", "button", "", "Mail", &none).is_some());
         assert!(needs_yes("click", "button", "Bold", "Word", &none).is_none());
         assert!(needs_yes("click", "button", "Posters", "Word", &none).is_none(), "whole words only");

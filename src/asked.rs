@@ -280,14 +280,14 @@ fn selector_words(call: &Outward) -> Vec<String> {
     words
 }
 
-fn moves_money(call: &Outward) -> bool {
+pub(crate) fn moves_money(call: &Outward) -> bool {
     selector_words(call)
         .iter()
         .chain(tokens(call.destination).iter())
         .any(|w| MONEY.contains(&w.as_str()))
 }
 
-fn erases(call: &Outward) -> bool {
+pub(crate) fn erases(call: &Outward) -> bool {
     selector_words(call).iter().any(|w| any_of(w, ERASE))
 }
 
