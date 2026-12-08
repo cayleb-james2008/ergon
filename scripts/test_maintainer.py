@@ -109,7 +109,7 @@ class Agent(unittest.TestCase):
         class Model(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                heard.append((self.headers["User-Agent"], self.headers["Authorization"]))
+                heard.append((self.headers["User-Agent"], self.headers["Authorization"], self.headers["x-opencode-session"]))
                 seen.append(body["messages"])
                 calls = script[len(heard) - 1]
                 msg = {"role": "assistant", "content": None, "reasoning_content": "thinking", "tool_calls": calls}
@@ -144,6 +144,7 @@ class Agent(unittest.TestCase):
             self.assertTrue(any(x.get("reasoning_content") == "thinking" for x in seen[-1] if x["role"] == "assistant"), "the model's own notes go back to it")
             self.assertEqual(heard[0][1], "Bearer k")
             self.assertTrue(heard[0][0].startswith("Mozilla/5.0"))
+            self.assertEqual({h[2] for h in heard}, {m.SESSION})
         server.shutdown()
 
 

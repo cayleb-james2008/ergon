@@ -11,7 +11,7 @@ release, and the undo. The agent can search, read, edit, compile and run tests; 
 safety areas (refused at write time and again by the guard), and cargo runs with a clean environment so test code
 never sees a key. Anything the guard cannot judge is left for a person: nothing here is clever, it only refuses.
 """
-import argparse, datetime, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+import argparse, datetime, json, os, re, subprocess, sys, time, urllib.error, urllib.request, uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The AI service's front door turns away clients that do not look like a browser (Ergon sends the same).
@@ -207,11 +207,14 @@ def run_tool(name, a):
     return "unknown tool"
 
 
+SESSION = uuid.uuid4().hex  # the AI service routes by it: one id for the whole fix
+
+
 def chat(base_url, key, model, messages, tools):
     body = json.dumps({"model": model, "messages": messages, "tools": tools, "max_tokens": 8192}).encode()
     for wait in (0, 20, 60, 120):
         time.sleep(wait)
-        req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": BROWSER_UA})
+        req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": BROWSER_UA, "x-opencode-session": SESSION})
         try:
             with urllib.request.urlopen(req, timeout=240) as r:
                 return json.load(r)
