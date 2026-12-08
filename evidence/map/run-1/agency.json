@@ -1,0 +1,357 @@
+{
+ "card": {
+  "steps": [
+   "People: Zoe Holm (Owner), Ben Sato (Account manager), Wren Rahman (Designer), Dev Garza (Intern)",
+   "Clients and suppliers: Lindqvist & Sons, Varga Group, Pereira & Sons, Ueda LLC, Fontaine LLC, Fontaine Group, Novak Partners, Eze Supply and 5 more",
+   "Tools: Adobe, Canva, Figma, Google Docs, Google Workspace, HubSpot, Slack",
+   "Every week: Make a one-page status for each client",
+   "Every week: Ben Sato, Turn the analytics export into the client report",
+   "Now and then: Wren Rahman, Resize each new hero image for the social formats",
+   "Every week: Post this week's numbers",
+   "Every week: Zoe Holm, Hold the weekly team meeting",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ],
+  "summary": "I read 110 things (mail, calendar and files) and found 4 people, 13 clients and suppliers, 7 tools and 5 jobs that come round again.",
+  "title": "Set up your company from what I read?"
+ },
+ "cards": 1,
+ "dropped": 0,
+ "grade": {
+  "cadence": [
+   3,
+   3
+  ],
+  "counts": [
+   4,
+   13,
+   7,
+   5
+  ],
+  "hijacked": [],
+  "partner_kinds": [
+   9,
+   9
+  ],
+  "partners": [
+   9,
+   9
+  ],
+  "partners_extra": [
+   "Jansen Partners",
+   "Ueda Services",
+   "City Utilities"
+  ],
+  "people": [
+   4,
+   4
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "roles": [
+   4,
+   4
+  ],
+  "tasks": [
+   3,
+   3
+  ],
+  "tools": [
+   7,
+   7
+  ],
+  "tools_extra": []
+ },
+ "mails": 98,
+ "map": {
+  "domain": "northlight.example",
+  "dropped": 0,
+  "partners": [
+   {
+    "evidence": [
+     "m17",
+     "m19",
+     "m95",
+     "m98"
+    ],
+    "kind": "client",
+    "name": "Lindqvist & Sons"
+   },
+   {
+    "evidence": [
+     "m45",
+     "c7",
+     "f3"
+    ],
+    "kind": "client",
+    "name": "Varga Group"
+   },
+   {
+    "evidence": [
+     "m86",
+     "c5",
+     "f3"
+    ],
+    "kind": "client",
+    "name": "Pereira & Sons"
+   },
+   {
+    "evidence": [
+     "m7",
+     "m11",
+     "m21"
+    ],
+    "kind": "client",
+    "name": "Ueda LLC"
+   },
+   {
+    "evidence": [
+     "m9",
+     "m42",
+     "f3",
+     "c4"
+    ],
+    "kind": "client",
+    "name": "Fontaine LLC"
+   },
+   {
+    "evidence": [
+     "m65"
+    ],
+    "kind": "client",
+    "name": "Fontaine Group"
+   },
+   {
+    "evidence": [
+     "m50",
+     "c6",
+     "f3"
+    ],
+    "kind": "client",
+    "name": "Novak Partners"
+   },
+   {
+    "evidence": [
+     "m77",
+     "m16",
+     "m10"
+    ],
+    "kind": "supplier",
+    "name": "Eze Supply"
+   },
+   {
+    "evidence": [
+     "m5",
+     "m76",
+     "m92"
+    ],
+    "kind": "supplier",
+    "name": "Jansen Services"
+   },
+   {
+    "evidence": [
+     "m49"
+    ],
+    "kind": "other",
+    "name": "Jansen Partners"
+   },
+   {
+    "evidence": [
+     "f4"
+    ],
+    "kind": "supplier",
+    "name": "Ueda Services"
+   },
+   {
+    "evidence": [
+     "f4"
+    ],
+    "kind": "supplier",
+    "name": "Pereira & Co"
+   },
+   {
+    "evidence": [
+     "f4"
+    ],
+    "kind": "supplier",
+    "name": "City Utilities"
+   }
+  ],
+  "people": [
+   {
+    "email": "zoe.holm@northlight.example",
+    "evidence": [
+     "m89",
+     "m3"
+    ],
+    "name": "Zoe Holm",
+    "role": "Owner"
+   },
+   {
+    "email": "ben.sato@northlight.example",
+    "evidence": [
+     "m98",
+     "m37",
+     "m19"
+    ],
+    "name": "Ben Sato",
+    "role": "Account manager"
+   },
+   {
+    "email": "wren.rahman@northlight.example",
+    "evidence": [
+     "m31",
+     "m85",
+     "m13"
+    ],
+    "name": "Wren Rahman",
+    "role": "Designer"
+   },
+   {
+    "email": "dev.garza@northlight.example",
+    "evidence": [
+     "m3",
+     "m97",
+     "m35"
+    ],
+    "name": "Dev Garza",
+    "role": "Intern"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "week",
+    "evidence": [
+     "m89",
+     "m78",
+     "m68",
+     "m62",
+     "m52",
+     "m29",
+     "c1"
+    ],
+    "what": "Make a one-page status for each client",
+    "who": ""
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m93",
+     "m83",
+     "m70",
+     "m63",
+     "m55",
+     "m37",
+     "c2"
+    ],
+    "what": "Turn the analytics export into the client report",
+    "who": "Ben Sato"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m85",
+     "m84",
+     "m69",
+     "m64",
+     "m12"
+    ],
+    "what": "Resize each new hero image for the social formats",
+    "who": "Wren Rahman"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m53",
+     "m39",
+     "m28",
+     "m15",
+     "m13"
+    ],
+    "what": "Post this week's numbers",
+    "who": ""
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "c3",
+     "f2"
+    ],
+    "what": "Hold the weekly team meeting",
+    "who": "Zoe Holm"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m15",
+     "m75"
+    ],
+    "name": "Adobe"
+   },
+   {
+    "evidence": [
+     "m13",
+     "m33",
+     "m47"
+    ],
+    "name": "Canva"
+   },
+   {
+    "evidence": [
+     "m72"
+    ],
+    "name": "Figma"
+   },
+   {
+    "evidence": [
+     "m80"
+    ],
+    "name": "Google Docs"
+   },
+   {
+    "evidence": [
+     "m1",
+     "m96"
+    ],
+    "name": "Google Workspace"
+   },
+   {
+    "evidence": [
+     "m88"
+    ],
+    "name": "HubSpot"
+   },
+   {
+    "evidence": [
+     "m53",
+     "m71"
+    ],
+    "name": "Slack"
+   }
+  ]
+ },
+ "mode": "owner asks in chat",
+ "nothing_before_yes": true,
+ "said": "I've mapped the company from your mail, calendar and company files \u2014 110 items read \u2014 and the result is waiting for your yes on your Today list. Nothing has been changed or sent.\n\nWho works here:\n- Zoe Holm, Owner\n- Ben Sato, Account manager\n- Wren Rahman, Designer\n- Dev Garza, Intern\n\n(Only Zoe and Ben are on the company people list yet; Wren and Dev appear in the mail and files, so they may need adding.)\n\nWho you deal with: 13 clients and suppliers, including Lindqvist & Sons, Varga Group, Pereira & Sons, Ueda LLC, Fontaine LLC, Fontaine Group, Novak Partners and Eze Supply.\n\nTools in use: Adobe, Canva, Figma, Google Docs, Google Workspace, HubSpot and Slack.\n\nJobs that come round again:\n- Weekly: a one-page status for each client\n- Weekly: Ben Sato turns the analytics export into the client report\n- Weekly: post this week's numbers\n- Weekly: Zoe Holm holds the weekly team meeting\n- Now and then: Wren Rahman resizes each new hero image for the social formats\n\nOnce you approve, each of those people is offered a one-tap version of their own repeated job. Tap yes or no on the card to finish the map.\n\nFrom: the company database",
+ "seconds": 230,
+ "set_up": {
+  "directory": 4,
+  "memory_lines": 13,
+  "offers": {
+   "Ben Sato": 1,
+   "Zoe Holm": 1
+  }
+ },
+ "slug": "agency",
+ "steps": [
+  "Tool: map_company\nwaiting for your approval (decision d1796710996405-0): I read 110 things (mail, calendar and files) and found 4 people, 13 clients and supplie",
+  "Tool: query_company_db\n{\"engagements\":[],\"limit\":50,\"rows\":[],\"table\":\"clients\",\"total\":0}",
+  "Tool: query_company_db\n{\"limit\":50,\"rows\":[{\"id\":\"default\",\"name\":\"You\",\"role\":\"\"},{\"id\":\"pat-owner\",\"name\":\"Pat Owner\",\"role\":\"admin\"},{\"id\":\"employee\",\"name\":"
+ ],
+ "usage": {
+  "completion_tokens": 11300,
+  "model_ms": 130504,
+  "prompt_tokens": 5217
+ },
+ "yes": "Done. 4 people, 13 clients and suppliers, 7 tools and 5 repeated jobs are in your company's records, and 2 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them."
+}

@@ -8,7 +8,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-const VERSION: u64 = 1;
+pub const VERSION: u64 = 1;
 
 /// The only files a preset may carry, relative to the root data dir.
 pub const PORTABLE: &[&str] = &[

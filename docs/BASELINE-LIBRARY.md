@@ -37,7 +37,9 @@ Run on a schedule by Ergon itself (`src/it_duties.rs`, `src/phish.rs`), not by a
 - Mail check on new mail in connected Outlook mailboxes: suspicious messages are held for a yes or no. Rule based, so it can miss a clever fake or hold a real message.
 - Backups, restore test, updates, free disk and memory (Windows and Linux) and certificate expiry are watched by the box watch (`src/watch.rs`). A bad update is put back automatically; the Windows proof is `packaging/windows/vm-rollback-test.ps1`.
 
-Not covered: installed software and patch levels on PCs, the operating system under Ergon, accounts inside Microsoft, Google and other apps, and mail that never reaches a connected Outlook mailbox. Box Health lists these as Partly or Not covered.
+- Every PC with an Ergon node reports what is installed and what is waiting to be updated (Windows 11 and Debian or Ubuntu), plus low disk and certificates that run out within 30 days (`src/pc_inventory.rs`). A PC that is behind (a security update, or five or more updates, or an operating system that no longer gets fixes) gets one Today card with one yes, "update tonight" by default or "now" when asked. After the yes the PC installs only updates it listed itself, and Ergon checks afterwards, from a fresh scan, that they are gone from the list. A failure or a PC that never came on is told to the admin once. Tests: `tests/pc_patching.rs` (the real tunnel, and a real apt upgrade as root).
+
+Not covered: the operating system's own end-of-life dates are a short list inside Ergon, held-back apt packages and Linux distributions other than Debian and Ubuntu are not seen, Windows scanning and updating is proven only where the VM report says so, the operating system under Ergon itself, accounts inside Microsoft, Google and other apps, and mail that never reaches a connected Outlook mailbox. Box Health lists these as Partly or Not covered.
 
 ## Updates
 
