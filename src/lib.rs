@@ -31,6 +31,7 @@ pub mod backup;
 pub mod baseline;
 pub mod cli_anything;
 pub mod company_db;
+pub mod company_map;
 pub mod connections;
 pub mod connectors;
 pub mod context_synthesis;
@@ -64,6 +65,7 @@ pub mod interactive_briefs;
 pub mod company_sign_in;
 pub mod it_desk;
 pub mod it_duties;
+pub mod pc_inventory;
 pub mod library;
 pub mod live_runs;
 pub mod llm;
@@ -1872,7 +1874,7 @@ fn decision_id_in(text: &str) -> &str {
 }
 
 fn offers_a_decision(tool: &str, result_text: &str) -> bool {
-    tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
+    tool == "flag_decision" || tool == "request_it_change" || tool == "map_company" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
 
 /// A "what/why/how...?" asked of the agent that only looked things up: an answer, not work done for the person.
@@ -2362,7 +2364,8 @@ fn system_prompt_for_session(
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|provider|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"of\": \"chat|mail|files\", \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user; this is how erasing is done, so file it straight away, the checklist is where your person confirms), set how many days chat, mail copies or files are kept for everyone (retention: of chat|mail|files, days, 0 keeps all), record that data training is off in the AI provider's account, which is how Box Health's privacy check turns green (provider kind, nothing else needed), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|provider|patch|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"of\": \"chat|mail|files\", \"pc\": \"a PC or person, or all\", \"when\": \"tonight|now\", \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user; this is how erasing is done, so file it straight away, the checklist is where your person confirms), set how many days chat, mail copies or files are kept for everyone (retention: of chat|mail|files, days, 0 keeps all), record that data training is off in the AI provider's account, which is how Box Health's privacy check turns green (provider kind, nothing else needed), install the updates waiting on company PCs (patch: pc, when; tonight is the default; ask query_company_db table pcs first to see which PCs are behind and why), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- map_company {\"domain\": \"optional: how the company's own mail addresses end, e.g. acme.com\"} — administrators only. Draw the company's first picture from the mail, calendar and company files already brought in (read-only): who works there and what each does, clients and suppliers, tools in use, jobs that come round again. Call it when they ask to set up, map or get to know the company, or once the first mail and calendar are in (import_records, or a saved source of kind outlook or outlook_calendar). One card asks for their yes; nothing is sent or changed before it.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
@@ -2418,7 +2421,7 @@ fn system_prompt_for_session(
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - Facts from records only: say a job, quote or invoice is paid, invoiced, shipped, delivered or overdue, give a date, a past price or an invoice number, only when a record you read this run says so; otherwise say \"I found no record of it\" and do not guess from a similar record.\n\
-         - Say a length of time over a year in years (730 days is 2 years), and never print request ids or account ids.\n\
+         - Say a length of time over a year in years (730 days is 2 years), and never print request ids, account ids or a role in brackets after a name.\n\
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
@@ -3366,6 +3369,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "suggest_improvement" => "Suggesting an improvement to Ergon".to_string(),
         "publish_website" => "Asking to publish the website".to_string(),
         "request_it_change" => "Preparing a people change for approval".to_string(),
+        "map_company" => "Reading the mail, calendar and files to map the company".to_string(),
         "manage_box" => "Working on the company box".to_string(),
         "add_my_phone" => "Adding your phone to the company network".to_string(),
         "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
@@ -4624,7 +4628,7 @@ fn run_loop(
             let mut risk_tier = risk_tier;
             // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
             let mut yes_label = String::new();
-            if tool == "request_it_change" {
+            if tool == "request_it_change" || tool == "map_company" {
                 if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
                     // A change that cannot be undone (an erase) shows the "Big step" mark, as the Today card does.
                     if d["hold"] == true || d["payload"]["hold"] == true {

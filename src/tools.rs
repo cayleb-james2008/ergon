@@ -2371,6 +2371,10 @@ pub fn execute_tool_full(
             let card = format!("{} {} {} {}", args["summary"], args["prompt"], args["choices"], if asking { &args["card"] } else { &Value::Null });
             crate::desktop_control::asks_again(&records::load_decisions(&cfg.data_dir), args["_thread"].as_str().unwrap_or(""), &card)
         } => Err("blocked: your person said NO to that. Do not ask again: say what stays undone and finish.".to_string()),
+        // One question, one card: a second way of asking what is already waiting would put two cards on screen, and a yes on one would do nothing.
+        "flag_decision" | "request_checkpoint" | "emit_ui_card" if question_already_waiting(cfg, name, args) => Err(
+            "blocked: that question is already waiting for your person's answer, so it was not asked a second time. Do not ask it again in another form: say in one short line that you are waiting for their answer, and finish.".to_string(),
+        ),
         "flag_decision" => {
             let summary = args["summary"]
                 .as_str()
@@ -3038,6 +3042,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             ))
         }
+        "map_company" => crate::company_map::request(cfg, &ctx.root_data_dir, &ctx.person_id, args),
         "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), args["_thread"].as_str().unwrap_or("")),
         "manage_box" => {
             let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
@@ -3692,4 +3697,25 @@ mod date_math_tests {
         assert_eq!(r, "Monday 2026-12-14 is 1 day before Tuesday 2026-12-15.");
         assert!(date_math(&json!({"from": "soon", "to": "2026-12-14"})).is_err());
     }
+}
+
+/// Whether this call would ask a question that is already open in the same chat: a pending question or checkpoint, or a choice
+/// card asked in the last two minutes that has no answer yet.
+fn question_already_waiting(cfg: &Config, name: &str, args: &Value) -> bool {
+    let asking_card = matches!(args["card"]["kind"].as_str(), Some("QuickChoiceCard" | "PermissionGateCard"));
+    if name == "emit_ui_card" && !asking_card {
+        return false;
+    }
+    let thread = args["_thread"].as_str().unwrap_or("");
+    if thread.is_empty() {
+        return false;
+    }
+    if records::load_decisions(&cfg.data_dir).iter().any(|d| d["status"] == "pending" && d["thread_id"] == thread && matches!(d["kind"].as_str(), Some("question" | "checkpoint"))) {
+        return true;
+    }
+    name != "emit_ui_card"
+        && crate::ui_cards::list_cards_for_thread(&cfg.data_dir, thread).iter().any(|c| {
+            matches!(&c.card, crate::contracts::UiCard::QuickChoiceCard { id, selected_id: None, .. } if !id.starts_with(crate::ui_cards::UNDO_DELETE_PREFIX))
+                && records::now_millis().saturating_sub(c.updated_ms) < 120_000
+        })
 }
