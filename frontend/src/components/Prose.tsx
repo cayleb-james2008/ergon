@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
 
-// Chat answers arrive as plain text with light markdown: paragraphs, "- " / "1." lists and **bold**. Anything else shows as written.
+// Chat answers arrive as plain text with light markdown: paragraphs, "- " / "1." lists, **bold** and `file names`. Anything else shows as written.
+// `file names` in backticks show as a quiet file-name chip, never with the marks.
+const code = (t: string): ReactNode[] =>
+  t.split(/`([^`\n]+)`/g).map((part, i) => (i % 2 ? <code key={i} className="rounded bg-board px-1 font-mono text-[0.9em]">{part}</code> : part));
 const bold = (t: string): ReactNode[] =>
-  t.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i} className="font-medium">{part}</strong> : part));
+  t.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i} className="font-medium">{code(part)}</strong> : code(part)));
 
 /** `headings`: lines starting with # are headings (a document being read); in chat they stay as written. */
 export function Prose({ text, headings = false }: { text: string; headings?: boolean }) {
