@@ -416,9 +416,9 @@ fn mid_run_sigkill_crash_auto_resumes_on_restart_and_completes() {
         .recv_timeout(Duration::from_secs(10))
         .expect("mock OpenAI call 2 reached");
 
-    // Verify `live_runs.json` persisted atomically with mode 0600 and step 1 snapshot BEFORE crash!
-    let live_path = live_runs::live_runs_path(&td.cfg.data_dir);
-    assert!(live_path.exists(), "live_runs.json must exist mid-run");
+    // Verify the person's `live_runs/` file persisted atomically with mode 0600 and step 1 snapshot BEFORE crash!
+    let live_path = live_runs::person_runs_path(&td.cfg.data_dir, "default");
+    assert!(live_path.exists(), "the person's live run file must exist mid-run");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -427,7 +427,7 @@ fn mid_run_sigkill_crash_auto_resumes_on_restart_and_completes() {
             .permissions()
             .mode()
             & 0o777;
-        assert_eq!(mode, 0o600, "live_runs.json mode must be 0600, got {mode:o}");
+        assert_eq!(mode, 0o600, "live run file mode must be 0600, got {mode:o}");
     }
     let mid_runs = live_runs::load_all(&td.cfg.data_dir);
     assert_eq!(mid_runs.len(), 1, "expected 1 persisted run mid-flight: {mid_runs:?}");

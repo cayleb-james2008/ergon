@@ -13,16 +13,8 @@ use crate::tripwire::now_ms;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static LOCK: Mutex<()> = Mutex::new(());
 pub const MAX_BYTES: usize = 25 * 1024 * 1024;
-
-/// Runs `f` while no one else changes the company files list.
-pub(crate) fn locked<T>(f: impl FnOnce() -> T) -> T {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    f()
-}
 
 fn base(root: &Path) -> PathBuf {
     root.join("company")
@@ -84,7 +76,7 @@ pub fn expire(root: &Path, cutoff_ms: u64, dry: bool) -> usize {
             }
         }
     }
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut idx = load(root);
     let old: Vec<String> = idx.iter().filter(|(_, e)| e["updated_ms"].as_u64().is_some_and(|t| t > 0 && t < cutoff_ms)).map(|(p, _)| p.clone()).collect();
     if dry {
@@ -171,7 +163,7 @@ fn row(path: &str, e: &Value) -> Value {
 /// Files this person may see, newest first; `q` filters on the path or the category.
 pub fn list(root: &Path, role: Role, person: &str, q: &str) -> Vec<Value> {
     let q = q.trim().to_lowercase();
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut rows: Vec<Value> = load(root).iter().filter(|(p, e)| can_see(e, role, person) && (p.to_lowercase().contains(&q) || e["category"].as_str().is_some_and(|c| c.to_lowercase().contains(&q)))).map(|(p, e)| {
         let mut r = row(p, e);
         r["mine"] = json!(e["author"] == person);
@@ -184,7 +176,7 @@ pub fn list(root: &Path, role: Role, person: &str, q: &str) -> Vec<Value> {
 /// The file's bytes and its row, if this person may see it.
 pub fn read(root: &Path, role: Role, person: &str, path: &str) -> Result<(Value, Vec<u8>), String> {
     let path = clean_path(path)?;
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let e = load(root).get(&path).cloned().filter(|e| can_see(e, role, person)).ok_or("no such file in the company files")?;
     let bytes = std::fs::read(base(root).join("files").join(&path)).map_err(|_| "no such file in the company files".to_string())?;
     Ok((row(&path, &e), bytes))
@@ -198,7 +190,7 @@ pub fn write(root: &Path, role: Role, person: &str, path: &str, bytes: &[u8], ro
     if bytes.len() > MAX_BYTES {
         return Err("files over 25 MB cannot be saved to the company files".into());
     }
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut idx = load(root);
     let old = idx.get(&path).cloned();
     if let Some(o) = &old {
@@ -240,7 +232,7 @@ pub fn write(root: &Path, role: Role, person: &str, path: &str, bytes: &[u8], ro
 pub fn share(root: &Path, role: Role, person: &str, path: &str, roles: &Value) -> Result<Value, String> {
     let path = clean_path(path)?;
     let roles = parse_roles(roles)?;
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut idx = load(root);
     let e = idx.get_mut(&path).filter(|e| can_see(e, role, person)).ok_or("no such company file")?;
     if !can_own(e, role, person) {
@@ -256,7 +248,7 @@ pub fn share(root: &Path, role: Role, person: &str, path: &str, roles: &Value) -
 /// Author or admin only. Returns the removed entry.
 pub fn delete(root: &Path, role: Role, person: &str, path: &str) -> Result<Value, String> {
     let path = clean_path(path)?;
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut idx = load(root);
     let e = idx.get(&path).filter(|e| can_see(e, role, person)).ok_or("no such file in the company files")?.clone();
     if !can_own(&e, role, person) {
@@ -301,7 +293,7 @@ fn words_in(full: &Path, rel: &str, bytes: &[u8]) -> String {
 
 /// Files this person removed or may put back (their own, or any for an admin), newest first.
 pub fn removed(root: &Path, role: Role, person: &str) -> Vec<Value> {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let now = now_ms();
     let mut rows: Vec<Value> = load_removed(root).iter().filter(|r| can_own(r, role, person) && now.saturating_sub(r["removed_ms"].as_u64().unwrap_or(0)) < KEEP_REMOVED_MS).map(removed_row).collect();
     rows.reverse();
@@ -326,7 +318,7 @@ fn free_name(idx: &Index, path: &str) -> String {
 /// of the same name; without it the latest. If the name has been used since, it comes back as "name (restored)".
 pub fn restore(root: &Path, role: Role, person: &str, path: &str, removed_ms: Option<u64>) -> Result<Value, String> {
     let path = clean_path(path)?;
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut gone = load_removed(root);
     let now = now_ms();
     let at = gone.iter().rposition(|r| r["path"] == path.as_str() && removed_ms.is_none_or(|m| r["removed_ms"] == m) && can_own(r, role, person) && now.saturating_sub(r["removed_ms"].as_u64().unwrap_or(0)) < KEEP_REMOVED_MS)
@@ -357,7 +349,7 @@ pub fn restore(root: &Path, role: Role, person: &str, path: &str, removed_ms: Op
 /// Paths still waiting for a category, new arrivals first; `retry` also takes those filed by name while the model was
 /// out of reach or answered badly fewer than three times. A file a person put in a category themselves is never listed.
 pub(crate) fn unsorted(root: &Path, retry: bool) -> Vec<String> {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut out: Vec<(bool, String)> = load(root).into_iter().filter_map(|(p, e)| crate::filing::waiting(&e, retry).map(|again| (again, p))).collect();
     out.sort_by_key(|(again, _)| *again);
     out.into_iter().map(|(_, p)| p).collect()
@@ -367,7 +359,7 @@ pub(crate) fn unsorted(root: &Path, retry: bool) -> Vec<String> {
 /// cheaply or one that is not text, so those are judged by name alone.
 pub(crate) fn opening(root: &Path, path: &str) -> String {
     let open = {
-        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        lock_file!(index_path(root));
         load(root).get(path).is_some_and(|e| roles_of(e).is_empty() && e["size"].as_u64().unwrap_or(0) <= 5 << 20)
     };
     if !open {
@@ -384,7 +376,7 @@ pub(crate) fn opening(root: &Path, path: &str) -> String {
 /// The filing clerk's choice (`by`: model, rules, or garbled for a bad answer). A category a person picked is never
 /// overwritten, and a file deleted meanwhile is skipped.
 pub(crate) fn set_category(root: &Path, path: &str, category: &str, by: &str) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut idx = load(root);
     if let Some(e) = idx.get_mut(path).filter(|e| e["cat_by"] != "person") {
         crate::filing::mark(e, category, by);
@@ -395,7 +387,7 @@ pub(crate) fn set_category(root: &Path, path: &str, category: &str, by: &str) {
 /// The first guess by name, only for a file nobody has put anywhere yet (checked under the lock, so it never replaces
 /// an answer that arrived a moment earlier).
 pub(crate) fn name_if_new(root: &Path, path: &str, category: &str) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut idx = load(root);
     if let Some(e) = idx.get_mut(path).filter(|e| e["category"].is_null()) {
         crate::filing::mark(e, category, "rules");
@@ -406,7 +398,7 @@ pub(crate) fn name_if_new(root: &Path, path: &str, category: &str) {
 /// A person's (or their agent's) category for a file they can see; `None` gives it back to the filing clerk.
 pub fn categorize(root: &Path, role: Role, person: &str, path: &str, category: Option<&str>) -> Result<Value, String> {
     let path = clean_path(path)?;
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(index_path(root));
     let mut idx = load(root);
     let e = idx.get_mut(&path).filter(|e| can_see(e, role, person)).ok_or("no such file in the company files")?;
     match category {
