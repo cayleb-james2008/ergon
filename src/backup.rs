@@ -1259,6 +1259,14 @@ fn is_transient_temp_or_lock(file_name: &str) -> bool {
         || is_key_material(&low)
 }
 
+/// Top-level names a backup never holds and a restore must leave alone: the backups themselves, and the
+/// downloads that can be fetched again (voice, the document reader, the memory model, the update trial copy).
+/// `models` only ever holds the memory model. Keep in step with the left-out folders in
+/// `collect_snapshot_files` and `build_backup_archive_in_pieces`.
+fn left_in_place(name: &str) -> bool {
+    matches!(name, "backups" | "voice" | "ocr" | "update-check" | "models") || is_transient_temp_or_lock(name)
+}
+
 /// Vault master keys and the first-run setup code never go into an archive:
 /// a backup must not carry the key that decrypts the secrets next to them.
 /// Keep `ERGON_SECRET_KEY` (or the `.vault.key` file / OS keychain) separately.
@@ -2886,7 +2894,7 @@ fn dir_has_non_backup_content(dir: &Path) -> bool {
     };
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == "backups" || is_transient_temp_or_lock(&name) {
+        if left_in_place(&name) {
             continue;
         }
         return true;
@@ -3011,14 +3019,14 @@ pub fn restore_backup(
 
 /// Moves the staged entries into `target`: the old ones go aside into `old_dir`, the staged ones take
 /// their place, and every move is undone if one fails. Only renames inside `target`, so it works where
-/// the data folder is a mount point or sits in a folder the service cannot write to. `backups/`, keys
-/// and work folders stay where they are.
+/// the data folder is a mount point or sits in a folder the service cannot write to. What `left_in_place`
+/// names stays where it is.
 fn swap_in(stage_dir: &Path, target: &Path, old_dir: &Path) -> std::io::Result<()> {
     let names = |dir: &Path, all: bool| -> std::io::Result<Vec<std::ffi::OsString>> {
         let mut v: Vec<_> = std::fs::read_dir(dir)?
             .flatten()
             .map(|e| e.file_name())
-            .filter(|n| all || n != "backups" && !is_transient_temp_or_lock(&n.to_string_lossy()))
+            .filter(|n| all || !left_in_place(&n.to_string_lossy()))
             .collect();
         v.sort();
         Ok(v)
@@ -3050,11 +3058,11 @@ fn swap_in(stage_dir: &Path, target: &Path, old_dir: &Path) -> std::io::Result<(
 }
 
 /// Last resort where renames are refused (a Windows folder held open): empty `target` of everything
-/// but `backups/` and work folders (the staging folder is one), then copy the staged files in.
+/// but what `left_in_place` names (the staging folder is one), then copy the staged files in.
 fn copy_over(stage_dir: &Path, target: &Path) -> Result<(), String> {
     for entry in std::fs::read_dir(target).map_err(|e| format!("read dir '{}': {e}", target.display()))?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == "backups" || is_transient_temp_or_lock(&name) {
+        if left_in_place(&name) {
             continue;
         }
         let p = entry.path();
@@ -3510,6 +3518,29 @@ mod tests {
         assert!(done.verified_on_disk && done.pre_restore_snapshot.is_none());
         assert_eq!(std::fs::read(fresh.join("workspace/a.txt")).unwrap(), b"alpha");
         assert_eq!(std::fs::read_dir(&fresh).unwrap().count(), 1, "only the restored files");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_leaves_the_downloaded_folders_the_backup_never_holds() {
+        // Backups skip these (they can be downloaded again), so a restore must not delete them.
+        let kept = ["voice/models/model.onnx", "models/embed/model.safetensors", "ocr/engine.bin", "update-check/copy.txt"];
+        let (root, data) = data_dir_with(&[("workspace/a.txt", b"alpha".to_vec())]);
+        let dest = root.join("b.zip");
+        build_backup_archive(&data, &[], &dest).unwrap();
+        for rel in kept {
+            std::fs::create_dir_all(data.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(data.join(rel), "big download").unwrap();
+        }
+        std::fs::write(data.join("workspace/a.txt"), "damaged").unwrap();
+        restore_backup(&dest, &data, true).unwrap();
+        assert_eq!(std::fs::read(data.join("workspace/a.txt")).unwrap(), b"alpha");
+        for rel in kept {
+            assert!(data.join(rel).is_file(), "{rel} was deleted by the restore");
+        }
+        assert!(!dir_has_non_backup_content(&root.join("only-downloads")), "no folder is no data");
+        std::fs::create_dir_all(root.join("only-downloads/voice")).unwrap();
+        assert!(!dir_has_non_backup_content(&root.join("only-downloads")), "downloads alone are not data worth a safety snapshot");
         let _ = std::fs::remove_dir_all(&root);
     }
 

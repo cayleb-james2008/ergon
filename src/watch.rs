@@ -123,7 +123,8 @@ fn restore_check(data_dir: &Path, now: u64) -> Value {
         return check("restore", "Restore test", "warn", "Not yet", "No backup has been test-restored yet. The weekly restore drill runs on its own once a backup exists.");
     };
     if r["ok"] != true {
-        return check("restore", "Restore test", "bad", "Failed", format!("The newest backup would not restore: {}", r["error"].as_str().unwrap_or("unknown error")));
+        let who = if r["asked"] == true { "The last restore that was asked for failed" } else { "The newest backup would not restore" };
+        return check("restore", "Restore test", "bad", "Failed", format!("{who}: {}", r["error"].as_str().unwrap_or("unknown error")));
     }
     if r["v"] != DRILL_V {
         return check("restore", "Restore test", "warn", "Not yet", "The last restore test is from an older version of Ergon and did not run a real restore. The new one runs within minutes.");
@@ -620,7 +621,7 @@ mod tests {
         note_restore(&d, "ergon-backup-x.zip", Err("create staging directory: Permission denied (os error 13)"));
         let r = collect(&inputs(&d), t);
         assert_eq!(status(&r, "restore"), "bad", "{r}");
-        assert!(r.to_string().contains("Permission denied"), "{r}");
+        assert!(r.to_string().contains("The last restore that was asked for failed: create staging directory: Permission denied"), "{r}");
         run_restore_test(&d, t + 3_600_000);
         assert_eq!(status(&collect(&inputs(&d), t + 3_600_000), "restore"), "bad");
         // A day later the drill runs again and, finding restores work, clears it.
