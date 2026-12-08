@@ -31,12 +31,12 @@ const VOICE_PYTHON_VERSION: &str = "3.12.16";
 
 /// A downloaded file pinned to one exact URL, SHA-256 and size. `path` is relative to the download dir.
 #[derive(Clone, Copy, Debug)]
-struct PinnedFile {
-    url: &'static str,
-    sha256: &'static str,
-    size: u64,
-    path: &'static str,
-    label: &'static str,
+pub(crate) struct PinnedFile {
+    pub(crate) url: &'static str,
+    pub(crate) sha256: &'static str,
+    pub(crate) size: u64,
+    pub(crate) path: &'static str,
+    pub(crate) label: &'static str,
 }
 
 const UV_FILES: &[(&str, &str, PinnedFile)] = &[
@@ -623,78 +623,11 @@ impl VoiceManager {
         Ok(local_uv)
     }
 
-    /// Downloads `file.url` to `dest`, keeping it only if its size and SHA-256 match the pin.
-    /// An existing `dest` is re-hashed first and reused only if it still matches.
+    /// Downloads `file.url` to `dest` (see `download_pinned`), reporting progress and honouring cancel.
     fn download_verified(&self, file: &PinnedFile, dest: &Path, pct_start: u8, pct_end: u8) -> Result<(), String> {
-        if file_matches_pin(dest, file) {
-            return Ok(());
-        }
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
-        }
-        let mut tmp_name = dest.file_name().unwrap_or_default().to_os_string();
-        tmp_name.push(".part");
-        let tmp = dest.with_file_name(tmp_name);
-        let result = self.stream_to_file(file, &tmp, pct_start, pct_end);
-        if let Err(e) = result {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        std::fs::rename(&tmp, dest).map_err(|e| format!("finalize {}: {e}", dest.display()))
-    }
-
-    fn stream_to_file(&self, file: &PinnedFile, tmp: &Path, pct_start: u8, pct_end: u8) -> Result<(), String> {
-        use sha2::{Digest, Sha256};
-
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(20))
-            .timeout(Duration::from_secs(1800))
-            .redirects(0)
-            .build();
-        // Follow redirects by hand so every hop is checked against the host allowlist.
-        let mut url = file.url.to_string();
-        let mut resp = None;
-        for _ in 0..6 {
-            validate_model_download_url(&url)?;
-            let r = agent
-                .get(&url)
-                .set("User-Agent", "Ergon/0.50")
-                .call()
-                .map_err(|e| format!("download failed ({url}): {e}"))?;
-            if !(300..400).contains(&r.status()) {
-                resp = Some(r);
-                break;
-            }
-            let location = r
-                .header("Location")
-                .ok_or_else(|| format!("redirect without Location from {url}"))?;
-            url = resolve_redirect(&url, location)?;
-        }
-        let resp = resp.ok_or_else(|| format!("too many redirects downloading {}", file.url))?;
-
-        let mut out = std::fs::File::create(tmp)
-            .map_err(|e| format!("create download temp {}: {e}", tmp.display()))?;
-        let mut reader = resp.into_reader();
-        let mut hasher = Sha256::new();
-        let mut buf = [0u8; 32 * 1024];
-        let mut written = 0u64;
         let mut last_tick = Instant::now();
-
-        loop {
+        download_pinned(file, dest, |written| {
             self.check_cancelled()?;
-            let n = reader
-                .read(&mut buf)
-                .map_err(|e| format!("read download stream: {e}"))?;
-            if n == 0 {
-                break;
-            }
-            written += n as u64;
-            if written > file.size {
-                return Err(format!("{} is larger than the expected {} bytes; discarded", file.path, file.size));
-            }
-            hasher.update(&buf[..n]);
-            out.write_all(&buf[..n])
-                .map_err(|e| format!("write download temp: {e}"))?;
             if last_tick.elapsed() >= Duration::from_millis(200) {
                 last_tick = Instant::now();
                 let frac = (written as f64 / file.size as f64).clamp(0.0, 1.0);
@@ -703,22 +636,10 @@ impl VoiceManager {
                 p.bytes_downloaded = written;
                 p.total_bytes = file.size;
                 p.percent = (pct_start as f64 + frac * (pct_end - pct_start) as f64) as u8;
-                p.detail = format!(
-                    "{:.1} / {:.1} MB",
-                    written as f64 / 1_048_576.0,
-                    file.size as f64 / 1_048_576.0
-                );
+                p.detail = format!("{:.1} / {:.1} MB", written as f64 / 1_048_576.0, file.size as f64 / 1_048_576.0);
             }
-        }
-        out.flush().map_err(|e| format!("flush download: {e}"))?;
-        let got = hex_lower(&hasher.finalize());
-        if written != file.size || got != file.sha256 {
-            return Err(format!(
-                "checksum mismatch for {}: expected sha256 {} ({} bytes), got {} ({} bytes); file discarded",
-                file.path, file.sha256, file.size, got, written
-            ));
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     fn spawn_sidecar(&self, profile: &str) -> Result<(), String> {
@@ -891,6 +812,89 @@ pub fn normalize_profile(raw: &str) -> String {
     } else {
         PROFILE_STANDARD.to_string()
     }
+}
+
+/// Downloads `file.url` to `dest`, keeping it only if its size and SHA-256 match the pin.
+/// An existing `dest` is re-hashed first and reused only if it still matches. `tick` gets the bytes
+/// written so far after every chunk and can stop the download by returning an error.
+pub(crate) fn download_pinned(file: &PinnedFile, dest: &Path, tick: impl FnMut(u64) -> Result<(), String>) -> Result<(), String> {
+    if file_matches_pin(dest, file) {
+        return Ok(());
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+    }
+    let mut tmp_name = dest.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".part");
+    let tmp = dest.with_file_name(tmp_name);
+    if let Err(e) = stream_pinned(file, &tmp, tick) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, dest).map_err(|e| format!("finalize {}: {e}", dest.display()))
+}
+
+fn stream_pinned(file: &PinnedFile, tmp: &Path, mut tick: impl FnMut(u64) -> Result<(), String>) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(20))
+        .timeout(Duration::from_secs(1800))
+        .redirects(0)
+        .build();
+    // Follow redirects by hand so every hop is checked against the host allowlist.
+    let mut url = file.url.to_string();
+    let mut resp = None;
+    for _ in 0..6 {
+        validate_model_download_url(&url)?;
+        let r = agent
+            .get(&url)
+            .set("User-Agent", "Ergon/0.50")
+            .call()
+            .map_err(|e| format!("download failed ({url}): {e}"))?;
+        if !(300..400).contains(&r.status()) {
+            resp = Some(r);
+            break;
+        }
+        let location = r
+            .header("Location")
+            .ok_or_else(|| format!("redirect without Location from {url}"))?;
+        url = resolve_redirect(&url, location)?;
+    }
+    let resp = resp.ok_or_else(|| format!("too many redirects downloading {}", file.url))?;
+
+    let mut out = std::fs::File::create(tmp)
+        .map_err(|e| format!("create download temp {}: {e}", tmp.display()))?;
+    let mut reader = resp.into_reader();
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 32 * 1024];
+    let mut written = 0u64;
+
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("read download stream: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        written += n as u64;
+        if written > file.size {
+            return Err(format!("{} is larger than the expected {} bytes; discarded", file.path, file.size));
+        }
+        hasher.update(&buf[..n]);
+        out.write_all(&buf[..n])
+            .map_err(|e| format!("write download temp: {e}"))?;
+        tick(written)?;
+    }
+    out.flush().map_err(|e| format!("flush download: {e}"))?;
+    let got = hex_lower(&hasher.finalize());
+    if written != file.size || got != file.sha256 {
+        return Err(format!(
+            "checksum mismatch for {}: expected sha256 {} ({} bytes), got {} ({} bytes); file discarded",
+            file.path, file.sha256, file.size, got, written
+        ));
+    }
+    Ok(())
 }
 
 pub fn validate_model_download_url(raw: &str) -> Result<(), String> {
