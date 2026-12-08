@@ -2797,6 +2797,12 @@ pub fn execute_tool_full(
                             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
                             let picks = crate::measure::like_for_like(&args["where"], &e.measure["baseline_where"]);
                             let m = crate::measure::measure(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks)?;
+                            // An idea with no rows of its own must not borrow the normal ones (a real run did, and showed +0%).
+                            if e.measure["baseline_rows"].as_u64() == Some(m.rows as u64)
+                                && crate::measure::measure_without(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks, std::slice::from_ref(&e.measure["baseline_where"])).map_or(true, |own| own.rows == 0)
+                            {
+                                return Err("those are the normal rows, not this idea's. If the data holds no rows for this idea, record no number: say so and finish.".to_string());
+                            }
                             crate::measure::agrees(&args["metric_after"], &m)?;
                             Some((m, picks))
                         }

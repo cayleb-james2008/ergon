@@ -984,7 +984,7 @@ pub fn keep_private(person_data_dir: &Path, workspace: &Path, written: &[String]
     if !saw_results() || written.is_empty() {
         return;
     }
-    let _g = exp_lock();
+    lock_file!(private_files_path(person_data_dir));
     let mut all = private_files(person_data_dir);
     for sha in written.iter().filter_map(|p| std::fs::read(workspace.join(p)).ok()).map(|b| crate::receipts::sha256_hex(&b)) {
         if !all.contains(&sha) {
@@ -1360,6 +1360,24 @@ mod sharing_tests {
         let later = dir.join("later");
         assert!(may_share(&dir, &cfg(&later), "ada", "Staff discount rules are on the wall.\n\nThe door code changes on Mondays.").is_ok());
         assert!(may_share(&dir, &cfg(&later), "ada", "Results\nThe bundle discount code lost.").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_idea_cannot_be_measured_from_the_normal_rows() {
+        let dir = std::env::temp_dir().join(format!("ergon-normal-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("company")).unwrap();
+        std::fs::create_dir_all(dir.join("workspace")).unwrap();
+        std::fs::write(dir.join("workspace/orders.csv"), "promo,total\n,10\n,12\nSHIP,20\n").unwrap();
+        let measure = json!({"spec": {"path": "orders.csv", "fn": "avg", "col": "total"}, "baseline_where": [{"col": "promo", "value": ""}], "baseline_rows": 2});
+        save_experiments(&dir, &[GrowthExperiment { id: "e1".into(), batch_id: Some("b".into()), created_by: "ada".into(), measure, ..Default::default() }]).unwrap();
+        let cfg = Config { data_dir: dir.clone(), workspace_dir: dir.join("workspace"), memory_path: dir.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let ctx = crate::ToolCtx { library: std::sync::Arc::new(std::sync::Mutex::new(crate::library::Library::load(&dir))), root_data_dir: dir.clone(), person_id: "ada".into() };
+        let record = |promo: &str| crate::execute_tool_full(&cfg, &ctx, "growth_loop", &json!({"action": "record_experiment_result", "experiment_id": "e1", "where": [{"col": "promo", "value": promo}], "verdict": "running"}));
+        let refused = record("").unwrap_err();
+        assert!(refused.contains("normal rows"), "{refused}");
+        record("SHIP").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
