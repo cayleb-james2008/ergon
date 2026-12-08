@@ -158,7 +158,7 @@ fn an_approval_wakes_a_phone_with_ergon_closed_and_can_be_answered_from_the_aler
     }
 
     // The push service is called with a signed, empty push: once for the three alerts, and once per phone.
-    let mut calls = vec![got.recv_timeout(Duration::from_secs(10)).expect("the first phone is woken"), got.recv_timeout(Duration::from_secs(10)).expect("the second phone is woken")];
+    let mut calls = [got.recv_timeout(Duration::from_secs(10)).expect("the first phone is woken"), got.recv_timeout(Duration::from_secs(10)).expect("the second phone is woken")];
     calls.sort();
     assert!(got.recv_timeout(Duration::from_millis(3500)).is_err(), "three alerts in a burst wake each phone once");
     let ok = calls.iter().find(|c| c.starts_with("POST /ok/abc")).expect("the first phone was called");

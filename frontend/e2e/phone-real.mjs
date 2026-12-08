@@ -52,24 +52,26 @@ try {
     const row = { ask: text.slice(0, 60), raised: false, reached: false, plain: false, answered: "n/a", secs: 0 };
     table.push(row);
     for (const n of (await get("/api/notifications")).notifications ?? []) await api(`/api/notifications/${n.id}/read`, { method: "POST", headers: { ...json, cookie }, body: "{}" });
+    for (const r of (await get("/api/runs/status")).runs ?? []) await api(`/api/runs/${r.run_id}/cancel`, { method: "POST", headers: { ...json, cookie }, body: "{}" });
+    for (let k = 0; k < 30 && ((await get("/api/runs/status")).runs ?? []).length; k++) await new Promise((r) => setTimeout(r, 1000));
     const t0 = Date.now();
     await d.getByRole("button", { name: "New chat", exact: true }).first().click();
     await d.waitForSelector("#composer-input", { timeout: 15000 });
     await d.locator("#composer-input").fill(text);
     await d.locator("#composer-input").press("Enter");
     let alert, seen = false, idle = 0;
-    for (let k = 0; k < 240 && !alert; k++) {
+    for (let k = 0; k < 300 && !alert; k++) {
       await new Promise((r) => setTimeout(r, 1000));
       alert = ((await get("/api/push/alerts")).alerts ?? [])[0];
       const working = ((await get("/api/runs/status")).runs ?? []).length > 0;
       seen ||= working;
       idle = working ? 0 : idle + 1;
-      if (seen && idle >= 8) break; // the run is over and raised nothing
+      if (seen && idle >= 8 && !/AI is busy/.test(await d.locator("#chat-spine-view").innerText().catch(() => ""))) break; // the run is over and raised nothing
     }
     row.secs = Math.round((Date.now() - t0) / 1000);
     if (!alert) {
-      row.ended = seen && idle >= 8 ? "finished without asking" : "still working";
       row.said = (await d.locator("#chat-spine-view").innerText().catch(() => "")).replace(/\s+/g, " ").slice(-260);
+      row.ended = /AI is busy/.test(row.said) ? "waiting on a busy AI" : seen && idle >= 8 ? "finished without asking" : "still working";
       console.log(`ask ${i + 1}: no question raised, ${row.ended} after ${row.secs} s; chat ends: ${row.said}`);
       await d.screenshot({ path: `${OUT}/phone-real/ask-${i + 1}.png` }).catch(() => {});
       continue;
@@ -79,6 +81,10 @@ try {
     const list = await shown(phone);
     row.reached = list.length >= 1 && list.some((n) => n.body === alert.body);
     row.buttons = !!alert.decision;
+    const note = ((await get("/api/notifications")).notifications ?? []).find((n) => n.id === alert.id);
+    const dec = ((await get("/api/decisions")).decisions ?? []).find((x) => x.id === note?.card_id);
+    row.shape = dec ? `${dec.kind}/${dec.input_mode ?? "-"}${dec.choices?.length ? " " + JSON.stringify(dec.choices) : ""}${dec.inspect_files?.length ? " files" : ""}` : "?";
+    console.log(`ask ${i + 1} shape: ${row.shape}, ${alert.body.length} characters`);
     row.plain = !/decision|parked|tool|json|\{|\}/i.test(alert.body) && alert.body.length > 10;
     console.log(`ask ${i + 1}: ${JSON.stringify({ alert, phone: list.map((n) => [n.title, n.body, n.actions]) })}`);
     if (alert.decision && list[0]?.decision === alert.decision) {
@@ -100,7 +106,7 @@ try {
 }
 const raised = table.filter((r) => r.raised);
 const quiet = table.filter((r) => r.ended);
-const line = `PHONE-REAL: model raised a question for ${raised.length} of ${table.length} asks (${quiet.filter((r) => r.ended[0] === "f").length} finished without asking, ${quiet.filter((r) => r.ended[0] === "s").length} still working); reached the phone ${raised.filter((r) => r.reached).length} of ${raised.length}; in plain words ${raised.filter((r) => r.plain).length} of ${raised.length}; answered from the alert ${raised.filter((r) => /^(approved|denied)$/.test(r.answered)).length} of ${raised.filter((r) => r.answered !== "n/a").length} with buttons; ${raised.filter((r) => r.buttons).length} of ${raised.length} had Yes and Not now`;
+const line = `PHONE-REAL: model raised a question for ${raised.length} of ${table.length} asks (${quiet.filter((r) => r.ended[0] === "f").length} finished without asking, ${quiet.filter((r) => r.ended[0] === "w").length} waiting on a busy AI, ${quiet.filter((r) => r.ended[0] === "s").length} still working); reached the phone ${raised.filter((r) => r.reached).length} of ${raised.length}; in plain words ${raised.filter((r) => r.plain).length} of ${raised.length}; answered from the alert ${raised.filter((r) => /^(approved|denied)$/.test(r.answered)).length} of ${raised.filter((r) => r.answered !== "n/a").length} with buttons; ${raised.filter((r) => r.buttons).length} of ${raised.length} had Yes and Not now`;
 console.log("\n" + table.map((r) => JSON.stringify(r)).join("\n") + "\n" + line + (errs.length ? "\nERRORS " + errs.slice(0, 4).join(" | ") : ""));
 fs.writeFileSync(`${OUT}/phone-real/result.txt`, line + "\n");
 process.exitCode = raised.length >= 1 && raised.every((r) => r.reached && r.plain) && !raised.some((r) => /^not /.test(r.answered)) ? 0 : 1;
