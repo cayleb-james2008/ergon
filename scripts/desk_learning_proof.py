@@ -426,7 +426,7 @@ def real_files(kind):
     """Over-long files the agent really wrote in the earlier runs (before Sam cut them): one per distinct text, whole files only. The runs of this follow-up are left out so that every build is given the same files."""
     seen = {}
     for f in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "evidence", "desk-learning", "arm-*.json"))):
-        if "followup" in f or "workings" in f:
+        if "followup" in os.path.basename(f) or "workings" in os.path.basename(f):
             continue
         for day in json.load(open(f))["days"]:
             for t in day["tasks"]:
