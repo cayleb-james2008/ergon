@@ -6,12 +6,20 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Added
+- **A new version is tried on your own recent work before it installs.** The box restores a scratch copy of your company's data (no stored secrets, nothing sent), runs your last ~20 finished tasks (and up to four kept mistakes) through the new build and compares them with the running one. A build that makes any of them worse (an answer that stops short, a file left out or without its figures, a figure gone) is held back with one plain line ("2 of 12 recent tasks got worse: quotes. Version 0.52.0 was not installed."), shown in Box Health and the weekly page and filed as a help request; a clean one installs as before. Automatic updates now also wait for a quiet hour (midnight to 5 am) when there is work to try them on.
+- **"Update Ergon" is a plain request to the agent**: an approval card, then the try runs on its own; Box Health shows how it went and the chat where it was asked says so too. A held version can still be installed by asking ("install the held update anyway"), on a card that repeats why it was held.
+
 ### Changed
 - **One way to remember, one way to ask for help**: your agent now looks everything up in one place and writes notes for you or for the company through one tool, and uses helpers instead of side chats for parallel work. Older saved steps keep working.
 - **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, and turns down a figure that does not match the data. Idea tests can also be started over the web.
 - **Every mistake becomes a permanent test.** A no, a changed draft, a repeated ask, a Stop, a run that ends without an answer or an unreadable AI reply now leaves one scrubbed case on the box (kind of request, tools, what went wrong, a check where the kind says what "fixed" is). Names, amounts, addresses, links and file names are taken out before anything is kept. The nightly real-model check runs the saved cases (`evals/regressions.json`) and turns red when a steady one fails twice, what edits taught joins the replay of changes to the same wording, and the weekly page says how many were kept. No new screen.
+- When you say no to a step your agent wants to take in an app, Ergon itself now blocks it for that conversation. A step you approved is not repeated, and web addresses open without getting stuck.
 
 ### Fixed
+- **A made-up draft reply never stays on screen.** When Ergon turns down a reply it had started to show (nothing behind it, or a file that doesn't exist), the draft is taken off the screen at once instead of sitting there as if it were the answer while the AI is busy.
+- **Stop ends the run at once.** A run waiting out a busy or unreachable AI service (retries, pauses, the queue) now stops the moment you press Stop, and ends as stopped instead of "could not reach the AI".
+- **File names in answers** no longer show stray backtick marks.
 - **Signing out or in on a shared PC starts the page clean**, so the next person never sees the last person's chats, drafts or lists.
 - **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
 - **Idea test results stay with you until your yes**: your agent can no longer put them on the shared drive, in a shared helper or in a shared space either, and the result card appears in the chat that asked.
