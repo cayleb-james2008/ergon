@@ -4404,9 +4404,9 @@ fn run_loop(
             queued.clear();
         }
         // The way into an app that was used is remembered; one that failed hands the same ask to the next way.
-        if let Some(v) = &via {
+        if let Some(v) = via.as_ref().filter(|_| ok || app_route::broke(&result_text)) {
             app_route::note(&ctx.root_data_dir, v, ok);
-            if let Some(next) = (!ok).then(|| app_route::next_call(cfg, ctx, v, &result_text)).flatten() {
+            if let Some(next) = (!ok).then(|| app_route::next_call(cfg, ctx, v)).flatten() {
                 queued.push_front(next);
             }
         }

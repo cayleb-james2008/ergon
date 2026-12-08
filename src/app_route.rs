@@ -66,6 +66,21 @@ fn norm(action: &str) -> String {
     action.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
 }
 
+/// The item an action names: exactly, or by its first letters when only one item starts that way ("send" for send_mail).
+fn named<T>(items: Vec<(String, T)>, act: &str) -> Option<T> {
+    let mut starts = Vec::new();
+    for (name, t) in items {
+        let n = norm(&name);
+        if n == act {
+            return Some(t);
+        }
+        if act.len() >= 3 && n.starts_with(act) {
+            starts.push(t);
+        }
+    }
+    (starts.len() == 1).then(|| starts.remove(0))
+}
+
 fn memory_path(root: &Path) -> PathBuf {
     root.join("app_routes.json")
 }
@@ -144,9 +159,8 @@ fn ways(cfg: &Config, ctx: &ToolCtx, app: &str, action: &str, args: &Value, deep
         if !ready && !signin {
             continue;
         }
-        let call = p["actions"].as_array().into_iter().flatten().find(|a| norm(a["name"].as_str().unwrap_or("")) == act).map(|a| {
-            ("run_plugin_action".to_string(), json!({"plugin_id": id, "action": a["name"], "args": args}))
-        });
+        let actions = p["actions"].as_array().into_iter().flatten().map(|a| (a["name"].as_str().unwrap_or("").to_string(), a["name"].clone())).collect();
+        let call = named(actions, &act).map(|name| ("run_plugin_action".to_string(), json!({"plugin_id": id, "action": name, "args": args})));
         let (rank, state) = if ready { (0, "connected") } else { (9, "needs your person to sign in first") };
         out.push(Way { rank, key: format!("plugin:{id}"), label: name.to_string(), can: format!("{state}; {}", plugins::action_list(p)), call });
     }
@@ -172,7 +186,7 @@ fn ways(cfg: &Config, ctx: &ToolCtx, app: &str, action: &str, args: &Value, deep
         let prefix = format!("mcp.{id}.");
         let own: Vec<_> = tools.iter().filter(|(full, _, _)| full.starts_with(&prefix)).collect();
         let can = own.iter().map(|(full, _, params)| format!("{} {{{}}}", &full[prefix.len()..], params.join(", "))).collect::<Vec<_>>().join(", ");
-        let call = own.iter().find(|(full, _, _)| norm(&full[prefix.len()..]) == act).map(|(full, _, _)| (full.clone(), args.clone()));
+        let call = named(own.iter().map(|(full, _, _)| (full[prefix.len()..].to_string(), full.clone())).collect(), &act).map(|full| (full, args.clone()));
         out.push(Way { rank: 1, key: format!("mcp:{id}"), label: s["name"].as_str().unwrap_or(id).to_string(), can: format!("its tools: {can}"), call });
     }
     if !deep {
@@ -302,12 +316,13 @@ pub fn execute(args: &Value) -> Result<String, String> {
     if args["failed"].as_bool().unwrap_or(true) { Err(say) } else { Ok(say) }
 }
 
+/// Whether a failed step says the way is broken. A no from the person or a refused step is an answer instead.
+pub fn broke(failure: &str) -> bool {
+    !(failure.contains("blocked:") || failure.contains("said NO"))
+}
+
 /// After a way failed: the same ask, to be run next without asking the model again, if another way is left.
-/// A no from the person or a refused step is an answer, not a broken way.
-pub fn next_call(cfg: &Config, ctx: &ToolCtx, via: &Via, failure: &str) -> Option<Value> {
-    if failure.contains("blocked:") || failure.contains("said NO") {
-        return None;
-    }
+pub fn next_call(cfg: &Config, ctx: &ToolCtx, via: &Via) -> Option<Value> {
     let mut ask = via.ask.clone();
     let mut tried = ask["tried"].as_array().cloned().unwrap_or_default();
     tried.push(json!(via.way));
@@ -331,6 +346,18 @@ mod tests {
         assert_eq!(norm("send-mail"), norm("Send Mail"));
         assert_eq!(program_for(&wanted("GitHub")), Some("gh"));
         assert_eq!(program_for(&wanted("Acme Billing")), None);
+    }
+
+    #[test]
+    fn an_action_is_found_by_name_or_by_its_first_letters_when_only_one_fits() {
+        let items = || vec![("send_mail".to_string(), 1), ("search_mail".to_string(), 2), ("read_inbox".to_string(), 3)];
+        assert_eq!(named(items(), &norm("send-mail")), Some(1));
+        assert_eq!(named(items(), "send"), Some(1));
+        assert_eq!(named(items(), "read"), Some(3));
+        assert_eq!(named(items(), "se"), None, "too short to mean one");
+        assert_eq!(named(items(), "sea"), Some(2));
+        assert_eq!(named(vec![("send_mail".to_string(), 1), ("send_sms".to_string(), 2)], "send"), None, "two fit: the agent is asked which");
+        assert!(broke("service unavailable") && !broke("blocked: air-gapped") && !broke("your person said NO"));
     }
 
     #[test]
