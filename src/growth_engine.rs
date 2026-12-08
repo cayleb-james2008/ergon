@@ -1078,7 +1078,7 @@ pub fn open_site_test(root_data_dir: &Path, title: &str, hypothesis: &str, metri
 
 /// Change one experiment under the lock.
 pub fn edit_experiment(root_data_dir: &Path, id: &str, change: impl FnOnce(&mut GrowthExperiment)) -> Result<(), String> {
-    let _g = exp_lock();
+    lock_file!(experiments_path(root_data_dir));
     let mut all = load_experiments(root_data_dir);
     if let Some(e) = all.iter_mut().find(|e| e.id == id) {
         change(e);
