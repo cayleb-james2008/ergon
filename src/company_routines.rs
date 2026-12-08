@@ -8,7 +8,7 @@ use crate::auth::AuthStore;
 use crate::{company_db, duties, it_duties, records, routines, scheduler, Config, PeopleState};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::RwLock;
 
 /// The built-in jobs: (template, name, what it does, schedule). A repeat of any of them is harmless, so a
 /// slower or faster schedule only changes how soon it notices.
@@ -18,9 +18,6 @@ pub const TEMPLATES: [(&str, &str, &str, &str); 4] = [
     ("meeting-prep", "Meeting prep", "Before a meeting with an outside guest, one card with what Ergon knows about them.", "every 1h"),
     ("access-review", "Weekly access review", "Look for accounts nobody uses, leavers who still hold keys and stale access keys, and raise one card to the admins.", "every 7d"),
 ];
-
-/// One pass at a time: a slow follow-up draft must not be started again by the next tick.
-static PASS: Mutex<()> = Mutex::new(());
 
 pub fn dir(root_data_dir: &Path) -> PathBuf {
     company_db::company_dir(root_data_dir)
@@ -53,8 +50,10 @@ pub fn seed(root: &Config, now: u64) {
 /// routine. `notify(person, kind, title, body)` is told about each new card so a phone can ping. Returns the
 /// routine ids that ran.
 pub fn run_due(root: &Config, auth: &AuthStore, people: &RwLock<PeopleState>, now: u64, mut notify: impl FnMut(&str, &str, &str, &str)) -> Vec<String> {
-    let Ok(_pass) = PASS.try_lock() else { return Vec::new() };
     let d = dir(&root.data_dir);
+    // One pass at a time per company folder: a slow follow-up draft must not be started again by the next tick.
+    let pass = crate::tools::path_lock(&d.join(".pass"));
+    let Ok(_pass) = pass.try_lock() else { return Vec::new() };
     let mut ran = Vec::new();
     for r in scheduler::find_due_routines(&routines::list_routines(&d), now) {
         let (rid, name, template) = (r["id"].as_str().unwrap_or(""), r["name"].as_str().unwrap_or(""), r["template"].as_str().unwrap_or(""));
