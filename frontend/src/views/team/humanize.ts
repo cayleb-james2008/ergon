@@ -13,7 +13,10 @@ const TOOL_PHRASES: Array<[RegExp, (target: string) => string]> = [
   [/fetch_url|research/, () => "Looking something up"],
 ];
 
-export function describeWork(m: Pick<SwarmMember, "state" | "current_tool" | "current_target">): string {
+export function describeWork(m: Pick<SwarmMember, "state" | "current_tool" | "current_target" | "last_error">): string {
+  // A helper that failed must not read as finished or idle (Fleet's attention rule).
+  if (m.last_error && m.state !== "working" && m.state !== "killed")
+    return /resource_exhausted|quota|\b429\b|exhausted your capacity|rate.?limit/i.test(m.last_error) ? "Stopped: the AI was too busy or the plan is used up" : "Hit a problem on its last step";
   if (m.state === "stopped" || m.state === "killed" || m.state === "done") return "Finished";
   if (m.state !== "working") return "Standing by";
   const tool = m.current_tool || "";

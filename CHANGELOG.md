@@ -14,6 +14,8 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Fixed
 - **A busy AI means a short wait, not a failure**: a request the service turns away gives its place back and stands in line again, the line narrows right away to what the service is taking, and you see that yours is waiting. Before, a crowd on one key could be told "the AI is busy" after a dozen tries.
+- **A helper that hit a problem says so** instead of looking finished or idle.
+- **Company lessons are found by when they apply first**, as in the system they came from.
 - **Idea tests stay private until your yes**: while you decide, nothing about the ideas you tried reaches company lessons, memory, goals, the playbook or a colleague's agent. After your yes only the winning idea is shared.
 
 ## 0.51.6 - 2026-12-07
