@@ -530,6 +530,18 @@ pub const LEARN_EXAMPLE_ROWS: &str = r#"pub fn main(slip_file) {
     `Wrote receiving-to-enter.csv (${n} lines)\n${out}`
 }"#;
 
+/// The whole build_tool call for the sheet-to-rows shape, ready to copy: with only the script to go on, the model
+/// often got the tests and the try-out wrong and needed many tries.
+pub fn learn_call() -> String {
+    serde_json::json!({"tool": "build_tool", "args": {
+        "name": "Receiving rows", "description": "Turns a packing slip into the rows to type, damaged lines marked",
+        "params": ["slip_file"], "source": LEARN_EXAMPLE_ROWS,
+        "tests": [{"name": "a damaged line", "setup_files": {"sample.csv": "PO,Item,Shipped,Notes\nPO-1,Chair,2,1 carton crushed\n"}, "args": ["sample.csv"], "expect_output_contains": "Damaged,PO-1"}],
+        "try_on": ["their-slip.xlsx"], "try_args": ["their-slip.xlsx"], "by_hand_minutes": 10
+    }})
+    .to_string()
+}
+
 /// What a failed build tells the model: retry by copying the working example, not by rewriting from scratch.
 const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example script learn_task showed (the sheet-to-rows one if the job turns a sheet into rows to type) and change only the file names, columns and the rule. Keep tests to one or two simple cases whose sheet is a .csv. For the try-out give try_on (the person's files) and try_args (the values to pass, usually the same file names). Do not tell your person it failed until you have tried that.";
 
@@ -2337,7 +2349,7 @@ pub fn execute_tool_full(
                 }
                 None
             } else {
-                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}\nA working call for a sheet turned into rows (the script is Rune, not Python):\n{}", learn_call()))?;
                 // On Ergon's own, the try-out is checked against the person's own earlier result before any card.
                 if unasked {
                     let made_text: String = made.iter().filter_map(|m| std::fs::read_to_string(cfg.workspace_dir.join(m)).ok()).fold(out.clone(), |a, t| a + "\n" + &t);
@@ -2364,7 +2376,7 @@ pub fn execute_tool_full(
                 source,
                 tests,
             )
-            .map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+            .map_err(|e| format!("{e}{BUILD_RETRY}\nA working call for a sheet turned into rows (the script is Rune, not Python):\n{}", learn_call()))?;
             // How long the work takes by hand, as the person said: what later runs are measured against.
             if let Some(minutes) = crate::improve::measured::minutes_arg(&args["by_hand_minutes"]) {
                 crate::improve::measured::set_by_hand(&crate::improve::cfg_in(&ctx.root_data_dir), &crate::library::item_id(&pkg.name), minutes, &ctx.person_id);
@@ -2396,7 +2408,7 @@ pub fn execute_tool_full(
                 "If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes."
             };
             Ok(format!(
-                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. {next}{tried_note}",
+                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. Tell them in everyday words to press \"Yes, go ahead\" on the card here in the chat (never say staged, sandbox or inbox). {next}{tried_note}",
                 pkg.name, pkg.decision_id, pkg.id, pkg.test_report.passed, pkg.test_report.total
             ))
         }
@@ -3808,4 +3820,19 @@ fn question_already_waiting(cfg: &Config, name: &str, args: &Value) -> Option<Op
                 && records::now_millis().saturating_sub(c.updated_ms) < 120_000
         }))
     .then_some(None)
+}
+
+#[cfg(test)]
+mod learn_call_tests {
+    #[test]
+    fn learn_call_passes_its_own_test() {
+        let call: serde_json::Value = serde_json::from_str(&super::learn_call()).unwrap();
+        let root = std::env::temp_dir().join(format!("ergon-learn-call-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let tests = super::parse_tool_tests(&call["args"]["tests"]).unwrap();
+        let report = crate::tool_builder::verify_and_test_tool(&root, &["slip_file".to_string()], call["args"]["source"].as_str().unwrap(), &tests);
+        let _ = std::fs::remove_dir_all(&root);
+        let report = report.unwrap();
+        assert_eq!((report.passed, report.total), (1, 1), "{:?}", report.to_json());
+    }
 }
