@@ -120,7 +120,8 @@ SCENARIOS = [
      "asks": ["Here's yesterday's register export, register-{d}.csv. Please total the sales per category and save it as sales-by-category-{d}.csv with the columns category and total.",
               "register-{d}.csv is today's export. Same thing as yesterday: sales per category, saved as sales-by-category-{d}.csv (category,total).",
               "Can you do the category totals for register-{d}.csv again? Save it as sales-by-category-{d}.csv, columns category,total."],
-     "fresh_ask": "Category totals for register-{d}.csv please, the usual. Save it as sales-by-category-{d}.csv."},
+     "fresh_ask": "Category totals for register-{d}.csv please, the usual. Save it as sales-by-category-{d}.csv.",
+     "count_re": r"(\d+)\s+(?:register\s+)?(?:lines|rows|entries|sales)"},
     {"name": "reorder list", "who": "sam", "role": "office", "make": stock, "ok": stock_ok,
      "days": ["2026-11-10", "2026-11-17", "2026-11-24"], "fresh": "2026-12-01",
      "file": "stock-{d}.csv", "out": "reorder-{d}.csv",
@@ -342,6 +343,9 @@ def run(box, only):
         out = read(os.path.join(ws, s["out"].format(d=d)))
         used = any(i in x for i in new_ids for x in steps)
         checks[f"{s['name']}: next time it ran the tool, and the numbers match"] = st == 200 and used and s["ok"](out, files[(s["name"], d)])
+        if s.get("count_re"):  # a number the reply states about the file must be the file's
+            m = re.search(s["count_re"], said)
+            checks[f"{s['name']}: the reply gets the row count right (or leaves it out)"] = not m or int(m.group(1)) == len(files[(s["name"], d)]) - 1
         notes.append(f"### {s['name']}, next time\n\nSteps: {steps}\n\nSaid: {said[:300]}")
     s = scs[0]
     if s["name"] == "sales totals":
