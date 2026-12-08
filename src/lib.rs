@@ -2191,7 +2191,7 @@ fn system_prompt_for_session(
     }
     format_suite_items(
         &mut suite_block,
-        "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
+        "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id; when one does the task, call it instead of doing the task by hand):\n",
         &kept_tools,
     );
     // What a coworker taught lives in the company library, not this person's suite: name the closest matches so it gets reused, not redone by hand.
