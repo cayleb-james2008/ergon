@@ -36,6 +36,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Fixed
 
+- **The yes card for a new tool reads in plain words.** It showed the note written for the agent; it now says what the tool does, that it passed its check, and what a yes does.
 - **"Change something" really changes it.** The old version can no longer be approved from the chat, Today or your phone, and your agent gets your note and asks again.
 - **A computer on an older Ergon says so**: picking a folder on it now asks you to update Ergon there, instead of showing an internal error.
 - **An approval to run something on your computer reads in one line**: the command itself waits behind "Show exactly what will run" instead of filling the card.

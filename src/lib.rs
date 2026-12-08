@@ -4623,6 +4623,12 @@ fn run_loop(
                     }
                 }
             }
+            // A new tool's result is a note to the agent; the person reads what the offer on Today says.
+            if tool == "build_tool" {
+                if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    question = format!("{}\n{}", d["summary"].as_str().unwrap_or(""), d["detail"].as_str().unwrap_or(""));
+                }
+            }
             // Plain rows for a web app are told apart by their own values and answered together (see `approval_groups`).
             let held = (tool == "invoke_connector")
                 .then(|| records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())))
