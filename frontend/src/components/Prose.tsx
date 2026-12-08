@@ -68,7 +68,7 @@ export function Prose({ text, headings = false }: { text: string; headings?: boo
       const ordered = !m[1];
       if (list && list.ordered !== ordered) flush();
       list ??= { ordered, items: [] };
-      list.items.push(m[3]);
+      list.items.push(ordered ? m[3].replace(/^\d+[.)]\s+/, "") : m[3]); // a model that numbers its own item ("1. 1. Foo") would show the number twice
     } else if (!line.trim()) {
       flush();
       endPara();

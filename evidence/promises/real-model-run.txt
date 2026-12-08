@@ -1,0 +1,77 @@
+test the_real_model_finds_planted_promises_with_the_right_dates_and_stays_quiet_on_idle_chatter has been running for over 60 seconds
+  ok   p01: wanted 2026-12-10, got [("send the revised quote", "2026-12-10", true)]
+  ok   p02: wanted 2026-12-08, got [("call with the exact lead time number", "2026-12-08", true)]
+  ok   p03: wanted 2026-12-11, got [("provide the install schedule", "2026-12-11", true)]
+  ok   p04: wanted 2026-12-09, got [("send the corrected invoice", "2026-12-09", true)]
+  ok   p05: wanted 2026-12-09, got [("send the signed contract", "2026-12-09", true)]
+  ok   p06: wanted 2026-12-10, got [("have Sasha call you", "2026-12-10", true)]
+  ok   p07: wanted 2026-12-31, got [("send over the warranty paperwork", "2026-12-31", true)]
+  ok   p08: wanted 2026-12-18, got [("ship the replacement rail section", "2026-12-18", true)]
+  ok   p09: wanted 2026-12-09, got [("follow up with the manufacturer about the finish and get back to you", "2026-12-09", true)]
+  ok   p10: wanted 2026-12-18, got [("get the final number", "2026-12-18", true)]
+  ok   p11: wanted 2026-12-09, got [("send the updated drawings", "2026-12-09", true)]
+  ok   p12: wanted 2026-12-08, got [("send the corrected packing list", "2026-12-08", true)]
+  ok   p13: wanted 2026-12-16, got [("get the punch list to you", "2026-12-16", true)]
+  ok   p14: wanted 2026-12-14, got [("confirm the delivery window", "2026-12-14", true)]
+  ok   p15: wanted 2026-12-11, got [("check with the shop and email you", "2026-12-11", true)]
+  FALSE NAG c24: Sounds good, Ray. See you at the site on Thursday. Dana -> [("meet at the site on Thursday", "2026-12-10")]
+40 mails read in 113s; promises found 15/15; right date 15/15; false nags on idle chatter 1/25; mail read 40/40
+  quote delivered: p01 is Some((String("mail"), String("2026-12-10"))); delay: p04 is Some((String("moved"), String("2026-12-09"))), new promise Some(String("2026-12-14"))
+  10 nudges on Wednesday and Thursday, 0 notes with a blank left in; first note: Some("Hi Priya,\n\nI wanted to let you know I’ll call you today with the exact lead time number. Thanks for your patience.\n\nDana")
+test the_real_model_finds_planted_promises_with_the_right_dates_and_stays_quiet_on_idle_chatter ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 143.81s
+
+=== real-model run 2 (09:14:36) ===
+
+running 1 test
+test the_real_model_finds_planted_promises_with_the_right_dates_and_stays_quiet_on_idle_chatter has been running for over 60 seconds
+  ok   p01: wanted 2026-12-10, got [("send the revised quote", "2026-12-10", true)]
+  ok   p02: wanted 2026-12-08, got [("call with the exact lead time", "2026-12-08", true)]
+  ok   p03: wanted 2026-12-11, got [("provide the install schedule", "2026-12-11", true)]
+  ok   p04: wanted 2026-12-09, got [("get the corrected invoice to you", "2026-12-09", true)]
+  ok   p05: wanted 2026-12-09, got [("deliver the signed contract", "2026-12-09", true)]
+  ok   p06: wanted 2026-12-10, got [("have Sasha call you to set up the site walk", "2026-12-10", true)]
+  ok   p07: wanted 2026-12-31, got [("send over the warranty paperwork", "2026-12-31", true)]
+  ok   p08: wanted 2026-12-18, got [("ship the replacement rail section", "2026-12-18", true)]
+  ok   p09: wanted 2026-12-09, got [("follow up with the manufacturer about the finish", "2026-12-09", true)]
+  ok   p10: wanted 2026-12-18, got [("get you the final number", "2026-12-18", true)]
+  ok   p11: wanted 2026-12-09, got [("send the updated drawings", "2026-12-09", true)]
+  ok   p12: wanted 2026-12-08, got [("send the corrected packing list", "2026-12-08", true)]
+  ok   p13: wanted 2026-12-16, got [("get the punch list to you", "2026-12-16", true)]
+  ok   p14: wanted 2026-12-14, got [("confirm the delivery window", "2026-12-14", true)]
+  ok   p15: wanted 2026-12-11, got [("check with the shop and email you", "2026-12-11", true)]
+  FALSE NAG c24: Sounds good, Ray. See you at the site on Thursday. Dana -> [("meet at the site", "2026-12-10")]
+40 mails read in 120s; promises found 15/15; right date 15/15; false nags on idle chatter 1/25; mail read 40/40
+  quote delivered: p01 is Some((String("mail"), String("2026-12-10"))); delay: p04 is Some((String("moved"), String("2026-12-09"))), new promise Some(String("2026-12-14"))
+  10 nudges on Wednesday and Thursday, 0 notes with a blank left in; first note: Some("Hi Priya,\n\nJust a quick note that I’ll call you today with the exact lead time. Thanks for your patience.\n\nDana")
+test the_real_model_finds_planted_promises_with_the_right_dates_and_stays_quiet_on_idle_chatter ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 143.82s
+
+=== real-model run 3 (09:17:00) ===
+
+running 1 test
+test the_real_model_finds_planted_promises_with_the_right_dates_and_stays_quiet_on_idle_chatter has been running for over 60 seconds
+  ok   p01: wanted 2026-12-10, got [("send the revised quote", "2026-12-10", true)]
+  ok   p02: wanted 2026-12-08, got [("call you with the exact lead time", "2026-12-08", true)]
+  ok   p03: wanted 2026-12-11, got [("provide the install schedule", "2026-12-11", true)]
+  ok   p04: wanted 2026-12-09, got [("send the corrected invoice", "2026-12-09", true)]
+  ok   p05: wanted 2026-12-09, got [("send the signed contract", "2026-12-09", true)]
+  ok   p06: wanted 2026-12-10, got [("have Sasha call you to set up the site walk", "2026-12-10", true)]
+  ok   p07: wanted 2026-12-31, got [("send over the warranty paperwork", "2026-12-31", true)]
+  ok   p08: wanted 2026-12-18, got [("ship the replacement rail section", "2026-12-18", true)]
+  ok   p09: wanted 2026-12-09, got [("follow up with the manufacturer and get back to you", "2026-12-09", true)]
+  ok   p10: wanted 2026-12-18, got [("get you the final number", "2026-12-18", true)]
+  ok   p11: wanted 2026-12-09, got [("send the updated drawings", "2026-12-09", true)]
+  ok   p12: wanted 2026-12-08, got [("send the corrected packing list", "2026-12-08", true)]
+  ok   p13: wanted 2026-12-16, got [("get the punch list to you", "2026-12-16", true)]
+  ok   p14: wanted 2026-12-14, got [("confirm the delivery window", "2026-12-14", true)]
+  ok   p15: wanted 2026-12-11, got [("check with the shop and email you", "2026-12-11", true)]
+  FALSE NAG c24: Sounds good, Ray. See you at the site on Thursday. Dana -> [("meet at the site", "2026-12-10")]
+40 mails read in 118s; promises found 15/15; right date 15/15; false nags on idle chatter 1/25; mail read 40/40
+  quote delivered: p01 is Some((String("mail"), String("2026-12-10"))); delay: p04 is Some((String("moved"), String("2026-12-09"))), new promise Some(String("2026-12-14"))
+  10 nudges on Wednesday and Thursday, 0 notes with a blank left in; first note: Some("Hi Priya,\n\nI'm following up on my promise to call you with the exact lead time. I’ll call you today with that number.\n\nDana")
+test the_real_model_finds_planted_promises_with_the_right_dates_and_stays_quiet_on_idle_chatter ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 145.75s
