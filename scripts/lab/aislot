@@ -1,64 +1,300 @@
-#!/bin/sh
-# At most two real-model runs at a time on this computer, first come first served:
-#   scripts/lab/aislot python3 proof.py        scripts/lab/aislot --status
-[ $# -gt 0 ] || { echo "usage: aislot COMMAND [ARGS...] | aislot --status" >&2; exit 2; }
-dir=${AI_SLOT_DIR:-/tmp/ergon-ai-slots}
-slots=${AI_SLOTS:-2}
-(umask 077; mkdir -p "$dir")
+#!/usr/bin/env python3
+"""At most two real-model runs at a time on this computer, first come first served in each of two lanes:
 
-holders() {
-  i=1
-  while [ "$i" -le "$slots" ]; do
-    [ -e "$dir/slot$i" ] && ! flock -n "$dir/slot$i" true && echo "  slot$i: $(cat "$dir/slot$i.who" 2>/dev/null)"
-    i=$((i + 1))
-  done
-}
-# One ticket per waiter, named so they sort by arrival. A ticket whose process is gone is thrown away.
-waiting() {
-  for t in "$dir"/wait.*; do
-    [ -e "$t" ] || continue
-    if kill -0 "${t##*.}" 2>/dev/null; then echo "$t"; else rm -f "$t"; fi
-  done
-}
+  aislot [--max 90m] [--watch FILE] COMMAND [ARGS...]
+  aislot --status
 
-if [ "$1" = --status ]; then
-  echo "holding:"; holders
-  echo "waiting:"; for t in $(waiting); do echo "  $(cat "$t" 2>/dev/null)"; done
-  exit 0
-fi
+A place is held only while COMMAND runs under aislot: nothing can be reserved. A COMMAND that shows no
+progress (nothing on stdout or stderr, and FILE not changing) for --max (default 40m, at most 3h; or
+AI_SLOT_MAX) is ended and the place freed; the log in the slot folder says who and why.
 
-me="pid $$ in $PWD: $*"
-ticket="$dir/wait.$(date +%s%N).$$"
-echo "$me" > "$ticket"
-trap 'rm -f "$ticket"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
-began=$(date +%s)
-told=
-while :; do
-  # Only the longest waiting ticket may take a slot. The lock is on fd 9 and goes when this shell does.
-  if [ "$(waiting | head -n 1)" = "$ticket" ]; then
-    i=1
-    while [ "$i" -le "$slots" ]; do
-      exec 9>> "$dir/slot$i"
-      flock -n 9 && break 2
-      i=$((i + 1))
-    done
-    exec 9>&-
-  fi
-  waited=$(($(date +%s) - began))
-  if [ "$waited" -ge "${AI_SLOT_WAIT:-3600}" ]; then
-    echo "aislot: gave up after ${waited}s; held by:" >&2; holders >&2; exit 75
-  fi
-  if [ -z "$told" ] && [ "$waited" -ge 30 ]; then
-    echo "aislot: still waiting; held by:" >&2; holders >&2; told=1
-  fi
-  sleep "${AI_SLOT_POLL:-2}"
-done
-echo "$me (since $(date +%H:%M:%S))" > "$dir/slot$i.who"
-rm -f "$ticket"
-trap - EXIT INT TERM HUP
-# 9>&-: something the command leaves running must not keep the slot.
-"$@" 9>&-
-status=$?
-exit "$status"
+Lanes: a run declared with --max of 15m or less is short, any other is long. Long runs go one at a time, so
+the other place is always there for a short one; a short run also uses the long place when no long run holds
+or waits for it. No short run waits behind a queued long one."""
+import fcntl, os, signal, subprocess, sys, time
+
+DIR = os.environ.get("AI_SLOT_DIR", "/tmp/ergon-ai-slots")
+SLOTS = int(os.environ.get("AI_SLOTS", "2"))
+POLL = float(os.environ.get("AI_SLOT_POLL", "2"))
+SHORT = 900  # the longest declared --max that counts as short
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def write(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def remove(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
+def seconds(text):
+    unit = {"s": 1, "m": 60, "h": 3600}.get(text[-1:])
+    return max(1.0, min(10800.0, float(text[:-1]) * unit if unit else float(text)))
+
+
+def span(secs):
+    return f"{secs / 60:.0f}m" if secs >= 60 else f"{secs:.0f}s"
+
+
+def holder(i):
+    """The record of place i, or "" when no live aislot holds it: a leftover record counts for nothing."""
+    text = read(f"{DIR}/slot{i}.who")
+    words = text.split()
+    if len(words) < 2 or not words[1].isdigit():
+        return ""
+    try:
+        with open(f"/proc/{words[1]}/cmdline", "rb") as f:
+            return text if b"aislot" in f.read() else ""
+    except OSError:
+        return ""
+
+
+def declared(text):
+    """The --max written in a record or ticket; None for one from the old aislot, which counts as long."""
+    for line in text.splitlines()[1:]:
+        if line.startswith("max="):
+            return float(line[4:])
+
+
+def short(text):
+    return (limit := declared(text)) is not None and limit <= SHORT
+
+
+def holders():
+    shorts = 0
+    for i in range(1, SLOTS + 1):
+        if not (text := holder(i)):
+            continue
+        line, limit = text.strip().splitlines()[0], declared(text)
+        shorts += short(text)
+        lane = "long lane" if not short(text) else "short lane" if shorts == 1 else "short run on the long lane"
+        note = "started by the old aislot: no limit"
+        if limit is not None:
+            try:
+                ran = time.time() - os.stat(f"{DIR}/slot{i}.who").st_mtime
+                quiet = time.time() - os.stat(f"{DIR}/slot{i}.progress").st_mtime
+            except OSError:
+                ran = quiet = 0.0
+            note = f"ends after {span(limit)} without progress, running {span(ran)}, last progress {span(quiet)} ago, {span(max(0, limit - quiet))} left"
+        yield f"  slot{i} ({lane}): {line} [{note}]"
+
+
+def tickets():
+    """One per waiter, named so they sort by arrival, with what it says. One whose process is gone is thrown away."""
+    live = []
+    for name in sorted((n for n in os.listdir(DIR) if n.startswith("wait.")), key=lambda n: n.split(".")[-2]):
+        if os.path.exists("/proc/" + name.rsplit(".", 1)[1]):
+            live.append((f"{DIR}/{name}", read(f"{DIR}/{name}")))
+        else:
+            remove(f"{DIR}/{name}")
+    return live
+
+
+def my_turn(ticket, quick):
+    """First of its own lane, and the lane has room."""
+    queue = tickets()
+    if next((path for path, text in queue if short(text) == quick), None) != ticket:
+        return False
+    held = [short(text) for i in range(1, SLOTS + 1) if (text := holder(i))]
+    long_busy = False in held
+    if not quick:
+        return not long_busy
+    return True not in held or (not long_busy and all(short(text) for _, text in queue))
+
+
+def lock(i):
+    fd = os.open(f"{DIR}/slot{i}", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError:
+        os.close(fd)
+
+
+def take(me, limit):
+    quick, arrived = limit <= SHORT, f"{time.time_ns()}.{os.getpid()}"
+    ticket = f"{DIR}/wait.{arrived}"
+    write(ticket, f"{me}\nmax={limit}\n")
+    began, told, unowned = time.time(), False, {}
+    try:
+        while True:
+            with open(f"{DIR}/mutex", "a") as mutex:
+                fcntl.flock(mutex, fcntl.LOCK_EX)
+                if quick:
+                    # Runs still queued by the first aislot take any free place when their file name sorts first.
+                    # A short run sorts itself ahead of them; arrival order here ignores that.
+                    # It stops doing so only when that would leave a free place idle (its lane taken, a long run waiting).
+                    held = [text for i in range(1, SLOTS + 1) if (text := holder(i))]
+                    idles = len(held) < SLOTS and any(map(short, held))
+                    wanted = f"{DIR}/wait.{'' if idles else '0.'}{arrived}"
+                    if wanted != ticket:
+                        os.rename(ticket, wanted)
+                        ticket = wanted
+                for i in range(1, SLOTS + 1) if my_turn(ticket, quick) else ():
+                    if holder(i):
+                        unowned.pop(i, None)
+                        continue
+                    fd = lock(i)
+                    if fd is None:
+                        # A lock on the file that no aislot owns was put there by hand and holds nothing.
+                        # Seen twice, so an older aislot between locking and naming itself is not taken for one.
+                        unowned[i] = unowned.get(i, 0) + 1
+                        if unowned[i] < 2:
+                            continue
+                        remove(f"{DIR}/slot{i}")
+                        fd = lock(i)
+                    write(f"{DIR}/slot{i}.who", f"{me} (since {time.strftime('%H:%M:%S')})\nmax={limit}\n")
+                    return i, fd
+            waited = time.time() - began
+            if waited >= float(os.environ.get("AI_SLOT_WAIT", "3600")):
+                print(f"aislot: gave up after {waited:.0f}s; held by:", *holders(), sep="\n", file=sys.stderr)
+                sys.exit(75)
+            if not told and waited >= 30:
+                print("aislot: still waiting; held by:", *holders(), sep="\n", file=sys.stderr, flush=True)
+                told = True
+            time.sleep(POLL)
+    finally:
+        remove(ticket)
+
+
+def relay(dst, mark, held):
+    """Passes what the command prints on to dst and notes the time. Its own process, so that something the
+    command leaves running can still write after aislot has gone."""
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(w)
+        os.close(held)  # the place's lock must not follow
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)  # drain what the command says while it is being ended
+        try:
+            while chunk := os.read(r, 65536):
+                try:
+                    os.utime(mark)
+                except OSError:
+                    pass
+                while chunk:
+                    chunk = chunk[os.write(dst, chunk):]
+        finally:
+            os._exit(0)
+    os.close(r)
+    return w, pid
+
+
+def family(root):
+    """root and everything it started."""
+    children = {}
+    for name in os.listdir("/proc"):
+        if name.isdigit() and (stat := read(f"/proc/{name}/stat")):
+            children.setdefault(int(stat.rsplit(")", 1)[1].split()[1]), []).append(int(name))
+    found = [root]
+    for pid in found:
+        found += children.get(pid, [])
+    return found
+
+
+def end(child):
+    def signal_all(pids, how):
+        for pid in pids:
+            try:
+                os.kill(pid, how)
+            except OSError:
+                pass
+
+    pids = family(child.pid)
+    signal_all(pids, signal.SIGTERM)
+    deadline = time.time() + float(os.environ.get("AI_SLOT_GRACE", "20"))
+    while time.time() < deadline and (child.poll() is None or any(os.path.exists(f"/proc/{p}") for p in pids[1:])):
+        time.sleep(0.2)
+    signal_all(set(pids + (family(child.pid) if child.poll() is None else [])), signal.SIGKILL)
+    child.wait()
+
+
+def stamp(path):
+    try:
+        s = os.stat(path)
+        return s.st_size, s.st_mtime_ns
+    except (OSError, TypeError):
+        return None
+
+
+def run(slot, held, me, command, limit, watch):
+    mark = f"{DIR}/slot{slot}.progress"
+    write(mark, "")
+    a, b = os.fstat(1), os.fstat(2)
+    out = relay(1, mark, held)
+    err = out if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) else relay(2, mark, held)
+    try:
+        child = subprocess.Popen(command, stdout=out[0], stderr=err[0], env={**os.environ, "PYTHONUNBUFFERED": "1"})
+    except OSError as e:
+        print(f"aislot: {command[0]}: {e.strerror}", file=sys.stderr)
+        return 127
+    for w in {out[0], err[0]}:
+        os.close(w)
+    seen, status = stamp(watch), None
+    while status is None:
+        try:
+            status = child.wait(timeout=min(1.0, limit / 4))
+        except subprocess.TimeoutExpired:
+            if (now := stamp(watch)) != seen:
+                seen = now
+                os.utime(mark)
+            if time.time() - os.stat(mark).st_mtime >= limit:
+                why = f"aislot: no progress for {span(limit)}, ending: {me}"
+                print(why, file=sys.stderr, flush=True)
+                with open(f"{DIR}/log", "a") as log:
+                    log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {why}\n")
+                end(child)
+                status = 124
+    waiting, deadline = {out[1], err[1]}, time.time() + 1  # let the last lines through; a leftover may keep a relay open
+    while waiting and time.time() < deadline:
+        waiting = {p for p in waiting if os.waitpid(p, os.WNOHANG) == (0, 0)}
+        time.sleep(0.02)
+    return status if status >= 0 else 128 - status
+
+
+def main(args):
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    limit, watch = os.environ.get("AI_SLOT_MAX", "40m"), None
+    while args[:1] in (["--max"], ["--watch"]) and len(args) > 1:
+        if args[0] == "--max":
+            limit = args[1]
+        else:
+            watch = args[1]
+        args = args[2:]
+    if args[:1] == ["--"]:
+        args = args[1:]
+    if not args or (args[0].startswith("-") and args != ["--status"]):
+        print("usage: aislot [--max 90m] [--watch FILE] COMMAND [ARGS...] | aislot --status", file=sys.stderr)
+        return 2
+    os.makedirs(DIR, mode=0o700, exist_ok=True)
+    if args == ["--status"]:
+        print("holding:", *holders(), sep="\n")
+        queue = tickets()
+        for quick, lane in ((False, "long"), (True, "short")):
+            print(f"waiting for the {lane} lane:", *(f"  {t.splitlines()[0]}" for _, t in queue if t and short(t) == quick), sep="\n")
+        return 0
+    limit = seconds(limit)
+    me = f"pid {os.getpid()} in {os.getcwd()}: {' '.join(' '.join(args).split())}"
+    slot, held = take(me, limit)
+    try:
+        return run(slot, held, me, args, limit, watch)
+    finally:
+        remove(f"{DIR}/slot{slot}.who")
+        os.close(held)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
