@@ -51,6 +51,9 @@ yes per window.
 - No: the step is not run and not asked again in that conversation, whatever the model sends. A new
   conversation can ask again, with a card. Clicks by sight are matched by place and by words, steps on a
   control by the question they would ask. A different step with another label is a different question.
+- No, and the assistant tries its own card: a question or checkpoint card that names the refused button,
+  or talks of taking the no back, is not created. A reworded one that does neither gets through, and
+  answering it does not unblock the step.
 - Yes: if the model then sends the same step again, it is held back once and told it already happened.
 - A web address (starting `http://` or `https://`) typed into Edge's or Chrome's address bar is opened
   in a new tab, as `open_app` with an address already did, with no separate yes.

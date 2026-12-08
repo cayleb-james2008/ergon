@@ -942,7 +942,7 @@ fn a_step_run_by_a_yes_is_not_run_again_when_the_model_resends_it() {
 fn the_assistant_cannot_put_up_its_own_card_to_take_a_no_back() {
     use ergon_rs::desktop_control::{mint_pair_token, pair_node_with_token};
     let ask = json!({"tool": "flag_decision", "args": {"summary": "Send is blocked by your earlier no. Reverse it?"}});
-    let checkpoint = json!({"tool": "request_checkpoint", "args": {"prompt": "May I send it after all?", "input_mode": "yes_no"}});
+    let checkpoint = json!({"tool": "request_checkpoint", "args": {"prompt": "May I press Send in the new message after all?", "input_mode": "yes_no"}});
     let click = on_pc(json!({"action": "click", "window": "1", "element": "e2"}));
     let o = office("pc-reask", "Reports API", vec![click, json!({"done": true, "summary": "Waiting."}), ask, checkpoint]);
     let token = mint_pair_token(&o.data, "default", "default", "pc", None).unwrap();
@@ -955,4 +955,6 @@ fn the_assistant_cannot_put_up_its_own_card_to_take_a_no_back() {
     assert_eq!(status, 200, "{answer}");
     o.say("Finish it");
     assert_eq!(o.waiting("question") + o.waiting("checkpoint"), 0, "no card of its own about the refused step");
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("Do not ask again"), "{threads}");
 }

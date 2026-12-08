@@ -1180,18 +1180,21 @@ pub fn was_refused(decisions: &[Value], thread: &str, method: &str, args: &Value
 }
 
 /// A card of the assistant's own that asks again for what was refused in this conversation:
-/// it names the refused button (or step), or talks of taking the no back.
+/// it names the refused button and its app, or talks of the no itself.
 pub fn asks_again(decisions: &[Value], thread: &str, card: &str) -> bool {
+    const FILLER: [&str; 12] = ["press", "in", "let", "your", "assistant", "click", "by", "sight", "starting", "with", "start", "the"];
     let words = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
     let said = words(card);
-    let about_the_no = ["said no", "your no", "earlier no", "reverse"].iter().any(|p| format!(" {} ", said.join(" ")).contains(&format!(" {p} ")));
+    let about_the_no = ["said no", "your no", "earlier no"].iter().any(|p| format!(" {} ", said.join(" ")).contains(&format!(" {p} ")));
     !thread.is_empty() && decisions.iter().any(|d| {
         if d["kind"] != "pc_work" || d["status"] != "denied" || d["thread_id"] != thread {
             return false;
         }
         let step = d["summary"].as_str().unwrap_or("");
-        let button = words(step.split('"').nth(1).unwrap_or(step));
-        about_the_no || (!button.is_empty() && button.iter().all(|w| said.contains(w)))
+        let button = words(step.split('"').nth(1).unwrap_or(""));
+        let rest = words(step);
+        let names_app = rest.iter().any(|w| w.len() > 2 && !FILLER.contains(&w.as_str()) && !button.contains(w) && said.contains(w));
+        about_the_no || (!button.is_empty() && names_app && button.iter().all(|w| said.contains(w)))
     })
 }
 
@@ -1765,7 +1768,9 @@ mod answer_tests {
     fn a_card_that_asks_again_is_known_by_the_button_or_by_the_no() {
         let no = answered("denied", json!({"action": "ui.click"}));
         assert!(asks_again(&no, "t", "Shall I send the report in Counter now?"));
-        assert!(asks_again(&no, "t", "Do you want to reverse that decision?"));
+        assert!(asks_again(&no, "t", "Your no still stands. Change it?"));
+        assert!(!asks_again(&no, "t", "Who should I send the report to?"), "another question may use the same words");
+        assert!(!asks_again(&no, "t", "Should I reverse the order of the rows?"));
         assert!(!asks_again(&no, "t", "Which box number should I use?"));
         assert!(!asks_again(&no, "other", "Shall I send the report?"));
     }
