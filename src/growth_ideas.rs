@@ -284,16 +284,17 @@ fn check(cfg: &Config, root: &Path, raw: &Value, seen: &HashSet<String>, names: 
     }))
 }
 
-/// The card: the goal and where the number stands now, what the best way did in the records, and what the test costs.
+/// The card: the goal and what the number normally is (and which rows that counts), what the best way did in the records, and what the test costs.
 /// Column names read as words.
 fn card(idea: &Value) -> (String, Vec<Value>) {
     let (base, best) = (&idea["base"], &idea["best"]);
     let (b, v) = (base["value"].as_f64().unwrap_or(0.0), best["value"].as_f64().unwrap_or(0.0));
     let pct = if b != 0.0 { format!(" ({:.0}% {})", ((v - b) / b * 100.0).abs(), if v > b { "higher" } else { "lower" }) } else { String::new() };
     let summary = format!(
-        "Right now {how} is {b} ({rows} normal rows). {why}\nIn your records the best way, \"{say}\", gets {v}{pct}.\nErgon compares each way properly and brings back one answer. It spends {budget} at most.",
+        "Normally {how} is {b} ({rows} rows{normal}). {why}\nIn your records the best way, \"{say}\", gets {v}{pct}.\nErgon compares each way properly and brings back one answer. It spends {budget} at most.",
         how = measure::in_words(&idea["spec"]),
         rows = base["rows"],
+        normal = Some(measure::picked(&idea["baseline_where"])).filter(|w| !w.is_empty()).map(|w| format!(" where {w}")).unwrap_or_default(),
         why = idea["why"].as_str().unwrap_or(""),
         say = best["say"].as_str().unwrap_or(""),
         budget = format!("${:.2}", idea["budget_usd"].as_f64().unwrap_or(BUDGET_USD)),

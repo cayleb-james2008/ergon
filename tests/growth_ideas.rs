@@ -182,7 +182,7 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
     let first = &waiting[0];
     assert_eq!((first["yes"].as_str(), first["no"].as_str()), (Some("Yes, test it"), Some("Not now")));
     let text = first["summary"].as_str().unwrap();
-    assert!(text.contains(&format!("Right now the average days to pay in quotes is {normal_days} (40 normal rows)")), "{text}");
+    assert!(text.contains(&format!("Normally the average days to pay in quotes is {normal_days} (40 rows where follow up is none)")), "{text}");
     assert!(text.contains("It spends $0.50 at most") && text.contains("In your records the best way, \"Call after sending\", gets 21.5"), "{text}");
     let steps: Vec<&str> = first["steps"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap()).collect();
     assert_eq!(steps, ["Call after sending: 21.5 over 40 rows where follow up is call", "Text after sending: 32 over 40 rows where follow up is text"]);
