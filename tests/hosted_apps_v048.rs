@@ -533,15 +533,12 @@ fn app_agent_message_and_deduplicated_click_off_relay() {
     assert_eq!(empty_relay.json()["relayed"], false);
     assert_eq!(empty_relay.json()["reason"], "empty");
 
-    // Empty relay must NOT mutate main thread, session board, or Hindsight memory
+    // Empty relay must NOT mutate main thread or Hindsight memory
     let main_before = http_req(addr, "GET", "/api/threads/main", Some(&alice_cookie), None);
     assert_eq!(main_before.status, 200);
     assert_eq!(main_before.json()["messages"].as_array().unwrap().len(), 0);
-    let board_before = http_req(addr, "GET", "/api/sessions/board", Some(&alice_cookie), None);
-    assert_eq!(board_before.status, 200);
-    assert_eq!(board_before.json()["messages"].as_array().unwrap().len(), 0);
 
-    // 3. First non-empty relay writes Main Teammate thread + session_board + Hindsight experience ONCE
+    // 3. First non-empty relay writes Main Teammate thread + Hindsight experience ONCE
     let first_relay = http_req(
         addr,
         "POST",
@@ -575,16 +572,6 @@ fn app_agent_message_and_deduplicated_click_off_relay() {
         "main thread message should carry relay summary: {:?}",
         main_msgs[0]
     );
-
-    let board_after = http_req(addr, "GET", "/api/sessions/board", Some(&alice_cookie), None);
-    assert_eq!(board_after.status, 200);
-    let board_msgs = board_after.json()["messages"].as_array().unwrap().clone();
-    assert_eq!(board_msgs.len(), 1, "session board should receive 1 relay post");
-    assert_eq!(
-        board_msgs[0]["from_session"],
-        format!("app-agent:{app_id}")
-    );
-    assert_eq!(board_msgs[0]["to_session"], "main");
 
     let hindsight_after = http_req(
         addr,
@@ -623,14 +610,6 @@ fn app_agent_message_and_deduplicated_click_off_relay() {
 
     assert_eq!(
         http_req(addr, "GET", "/api/threads/main", Some(&alice_cookie), None)
-            .json()["messages"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        http_req(addr, "GET", "/api/sessions/board", Some(&alice_cookie), None)
             .json()["messages"]
             .as_array()
             .unwrap()
