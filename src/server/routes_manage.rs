@@ -1,30 +1,6 @@
 use super::*;
 use std::time::Duration;
 
-struct ServerTunnelIo<'a>(&'a mut ConnStream);
-
-impl Read for ServerTunnelIo<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read(buf)
-    }
-}
-
-impl Write for ServerTunnelIo<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.write(buf)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
-    }
-}
-
-impl crate::remote_tunnel::TunnelIo for ServerTunnelIo<'_> {
-    fn set_tunnel_read_timeout(&self, dur: Option<Duration>) {
-        let _ = self.0.tcp().set_read_timeout(dur);
-    }
-}
-
 pub(super) fn is_manage_admin(
     state: &AppState,
     req: &Request,
@@ -389,34 +365,6 @@ fn employee_port_for(requested: Option<u16>, hub_listen: u16) -> u16 {
 }
 
 /// Everything the installer needs in one pasteable line:
-/// `ergonpair1.` + base64url(JSON {v, hub, token, key}), plus `net` {server, key} when the hub is
-/// only reachable over the company network: setup joins it with that one-time key first.
-fn pairing_code(hub_url: &str, token: &str, hub_pubkey_hex: &str, net: Option<(&str, &str)>) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut body = json!({"v": 1, "hub": hub_url.trim(), "token": token.trim(), "key": hub_pubkey_hex.trim()});
-    if let Some((server, key)) = net {
-        body["net"] = json!({"server": server, "key": key});
-    }
-    let body = body.to_string();
-    let bytes = body.as_bytes();
-    let mut out = String::with_capacity("ergonpair1.".len() + bytes.len() * 4 / 3 + 3);
-    out.push_str("ergonpair1.");
-    for chunk in bytes.chunks(3) {
-        let n = (chunk[0] as u32) << 16
-            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
-            | *chunk.get(2).unwrap_or(&0) as u32;
-        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
-        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
-        if chunk.len() > 1 {
-            out.push(ALPHABET[(n >> 6) as usize & 63] as char);
-        }
-        if chunk.len() > 2 {
-            out.push(ALPHABET[n as usize & 63] as char);
-        }
-    }
-    out
-}
-
 fn render_windows_bootstrap_ps1(
     hub_url: &str,
     hub_pubkey_hex: &str,
@@ -624,7 +572,7 @@ fn collect_management_swarms(root_data_dir: &Path, runtime_data_dir: &Path) -> V
     out
 }
 
-/// Routes Management App (`/api/management/*`), Installer Hub (`/api/install/*`), and Reverse Tunnel WebSocket (`/api/tunnel/ws`).
+/// Routes Management App (`/api/management/*`), Installer Hub (`/api/install/*`).
 #[allow(clippy::too_many_arguments)]
 pub fn try_route_manage(
     stream: &mut ConnStream,
@@ -637,62 +585,6 @@ pub fn try_route_manage(
 ) -> Option<std::io::Result<()>> {
     let root_cfg = &state.cfg;
     Some(match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/api/tunnel/ws") => {
-            KEEP_ALIVE_CONN.set(false);
-            let node_id = req
-                .node_id
-                .clone()
-                .or_else(|| query_param(&req.query, "node_id"))
-                .or_else(|| req.api_token.clone())
-                .unwrap_or_default();
-            let ts_str = req
-                .hook_timestamp
-                .clone()
-                .or_else(|| query_param(&req.query, "ts"))
-                .unwrap_or_default();
-            let nonce = req
-                .hook_delivery
-                .clone()
-                .or_else(|| query_param(&req.query, "nonce"))
-                .unwrap_or_default();
-            let sig = req
-                .hook_signature
-                .clone()
-                .or_else(|| query_param(&req.query, "sig"))
-                .unwrap_or_default();
-            let ws_key = req
-                .sec_websocket_key
-                .clone()
-                .or_else(|| query_param(&req.query, "ws_key"))
-                .or_else(|| req.hook_delivery.clone())
-                .unwrap_or_else(|| "dGhlIHNhbXBsZSBub25jZQ==".to_string());
-            let e2ee_pub = req
-                .e2ee_pub
-                .clone()
-                .or_else(|| query_param(&req.query, "e2ee_pub"));
-
-            match crate::remote_tunnel::verify_node_ws_auth(
-                &root_cfg.data_dir,
-                &node_id,
-                &ts_str,
-                &nonce,
-                &sig,
-            ) {
-                Ok(node) => match live::take(format!("node:{}", node.id)) {
-                    Ok(_place) => crate::remote_tunnel::upgrade_and_serve_tunnel_io_with_nonce(
-                        ServerTunnelIo(stream),
-                        &ws_key,
-                        &nonce,
-                        root_cfg.data_dir.clone(),
-                        node,
-                        Some(state.events.clone()),
-                        e2ee_pub.as_deref(),
-                    ),
-                    Err((status, msg)) => respond_err(stream, status, msg),
-                },
-                Err(msg) => respond_err(stream, 401, &msg),
-            }
-        }
         ("GET", "/api/management/watch") => {
             if !is_manage_admin(state, req, person, principal, auth_enforced) {
                 return Some(respond_err(stream, 403, "forbidden: admin role required"));
@@ -1922,7 +1814,7 @@ pub fn try_route_manage(
                             "hub_pubkey_hex": hub_id.as_ref().map(|h| h.ed25519_pubkey_hex.as_str()),
                             "hub_fingerprint": hub_id.as_ref().map(|h| h.fingerprint.as_str()),
                             "employee_port": target_port,
-                            "pairing_code": pairing_code(
+                            "pairing_code": crate::desktop_control::pairing_code(
                                 &hub_url,
                                 &token,
                                 hub_id.as_ref().map(|h| h.ed25519_pubkey_hex.as_str()).unwrap_or(""),
@@ -2136,7 +2028,7 @@ mod pairing_tests {
     fn pairing_code_carries_hub_token_and_key_in_one_line() {
         let key = "ab".repeat(32);
         for hub in ["http://10.0.0.5:8473", "http://hub.example.test:8473", "https://h.test"] {
-            let code = pairing_code(hub, "ergd_Tok-en_123", &key, None);
+            let code = crate::desktop_control::pairing_code(hub, "ergd_Tok-en_123", &key, None);
             let body = code.strip_prefix("ergonpair1.").expect("prefix");
             assert!(!body.contains(['=', '+', '/', ' ', '\n']), "{code}");
             let v: Value = serde_json::from_slice(&b64url_decode(body)).expect("json");
@@ -2146,7 +2038,7 @@ mod pairing_tests {
             assert_eq!(v["key"], key.as_str());
             assert!(v.get("net").is_none());
         }
-        let code = pairing_code("https://ergon.box.test", "ergd_x", &key, Some(("https://hs.box.test", "hskey-auth-1")));
+        let code = crate::desktop_control::pairing_code("https://ergon.box.test", "ergd_x", &key, Some(("https://hs.box.test", "hskey-auth-1")));
         let v: Value = serde_json::from_slice(&b64url_decode(code.strip_prefix("ergonpair1.").unwrap())).unwrap();
         assert_eq!(v["net"], json!({"server": "https://hs.box.test", "key": "hskey-auth-1"}));
     }

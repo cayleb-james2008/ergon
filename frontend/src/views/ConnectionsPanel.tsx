@@ -6,6 +6,9 @@ import { Input } from "@/components/ui/input";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import {
   approveCatalogUpdates,
+  createDesktopPairToken,
+  fetchDesktopNodes,
+  type DesktopNode,
   disconnectPluginOAuth,
   getDeskInbox,
   setDeskInbox,
@@ -344,6 +347,49 @@ function CatalogUpdates({ canManage }: { canManage: boolean }) {
 }
 
 /** The baseline apps in one standard shape. Anything that sends, posts or changes something still waits for approval. */
+const SETUP_URL = "https://github.com/cayleb-james2008/ergon/releases/latest/download/Ergon-Setup.exe";
+
+/** The person's own Windows computer: what their agent works in, in the background. */
+function YourComputer() {
+  const [nodes, setNodes] = useState<DesktopNode[]>([]);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void fetchDesktopNodes().then((r) => {
+      if (r.ok) setNodes(r.data.nodes);
+    });
+  }, []);
+  const makeCode = async () => {
+    setBusy(true);
+    const res = await createDesktopPairToken();
+    setBusy(false);
+    if (!res.ok || !res.data.pairing_code) return toast.error((!res.ok && res.error) || "Could not make a code.");
+    setCode(res.data.pairing_code);
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-2 rounded-lg bg-board p-4 text-sm text-ink-2" data-testid="your-computer">
+      <h3 className="text-ui font-medium text-ink">Your computer</h3>
+      <p>Connect your Windows computer and your agent can work in its apps while you carry on. Anything that sends, deletes or buys waits for your yes.</p>
+      {nodes.length > 0 && <p>Connected: {nodes.map((n) => n.name).join(", ")}</p>}
+      {code ? (
+        <>
+          <p>
+            On that computer, <a className="underline" href={SETUP_URL}>download Ergon setup</a>, open it, paste this code and press Install. The code works once.
+          </p>
+          <Input readOnly value={code} aria-label="Connection code" onFocus={(e) => e.currentTarget.select()} />
+          <Button size="sm" variant="outline" className="self-start" onClick={() => void navigator.clipboard?.writeText(code).then(() => toast.success("Code copied."))}>
+            Copy code
+          </Button>
+        </>
+      ) : (
+        <Button size="sm" className="self-start" disabled={busy} onClick={() => void makeCode()}>
+          Connect a computer
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function ConnectionsPanel() {
   const [data, setData] = useState<ConnectionsPayload | null>(null);
   const load = useCallback(async () => {
@@ -366,6 +412,7 @@ export function ConnectionsPanel() {
           {data && !data.can_manage ? "Sign in once and your agent can work with your mail, calendar and files. Nothing is sent without your yes." : <>Connect the apps your agents work in. Sign in on the service's own page; no passwords or keys are typed into Ergon. Reading is free; anything that sends, posts or changes something waits for a person to approve it. Each service still needs a one-time company setup (for Microsoft and Google, registering the app once), and your IT admin may need to consent.</>}
         </p>
       </div>
+      <YourComputer />
       {data?.can_manage && <CatalogUpdates canManage />}
       {!data ? (
         <p className="text-sm text-ink-3">Loading…</p>
