@@ -2,8 +2,8 @@
 //!
 //! When Ergon learns a task it asks once how long the task takes by hand. Every later finished run of that tool is
 //! clocked, and so is the time people spend on the approval cards it raises. A run saved: what the task takes by hand,
-//! less what it really took with Ergon (the run plus its card time). A card the person turned down counts as nothing
-//! saved. No dollar figure is made up here. State: `<company>/improve/measured.json` (0600).
+//! less what it really took with Ergon (the run plus the card time that came after it). A run whose card the person
+//! turned down counts as nothing saved. No dollar figure is made up here. State: `<company>/improve/measured.json` (0600).
 
 use super::{locked, read, s, write};
 use crate::records::now_millis;
@@ -15,9 +15,10 @@ const CARD_CAP_SECS: f64 = 120.0;
 /// A card belongs to the run that began before it in the same chat, up to this long after the run ended.
 const CARD_WINDOW_MS: u64 = 30 * 60_000;
 const KEEP_RUNS: usize = 2000;
+const KEEP_CARDS: usize = 4000;
 
 fn load(root: &Config) -> Value {
-    read(root, "measured.json", json!({"by_hand": {}, "runs": []}))
+    read(root, "measured.json", json!({"by_hand": {}, "runs": [], "cards": []}))
 }
 
 /// What the person said the task takes by hand, in minutes; asked once when the task is learned.
@@ -38,7 +39,7 @@ pub fn ran(root: &Config, tool: &str, person: &str, thread: &str, secs: f64) {
         let mut m = load(root);
         let Some(by_hand) = m["by_hand"][tool]["minutes"].as_f64() else { return };
         let now = now_millis();
-        let run = json!({"tool": tool, "person": person, "thread": thread, "start": now.saturating_sub((secs * 1000.0) as u64), "end": now, "secs": secs, "by_hand": by_hand, "cards": 0, "card_secs": 0.0, "denied": false});
+        let run = json!({"tool": tool, "person": person, "thread": thread, "start": now.saturating_sub((secs * 1000.0) as u64), "end": now, "secs": secs, "by_hand": by_hand});
         let mut runs = m["runs"].as_array().cloned().unwrap_or_default();
         runs.push(run);
         let skip = runs.len().saturating_sub(KEEP_RUNS);
@@ -47,20 +48,38 @@ pub fn ran(root: &Config, tool: &str, person: &str, thread: &str, secs: f64) {
     });
 }
 
-/// A person settled a card: add what it cost them to the run in that chat it belongs to.
+/// A person settled a card; kept (only while some task has a by-hand time) and joined to its run when the page is built.
 pub fn card_settled(root: &Config, card: &Value, approved: bool) {
-    let (thread, raised, now) = (s(card, "thread_id"), card["ts"].as_u64().unwrap_or(0), now_millis());
+    let (thread, raised) = (s(card, "thread_id"), card["ts"].as_u64().unwrap_or(0));
     if thread.is_empty() || raised == 0 {
         return;
     }
     locked(|| {
         let mut m = load(root);
-        let Some(run) = m["runs"].as_array_mut().and_then(|r| r.iter_mut().rev().find(|r| s(r, "thread") == thread && r["start"].as_u64().unwrap_or(0) <= raised && raised <= r["end"].as_u64().unwrap_or(0) + CARD_WINDOW_MS)) else { return };
-        run["cards"] = json!(run["cards"].as_u64().unwrap_or(0) + 1);
-        run["card_secs"] = json!(run["card_secs"].as_f64().unwrap_or(0.0) + (now.saturating_sub(raised) as f64 / 1000.0).min(CARD_CAP_SECS));
-        run["denied"] = json!(run["denied"] == true || !approved);
+        if m["by_hand"].as_object().is_none_or(|o| o.is_empty()) {
+            return;
+        }
+        let mut cards = m["cards"].as_array().cloned().unwrap_or_default();
+        cards.push(json!({"thread": thread, "raised": raised, "answered": now_millis(), "approved": approved}));
+        let skip = cards.len().saturating_sub(KEEP_CARDS);
+        m["cards"] = json!(cards[skip..]);
         write(root, "measured.json", &m);
     });
+}
+
+/// Each run with the cards that belong to it: same chat, raised after it began and no later than half an hour after it ended.
+/// A card counts from when the run ended (or when it was raised, if later) to when it was answered.
+fn joined(m: &Value) -> Vec<Value> {
+    let mut runs: Vec<Value> = m["runs"].as_array().cloned().unwrap_or_default();
+    for c in m["cards"].as_array().into_iter().flatten() {
+        let raised = c["raised"].as_u64().unwrap_or(0);
+        let Some(r) = runs.iter_mut().rev().find(|r| s(r, "thread") == s(c, "thread") && r["start"].as_u64().unwrap_or(0) <= raised && raised <= r["end"].as_u64().unwrap_or(0) + CARD_WINDOW_MS) else { continue };
+        let from = raised.max(r["end"].as_u64().unwrap_or(0));
+        r["cards"] = json!(r["cards"].as_u64().unwrap_or(0) + 1);
+        r["card_secs"] = json!(r["card_secs"].as_f64().unwrap_or(0.0) + (c["answered"].as_u64().unwrap_or(0).saturating_sub(from) as f64 / 1000.0).min(CARD_CAP_SECS));
+        r["denied"] = json!(r["denied"] == true || c["approved"] != true);
+    }
+    runs
 }
 
 /// Minutes one run saved: by hand, less the run and its card time. Turned down counts as nothing.
@@ -74,7 +93,8 @@ fn saved(run: &Value) -> f64 {
 /// The weekly figures: runs, measured minutes saved, what the by-hand times alone would claim, approvals, and each person's share.
 pub fn week(root: &Config, from: u64) -> Value {
     let m = load(root);
-    let runs: Vec<&Value> = m["runs"].as_array().into_iter().flatten().filter(|r| r["end"].as_u64().unwrap_or(0) >= from).collect();
+    let all = joined(&m);
+    let runs: Vec<&Value> = all.iter().filter(|r| r["end"].as_u64().unwrap_or(0) >= from).collect();
     let mut people: Vec<(String, usize, f64)> = Vec::new();
     for r in &runs {
         match people.iter_mut().find(|p| p.0 == s(r, "person")) {
@@ -127,29 +147,54 @@ mod tests {
     }
 
     #[test]
-    fn only_tasks_with_a_by_hand_time_are_measured_and_a_card_adds_its_time_to_its_own_chat() {
-        let dir = std::env::temp_dir().join(format!("ergon-measured-{}", std::process::id()));
+    fn only_tasks_with_a_by_hand_time_are_measured() {
+        let dir = std::env::temp_dir().join(format!("ergon-measured-a-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let c = super::super::cfg_in(&dir);
         ran(&c, "x", "p1", "t1", 10.0);
-        assert_eq!(week(&c, 0)["runs"], 0, "no by-hand time, nothing kept");
+        card_settled(&c, &json!({"thread_id": "t1", "ts": now_millis() - 5_000}), true);
+        assert_eq!((week(&c, 0)["runs"].as_u64(), week(&c, 0)["tasks"].as_u64()), (Some(0), Some(0)), "no by-hand time, nothing kept");
+        assert!(load(&c)["cards"].as_array().unwrap().is_empty(), "no card is kept while no task is measured");
         set_by_hand(&c, "x", 0.5, "p1");
         set_by_hand(&c, "x", 5000.0, "p1");
         ran(&c, "x", "p1", "t1", 10.0);
         assert_eq!(week(&c, 0)["runs"], 0, "a time outside 1 minute to 24 hours is not kept");
         set_by_hand(&c, "x", 30.0, "p1");
         ran(&c, "x", "p1", "t1", 120.0);
-        card_settled(&c, &json!({"thread_id": "t1", "ts": now_millis() - 45_000}), true);
-        card_settled(&c, &json!({"thread_id": "other", "ts": now_millis() - 45_000}), true);
-        card_settled(&c, &json!({"thread_id": "t1", "ts": now_millis() - 3_600_000 * 5}), true);
         let w = week(&c, 0);
-        assert_eq!((w["runs"].as_u64(), w["approvals"].as_u64(), w["turned_down"].as_u64()), (Some(1), Some(1), Some(0)), "{w}");
-        assert!((w["minutes_saved"].as_f64().unwrap() - 27.25).abs() < 0.05, "30 by hand less 2:00 of run and 0:45 of card: {w}");
-        assert_eq!(w["by_hand_alone"], 30.0);
-        card_settled(&c, &json!({"thread_id": "t1", "ts": now_millis() - 60_000}), false);
+        assert_eq!((w["tasks"].as_u64(), w["runs"].as_u64(), w["by_hand_alone"].as_f64()), (Some(1), Some(1), Some(30.0)), "{w}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_counts_from_the_end_of_its_run_to_its_answer_and_only_in_its_own_chat() {
+        let dir = std::env::temp_dir().join(format!("ergon-measured-b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = super::super::cfg_in(&dir);
+        // One run of 120 s (1_000_000 to 1_120_000 ms) of a task that takes 30 minutes by hand.
+        let card = |thread: &str, raised: u64, answered: u64, approved: bool| json!({"thread": thread, "raised": raised, "answered": answered, "approved": approved});
+        write(&c, "measured.json", &json!({
+            "by_hand": {"x": {"minutes": 30.0}},
+            "runs": [{"tool": "x", "person": "p1", "thread": "t1", "start": 1_000_000, "end": 1_120_000, "secs": 120.0, "by_hand": 30.0}],
+            "cards": [
+                card("t1", 1_100_000, 1_150_000, true),   // raised in the run, answered 30 s after it ended: 30 s
+                card("other", 1_100_000, 1_150_000, true), // another chat: not this run's
+                card("t1", 900_000, 1_150_000, true),      // raised before the run began: not this run's
+                card("t1", 1_110_000, 1_115_000, true),    // answered while the run was still going: the run already counts that time
+                card("t1", 1_130_000, 1_130_000 + 5 * 3_600_000, true), // left five hours: counts the 2-minute cap
+            ],
+        }));
         let w = week(&c, 0);
-        assert_eq!((w["minutes_saved"].as_f64(), w["turned_down"].as_u64()), (Some(0.0), Some(1)), "a no counts nothing: {w}");
-        assert!(line(&c, &w).unwrap().starts_with("Time saved, measured: 0 minutes over 1 run (p1 0), 2 approvals needed."), "{:?}", line(&c, &w));
+        assert_eq!((w["runs"].as_u64(), w["approvals"].as_u64(), w["turned_down"].as_u64()), (Some(1), Some(3), Some(0)), "{w}");
+        assert!((w["with_ergon_secs"].as_f64().unwrap() - (120.0 + 30.0 + 0.0 + 120.0)).abs() < 1e-6, "{w}");
+        assert!((w["minutes_saved"].as_f64().unwrap() - (30.0 - 270.0 / 60.0)).abs() < 1e-6, "{w}");
+        // A no on any of its cards: the run saved nothing, and the line says so in plain words.
+        let mut m = load(&c);
+        m["cards"].as_array_mut().unwrap().push(card("t1", 1_125_000, 1_130_000, false));
+        write(&c, "measured.json", &m);
+        let w = week(&c, 0);
+        assert_eq!((w["minutes_saved"].as_f64(), w["turned_down"].as_u64()), (Some(0.0), Some(1)), "{w}");
+        assert!(line(&c, &w).unwrap().starts_with("Time saved, measured: 0 minutes over 1 run (p1 0), 4 approvals needed."), "{:?}", line(&c, &w));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -85,38 +85,40 @@ def one_rep(binary, key, keep, n):
         while box.call("GET", "/api/runs/status", who=who)[1].get("active"):  # the task carries on after the yes
             time.sleep(2)
         _, rep = box.call("GET", "/api/improve/report", who="admin")
-        checks["the by-hand time was kept for the new task"] = rep["measured"]["tasks"] == 1 and rep["measured"]["runs"] == 0
+        base0 = rep["measured"]  # the run that carries on after the yes is a real run too, so it is already counted here
+        checks["the by-hand time was kept for the new task"] = base0["tasks"] == 1
 
         # 2. Two later runs. The first card is answered after a known wait; the second is turned down.
-        clocks = []
+        known, first_saved = 0.0, 0.0
         for k, (d, answer) in enumerate([(days[1], True), (days[2], False)]):
             t0 = time.time()
             st, said, steps = box.chat(who, f"Here is this week's file, deliveries-{d}.csv. Make the chase list as usual, save it as chase-list-{d}.csv, then put a question in my decisions inbox asking whether to send it to the suppliers.")
-            wall = time.time() - t0
+            back = time.time()
+            wall = back - t0
             out = base.read(os.path.join(ws, f"chase-list-{d}.csv"))
-            used = base.ran_tool(new_ids, steps)
-            checks[f"run {k + 1}: it ran the learned tool and the list is right"] = st == 200 and used and chase_ok(out, data[d])
+            checks[f"run {k + 1}: it ran the learned tool and the list is right"] = st == 200 and base.ran_tool(new_ids, steps) and chase_ok(out, data[d])
             cards = pending(box, who)
-            expect_cards = 0.0
             if answer and cards:
                 time.sleep(WAIT)
+            card_secs = 0.0
             for c in cards[:1]:
-                age = (time.time() * 1000 - c["ts"]) / 1000
-                expect_cards += min(age, 120)
+                # A card counts from the end of the run (or from when it was raised, if later) to its answer, at most two minutes.
+                card_secs = min(max(0.0, time.time() - max(c["ts"] / 1000, back)), 120)
                 box.call("POST", f"/api/decisions/{c['id']}/{'approve' if answer else 'deny'}", {}, who=who)
-            clocks.append((wall, expect_cards, len(cards[:1])))
+            known += wall + card_secs
+            if answer:
+                first_saved = BY_HAND - (wall + card_secs) / 60
             checks[f"run {k + 1}: it raised a question for the employee"] = bool(cards)
-            notes.append(f"### Run {k + 1} ({'answered after ' + str(WAIT) + ' s' if answer else 'turned down'})\n\nSteps: {[x.split(chr(10))[0] for x in steps]}\n\nWall clock {wall:.1f} s; card time {expect_cards:.1f} s; cards {len(cards)}.")
+            notes.append(f"### Run {k + 1} ({'answered after ' + str(WAIT) + ' s' if answer else 'turned down'})\n\nSteps: {[x.split(chr(10))[0] for x in steps]}\n\nWall clock {wall:.1f} s; card time {card_secs:.1f} s; cards {len(cards)}.")
         _, rep = box.call("GET", "/api/improve/report", who="admin")
         m = rep["measured"]
-        notes.append(f"### Weekly page\n\n```\n{rep['text']}\n```\n\nFigures: {json.dumps(m)}")
-        checks["both runs were recorded"] = m["runs"] == 2
-        checks["the by-hand estimate reads 2 x 40"] = abs(m["by_hand_alone"] - 2 * BY_HAND) < 0.01
-        known = sum(w + c for w, c, _ in clocks)
-        checks["clocked time is within 10% of the script's own clock (1.5 s allowed for the model reply that follows the last answer)"] = abs(m["with_ergon_secs"] - known) <= max(0.10 * known, 1.5) and m["with_ergon_secs"] > 0
-        first = BY_HAND - (clocks[0][0] + clocks[0][1]) / 60
-        checks["the answered run saved by-hand time less what it took, and the turned-down run saved nothing"] = abs(rep["minutes_saved_measured"] - first) < 0.2 and m["turned_down"] == 1
-        checks["the weekly line says measured beside the estimate"] = "Time saved, measured:" in rep["text"] and "Estimated from the by-hand times alone: 80" in rep["text"]
+        notes.append(f"### Weekly page\n\n```\n{rep['text']}\n```\n\nFigures: {json.dumps(m)}\n\nBefore the two runs (the run that followed the yes): {json.dumps(base0)}")
+        d = lambda k: m[k] - base0[k]
+        checks["both runs were recorded"] = d("runs") == 2
+        checks["the by-hand estimate grew by 2 x 40"] = abs(d("by_hand_alone") - 2 * BY_HAND) < 0.01
+        checks["clocked time is within 10% of the script's own clock (1.5 s allowed for the model reply that follows the last answer)"] = abs(d("with_ergon_secs") - known) <= max(0.10 * known, 1.5) and known > 0 and d("with_ergon_secs") > 0
+        checks["the answered run saved by-hand time less what it took, and the turned-down run saved nothing"] = abs(d("minutes_saved") - first_saved) < 0.2 and d("turned_down") == 1
+        checks["the weekly line says measured beside the estimate"] = "Time saved, measured:" in rep["text"] and "Estimated from the by-hand times alone:" in rep["text"]
     finally:
         box.stop()
     return checks, notes

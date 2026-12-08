@@ -19,7 +19,7 @@ jobs:
       max-parallel: 2
       fail-fast: false
       matrix:
-        rep: [a, b]
+        rep: [c]
     env:
       ERGON_NO_OPEN: "1"
     steps:
