@@ -6,6 +6,10 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Fixed
+- **Your agent no longer saves habits it made up as your preferences.** It records a preference only when you said it or corrected it, and the move-file example no longer points at an `archive/` folder, so it stops filing old versions there unasked and then remembering that you "want" that.
+- **The new-tool card keeps its "Show exactly what will run" fold** after its title became "Keep this new tool?"; the weekly time test follows the new title.
+
 ### Changed
 - **An agent's Word and PDF work in a shared space is tidier.** The notes an agent writes only to make a Word or PDF (the Markdown behind it) are no longer left in the shared folder when its run ends (unless you asked for that file, by name or as Markdown, and a file that was there before is never removed); the agent is told they go, so it does not promise them to anyone. Reading a Word document keeps bold and italic words, so editing one no longer flattens them. A PDF's title is printed once at the top (the running header now starts on page 2), and a title that comes back as a plain first line keeps its own words instead of being printed again under the file name.
 - **Word and Excel files are drawn in a space, and pictures show before and after.** A Word document shows as a page and an Excel workbook (its first sheet) as a sheet, with every edit marked in place like any other file; History opens either at an older change. A picture has Before / After buttons once it has been changed, and an older change in History shows the picture as it was then, not today's. "Follow the work" now lands on Word, Excel and PDF files too (a PDF shows its card), the Files list no longer cuts off "changed by", and a code file no longer draws an empty last line.
