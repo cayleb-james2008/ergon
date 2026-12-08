@@ -9,6 +9,7 @@ itself from the newest release (see README, "Versions and updates").
 - Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
 
 ### Changed
+- **One way to remember, one way to ask for help**: your agent now looks everything up in one place and writes notes for you or for the company through one tool, and uses helpers instead of side chats for parallel work. Older saved steps keep working.
 - **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
 
 ### Fixed
