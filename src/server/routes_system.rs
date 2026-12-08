@@ -1791,7 +1791,9 @@ pub(super) fn try_route_system(
                 }
             };
             let _guard = state.backup_lock.lock().unwrap_or_else(|p| p.into_inner());
-            match backup::restore_backup(&resolved, &root_cfg.data_dir, true) {
+            let restored = backup::restore_backup(&resolved, &root_cfg.data_dir, true);
+            crate::watch::note_restore(&root_cfg.data_dir, name, restored.as_ref().map(|s| (s.restored_files, s.total_bytes)).map_err(String::as_str));
+            match restored {
                 Ok(summary) => {
                     reload_state_after_restore(state);
                     let next_cfg = backup::load_backup_config(&root_cfg.data_dir);
