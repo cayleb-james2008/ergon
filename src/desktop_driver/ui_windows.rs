@@ -670,17 +670,13 @@ fn run(method: &str, args: &Value) -> Result<Value, String> {
                 }
                 ("type_text", Some(e)) => {
                     let text = args["text"].as_str().ok_or("type_text needs args.text")?;
-                    let did = type_into(&w, e, text, args["append"] == true)?;
-                    // A web address in the browser's own bar means "go there". Enter on its own
-                    // would wait for a yes, and open_app can already open any address.
+                    // A web address for the browser's own bar means "go there". Edge ignores a
+                    // posted Enter there, and a real one waits for a yes, so open it as open_app does.
                     if e.name == "Address and search bar" && matches!(w.app.to_ascii_lowercase().as_str(), "msedge.exe" | "chrome.exe") && super::ui::is_web_address(text) {
-                        std::thread::sleep(std::time::Duration::from_millis(200));
-                        let to = key_target(&w, Some(&e.node));
-                        post(to, WM_KEYDOWN, 0x0D)?;
-                        post(to, WM_KEYUP, 0x0D)?;
-                        "typed the address and went to it: read_window to see the page, no Enter needed"
+                        open_app(&json!({"program": w.app, "args": [text]}))?;
+                        "opened that address in a new tab: list windows and read_window to see the page, no Enter needed"
                     } else {
-                        did
+                        type_into(&w, e, text, args["append"] == true)?
                     }
                 }
                 _ => {
