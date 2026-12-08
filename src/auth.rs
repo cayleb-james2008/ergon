@@ -494,8 +494,6 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
                 | "/api/voice/stt"
                 | "/api/voice/tts",
         ) => RouteAccess::AuthenticatedSelf,
-        ("GET", "/api/sessions/overview" | "/api/sessions/board")
-        | ("POST", "/api/sessions/sub" | "/api/sessions/board") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/memory/hindsight")
         | ("POST", "/api/memory/hindsight/retain" | "/api/memory/hindsight/reflect") => {
             RouteAccess::AuthenticatedSelf

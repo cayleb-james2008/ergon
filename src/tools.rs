@@ -2535,47 +2535,6 @@ pub fn execute_tool_full(
             crate::swarm::execute_swarm_tool(cfg, ctx, name, args)
                 .unwrap_or_else(|| Err(format!("unknown swarm tool '{name}'")))
         }
-        "spawn_sub_session" => {
-            let v = crate::session_manager::spawn_sub_session(cfg, args)?;
-            Ok(v.to_string())
-        }
-        "list_sub_sessions" => {
-            let v = crate::session_manager::list_sub_sessions(cfg);
-            Ok(v.to_string())
-        }
-        "post_session_board" => {
-            let from = args["from_session"]
-                .as_str()
-                .or_else(|| args["_thread"].as_str())
-                .unwrap_or("main");
-            let to = args["to_session"].as_str().unwrap_or("main");
-            let rank = args["rank"].as_str();
-            let tag = args["tag"].as_str().unwrap_or("update");
-            let text = args["text"]
-                .as_str()
-                .or_else(|| args["message"].as_str())
-                .ok_or("post_session_board needs args.text")?;
-            let msg = crate::session_manager::post_board_message(
-                &cfg.data_dir,
-                from,
-                to,
-                rank,
-                tag,
-                text,
-            )?;
-            Ok(serde_json::json!({ "ok": true, "message": msg.to_json() }).to_string())
-        }
-        "read_session_board" => {
-            let since = args["since"].as_u64().unwrap_or(0);
-            let limit = args["limit"].as_u64().unwrap_or(50) as usize;
-            let (head, msgs) = crate::session_manager::read_board_since(&cfg.data_dir, since, limit);
-            let arr: Vec<Value> = msgs.iter().map(|m| m.to_json()).collect();
-            Ok(serde_json::json!({ "ok": true, "head": head, "messages": arr }).to_string())
-        }
-        "send_to_sub_session" => {
-            let v = crate::session_manager::send_to_sub_session(cfg, args)?;
-            Ok(v.to_string())
-        }
         "memory_retain" => {
             let mut patched = args.clone();
             if patched["source_session_id"]

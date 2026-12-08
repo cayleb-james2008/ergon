@@ -1159,7 +1159,7 @@ pub const DEFAULT_METHOD_PACK: &[MethodArea] = &[
             MethodEntry {
                 id: "main_agent_swarm",
                 label: "Main agent coordination",
-                summary: "Coordinate sub-chats via spawn_sub_session, post_session_board, and list_sub_sessions",
+                summary: "Hand one focused job to a helper with delegate, or run several side by side with swarm",
             },
             MethodEntry {
                 id: "tactful_proactivity",

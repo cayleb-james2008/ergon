@@ -1,0 +1,61 @@
+name: helpers-proof
+
+# Temporary: runs scripts/helpers_proof.py on the real AI for main and for this branch, side by side. Removed before merge.
+on:
+  push:
+    branches: [claude/project-thread-lnl4b9]
+
+permissions:
+  contents: read
+
+jobs:
+  arm:
+    name: helpers on ${{ matrix.arm }}
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [main, branch]
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Main's code, for the main arm
+        if: matrix.arm == 'main'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+          path: base
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build Ergon
+        run: cargo build --locked --bin ergon ${{ matrix.arm == 'main' && '--manifest-path base/Cargo.toml --target-dir target' || '' }}
+      - name: Ten "do these at once" asks on the real AI
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/helpers_proof.py target/debug/ergon --label ${{ matrix.arm }} --reps 1 --out helpers-${{ matrix.arm }}.json --real-model "https://opencode.ai/inference/go/openai/v1,deepseek-v4.1-flash,$RUNNER_TEMP/model-key" | tee helpers.txt
+      - name: Show the result
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/model-key"
+          { echo '```'; tail -n 3 helpers.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

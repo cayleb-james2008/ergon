@@ -7,7 +7,7 @@
 
 use crate::library::LibraryItem;
 use crate::tools::{atomic_write_bytes_with_mode, truncate};
-use crate::{hindsight_memory, llm, logging, session_manager, Config, Store};
+use crate::{hindsight_memory, llm, logging, Config, Store};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -261,10 +261,6 @@ pub fn relay_app_session(
         "{} relay ({} action{}): {}",
         app.name, action_count, plural, summary
     );
-    let board_msg = format!(
-        "{} ({} action{}): {}",
-        app.name, action_count, plural, summary
-    );
     let hindsight_msg = format!(
         "Via {} ({} action{}): {}",
         app.name, action_count, plural, summary
@@ -275,15 +271,6 @@ pub fn relay_app_session(
         s.ensure_main_session();
         s.push("main", "assistant", &main_msg);
     }
-
-    let _ = session_manager::post_board_message(
-        person_data_dir,
-        &format!("app-agent:{}", app.id),
-        "main",
-        None,
-        "relay",
-        &board_msg,
-    );
 
     let _ = hindsight_memory::memory_retain(
         person_data_dir,
