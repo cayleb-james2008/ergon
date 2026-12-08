@@ -1254,8 +1254,17 @@ fn is_transient_temp_or_lock(file_name: &str) -> bool {
         || low.contains(".ergon-") && low.ends_with(".tmp")
         || low.starts_with(".ergon-restore-stage-")
         || low.starts_with(".ergon-pre-restore-")
+        || low.starts_with("watch-restore-")
         || low == BACKUP_STATE_FILE
         || is_key_material(&low)
+}
+
+/// Top-level names a backup never holds and a restore must leave alone: the backups themselves, and the
+/// downloads that can be fetched again (voice, the document reader, the memory model, the update trial copy).
+/// `models` only ever holds the memory model. Keep in step with the left-out folders in
+/// `collect_snapshot_files` and `build_backup_archive_in_pieces`.
+fn left_in_place(name: &str) -> bool {
+    matches!(name, "backups" | "voice" | "ocr" | "update-check" | "models") || is_transient_temp_or_lock(name)
 }
 
 /// Vault master keys and the first-run setup code never go into an archive:
@@ -2927,7 +2936,7 @@ fn dir_has_non_backup_content(dir: &Path) -> bool {
     };
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == "backups" || is_transient_temp_or_lock(&name) {
+        if left_in_place(&name) {
             continue;
         }
         return true;
@@ -3009,53 +3018,114 @@ pub struct DrillReport {
     pub archive_files: usize,
 }
 
-/// Restore drill: reads back every file in the backup, then restores a sample of them into
-/// `scratch` and matches each against the manifest. The sample is the biggest file that fits in
-/// `budget` bytes (so a file cut in pieces is always tried) plus up to `extra` more picked by `seed`.
-/// Cost is one read of the archive and a few files of disk, however big the instance is.
-/// The caller deletes `scratch`.
+/// Restore drill: reads back every file in the backup, then runs the real restore (`restore_picked`,
+/// the code a restore request runs, as the user the service runs as) on a sample of its files into
+/// `scratch`, which first holds old data so the safety snapshot and the swap happen too. The sample is
+/// the biggest file that fits in `budget` bytes (so a file cut in pieces is always tried) plus up to
+/// `extra` more picked by `seed`. Cost is one read of the archive and a few files of disk, however big
+/// the instance is. The caller deletes `scratch`, which belongs inside the data folder.
 pub fn drill_restore(zip: &Path, scratch: &Path, extra: usize, seed: u64, budget: u64) -> Result<DrillReport, String> {
-    let open = || {
-        std::fs::File::open(zip)
-            .map(std::io::BufReader::new)
-            .map_err(|e| format!("cannot read backup archive '{}': {e}", zip.display()))
-    };
-    let verification = verify_backup_archive(open()?);
-    if !verification.valid {
-        return Err(format!("backup archive failed verification: {}", verification.errors.join("; ")));
-    }
-    let mut manifest = verification.manifest.ok_or("verified archive missing parsed manifest")?;
-    let archive_files = manifest.files.len();
-    let fits: Vec<usize> = (0..archive_files).filter(|&i| manifest.files[i].size_bytes <= budget).collect();
-    let mut picked: HashSet<usize> = fits.iter().copied().collect();
-    if fits.len() > extra + 1 {
-        picked = fits.iter().copied().max_by_key(|&i| manifest.files[i].size_bytes).into_iter().collect();
-        let mut x = seed | 1;
-        while picked.len() < extra + 1 {
-            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-            picked.insert(fits[(x >> 33) as usize % fits.len()]);
-        }
-    }
-    let sample: Vec<BackupManifestFile> = (0..archive_files).filter(|i| picked.contains(i)).map(|i| manifest.files[i].clone()).collect();
-    manifest.files = sample;
     std::fs::create_dir_all(scratch).map_err(|e| format!("create scratch folder '{}': {e}", scratch.display()))?;
-    extract_files(&BackupZipReader::open(open()?)?, &manifest.files, scratch)?;
-    verify_data_dir_against_manifest(scratch, &manifest).map_err(|e| e.join("; "))?;
-    Ok(DrillReport {
-        restored_files: manifest.files.len(),
-        restored_bytes: manifest.files.iter().map(|f| f.size_bytes).sum(),
-        archive_files,
-    })
+    std::fs::write(scratch.join("drill-old-data.txt"), b"data the restore replaces")
+        .map_err(|e| format!("write in scratch folder '{}': {e}", scratch.display()))?;
+    let mut archive_files = 0;
+    let done = restore_picked(zip, scratch, true, |m| {
+        archive_files = m.files.len();
+        let fits: Vec<usize> = (0..archive_files).filter(|&i| m.files[i].size_bytes <= budget).collect();
+        let mut picked: HashSet<usize> = fits.iter().copied().collect();
+        if fits.len() > extra + 1 {
+            picked = fits.iter().copied().max_by_key(|&i| m.files[i].size_bytes).into_iter().collect();
+            let mut x = seed | 1;
+            while picked.len() < extra + 1 {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                picked.insert(fits[(x >> 33) as usize % fits.len()]);
+            }
+        }
+        m.files = (0..archive_files).filter(|i| picked.contains(i)).map(|i| m.files[i].clone()).collect();
+        m.total_bytes = m.files.iter().map(|f| f.size_bytes).sum();
+    })?;
+    Ok(DrillReport { restored_files: done.restored_files, restored_bytes: done.total_bytes, archive_files })
 }
 
 /// Validate `archive_path` (ZIP integrity, manifest SHA-256, member SHA-256,
-/// zero path-traversal/symlinks), extract into a sibling staging directory,
+/// zero path-traversal/symlinks), extract into a staging directory inside `target_data_dir`,
 /// preserve a pre-restore safety snapshot if `target_data_dir` is non-empty,
-/// atomically swap into `target_data_dir`, and verify every restored file on disk.
+/// swap into `target_data_dir`, and verify every restored file on disk.
 pub fn restore_backup(
     archive_path: &Path,
     target_data_dir: &Path,
     force: bool,
+) -> Result<RestoreSummary, String> {
+    restore_picked(archive_path, target_data_dir, force, |_| {})
+}
+
+/// Moves the staged entries into `target`: the old ones go aside into `old_dir`, the staged ones take
+/// their place, and every move is undone if one fails. Only renames inside `target`, so it works where
+/// the data folder is a mount point or sits in a folder the service cannot write to. What `left_in_place`
+/// names stays where it is.
+fn swap_in(stage_dir: &Path, target: &Path, old_dir: &Path) -> std::io::Result<()> {
+    let names = |dir: &Path, all: bool| -> std::io::Result<Vec<std::ffi::OsString>> {
+        let mut v: Vec<_> = std::fs::read_dir(dir)?
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| all || !left_in_place(&n.to_string_lossy()))
+            .collect();
+        v.sort();
+        Ok(v)
+    };
+    let (old, new) = (names(target, false)?, names(stage_dir, true)?);
+    std::fs::create_dir_all(old_dir)?;
+    let (mut aside, mut placed) = (Vec::new(), Vec::new());
+    let mut step = || -> std::io::Result<()> {
+        for n in &old {
+            std::fs::rename(target.join(n), old_dir.join(n))?;
+            aside.push(n.clone());
+        }
+        for n in &new {
+            std::fs::rename(stage_dir.join(n), target.join(n))?;
+            placed.push(n.clone());
+        }
+        Ok(())
+    };
+    let moved = step();
+    if moved.is_err() {
+        for n in placed.iter().rev() {
+            let _ = std::fs::rename(target.join(n), stage_dir.join(n));
+        }
+        for n in aside.iter().rev() {
+            let _ = std::fs::rename(old_dir.join(n), target.join(n));
+        }
+    }
+    moved
+}
+
+/// Last resort where renames are refused (a Windows folder held open): empty `target` of everything
+/// but what `left_in_place` names (the staging folder is one), then copy the staged files in.
+fn copy_over(stage_dir: &Path, target: &Path) -> Result<(), String> {
+    for entry in std::fs::read_dir(target).map_err(|e| format!("read dir '{}': {e}", target.display()))?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if left_in_place(&name) {
+            continue;
+        }
+        let p = entry.path();
+        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            let _ = std::fs::remove_dir_all(&p);
+        } else {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+    copy_dir_recursive_no_symlinks(stage_dir, target)
+}
+
+/// The restore behind `restore_backup` and the weekly drill. `pick` may cut the manifest down to the files
+/// to restore (the drill's sample); the restore, its checks and its summary then cover just those.
+/// Staging and swapping happen inside `target_data_dir`, never beside it or by renaming it, so the service
+/// needs write access to the data folder and nothing else.
+fn restore_picked(
+    archive_path: &Path,
+    target_data_dir: &Path,
+    force: bool,
+    pick: impl FnOnce(&mut BackupManifest),
 ) -> Result<RestoreSummary, String> {
     // 1. Verify the whole archive BEFORE touching target_data_dir. Streamed:
     // members are read one at a time from disk, never the whole archive.
@@ -3071,9 +3141,10 @@ pub fn restore_backup(
             verification.errors.join("; ")
         ));
     }
-    let manifest = verification
+    let mut manifest = verification
         .manifest
         .ok_or("verified archive missing parsed manifest")?;
+    pick(&mut manifest);
     let reader = BackupZipReader::open(open_archive()?)?;
 
     // 2. Check non-empty target directory policy.
@@ -3086,7 +3157,8 @@ pub fn restore_backup(
         ));
     }
 
-    // 3. Prepare sibling temp staging directory (same parent => atomic rename).
+    // 3. Prepare the staging directory inside the target (same volume => cheap renames, and no write
+    // access needed to the folder around it: in the Docker image that folder is the root-owned `/`).
     let target_abs = if target_data_dir.is_absolute() {
         target_data_dir.to_path_buf()
     } else {
@@ -3094,29 +3166,29 @@ pub fn restore_backup(
             .map_err(|e| format!("current_dir: {e}"))?
             .join(target_data_dir)
     };
-    let parent_dir = target_abs
-        .parent()
-        .ok_or("target data directory has no parent directory")?;
-    std::fs::create_dir_all(parent_dir)
-        .map_err(|e| format!("create parent directory '{}': {e}", parent_dir.display()))?;
+    std::fs::create_dir_all(&target_abs)
+        .map_err(|e| format!("create data directory '{}': {e}", target_abs.display()))?;
 
     let now_ms = records::now_millis();
     let seq = BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let stage_dir = parent_dir.join(format!(".ergon-restore-stage-{pid}-{now_ms}-{seq}"));
-    std::fs::create_dir_all(&stage_dir)
-        .map_err(|e| format!("create staging directory: {e}"))?;
+    let stage_dir = target_abs.join(format!(".ergon-restore-stage-{pid}-{now_ms}-{seq}"));
+    let old_dir = target_abs.join(format!(".ergon-pre-restore-old-{pid}-{now_ms}-{seq}"));
 
-    // RAII cleanup guard for staging directory if anything fails before swap.
-    struct DirCleanup(Option<PathBuf>);
+    // RAII cleanup: the staging folder always goes; a target this call created goes too if it stays empty.
+    struct DirCleanup(Vec<PathBuf>, Option<PathBuf>);
     impl Drop for DirCleanup {
         fn drop(&mut self) {
-            if let Some(ref p) = self.0 {
+            for p in &self.0 {
                 let _ = std::fs::remove_dir_all(p);
+            }
+            if let Some(ref p) = self.1 {
+                let _ = std::fs::remove_dir(p);
             }
         }
     }
-    let mut stage_guard = DirCleanup(Some(stage_dir.clone()));
+    let mut cleanup = DirCleanup(vec![stage_dir.clone()], (!target_exists).then(|| target_abs.clone()));
+    std::fs::create_dir_all(&stage_dir).map_err(|e| format!("create staging directory: {e}"))?;
 
     // 4. Extract every verified manifest file into stage_dir with strict confinement.
     extract_files(&reader, &manifest.files, &stage_dir)?;
@@ -3150,62 +3222,31 @@ pub fn restore_backup(
     // Backups never contain vault keys, so keep the keys already on disk.
     let kept_keys = if target_exists { collect_key_material(&target_abs) } else { Vec::new() };
 
-    // 6. Atomic swap into target_data_dir (preserving existing backups/ directory).
-    if !target_exists {
-        std::fs::rename(&stage_dir, &target_abs)
-            .map_err(|e| format!("atomic swap into '{}': {e}", target_abs.display()))?;
-        stage_guard.0 = None;
-    } else {
-        let old_dir = parent_dir.join(format!(".ergon-pre-restore-old-{pid}-{now_ms}-{seq}"));
-        match std::fs::rename(&target_abs, &old_dir) {
-            Ok(()) => {
-                if let Err(e) = std::fs::rename(&stage_dir, &target_abs) {
-                    // Roll back immediately on swap failure.
-                    let _ = std::fs::rename(&old_dir, &target_abs);
-                    return Err(format!("atomic swap into '{}' failed: {e}", target_abs.display()));
-                }
-                stage_guard.0 = None;
-                // Carry over existing backups/ directory (including pre-restore snapshot).
-                let old_backups = old_dir.join("backups");
-                let new_backups = target_abs.join("backups");
-                if old_backups.exists()
-                    && !new_backups.exists()
-                    && std::fs::rename(&old_backups, &new_backups).is_err()
-                {
-                    let _ = copy_dir_recursive_no_symlinks(&old_backups, &new_backups);
-                }
-                let _ = std::fs::remove_dir_all(&old_dir);
-            }
-            Err(_) => {
-                // Fallback for environments (e.g. open directory handle on Windows)
-                // where renaming target_abs directly is rejected by the OS:
-                // clear non-backup entries in target_abs, then copy staged files cleanly.
-                if let Ok(rd) = std::fs::read_dir(&target_abs) {
-                    for entry in rd.flatten() {
-                        let name = entry.file_name().to_string_lossy().into_owned();
-                        if name == "backups" {
-                            continue;
-                        }
-                        let p = entry.path();
-                        if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
-                            let _ = std::fs::remove_dir_all(&p);
-                        } else {
-                            let _ = std::fs::remove_file(&p);
-                        }
-                    }
-                }
-                copy_dir_recursive_no_symlinks(&stage_dir, &target_abs)?;
-            }
-        }
-    }
-
-    for (rel, bytes) in &kept_keys {
+    // 6. Swap into target_data_dir (preserving existing backups/ directory).
+    let swapped = swap_in(&stage_dir, &target_abs, &old_dir)
+        .map_err(|e| format!("swap into '{}': {e}", target_abs.display()))
+        .or_else(|e| {
+            eprintln!("ergon: restore: {e}; copying the files in instead");
+            copy_over(&stage_dir, &target_abs)
+        });
+    // Keys go back even when the swap failed half way: nothing else holds them.
+    let keys_back = kept_keys.iter().try_for_each(|(rel, bytes)| {
         let dest = target_abs.join(rel);
-        if !dest.exists() {
-            atomic_write_bytes_with_mode(&dest, bytes, Some(0o600))
-                .map_err(|e| format!("keep vault key '{}': {e}", rel.display()))?;
+        if dest.exists() {
+            return Ok(());
         }
+        atomic_write_bytes_with_mode(&dest, bytes, Some(0o600))
+            .map_err(|e| format!("keep vault key '{}': {e}", rel.display()))
+    });
+    // The old files go only after a swap that worked; if an undo ever fails they stay here for a person to find.
+    if swapped.is_ok() {
+        let _ = std::fs::remove_dir_all(&old_dir);
+    } else {
+        let _ = std::fs::remove_dir(&old_dir);
     }
+    swapped?;
+    keys_back?;
+    cleanup.1 = None;
 
     // 7. Post-restore verification of every file on disk inside target_data_dir!
     let verified_count = verify_data_dir_against_manifest(&target_abs, &manifest).map_err(|e| {
@@ -3508,6 +3549,10 @@ mod tests {
         assert_eq!((rep.restored_files, rep.archive_files), (6, 41));
         assert_eq!(std::fs::read(scratch_dir.join("workspace/big.bin")).unwrap(), noise(4500, 7), "the piece-cut file is always in the sample");
         assert!(rep.restored_bytes >= 4500 && std::fs::read_dir(scratch_dir.join("p0")).unwrap().count() < 10, "a sample, not everything");
+        assert!(!scratch_dir.join("drill-old-data.txt").exists(), "the old data was swapped out, as in a real restore");
+        let safety = std::fs::read_dir(scratch_dir.join("backups")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("pre-restore"));
+        assert!(safety, "the drill took the safety snapshot a real restore takes");
+        assert!(std::fs::read_dir(&scratch_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".ergon-")), "no work folders left");
 
         // A budget below the big file's size leaves it out; a sample as big as the archive restores everything.
         let _ = std::fs::remove_dir_all(&scratch_dir);
@@ -3522,6 +3567,98 @@ mod tests {
         std::fs::write(&dest, bytes).unwrap();
         let _ = std::fs::remove_dir_all(&scratch_dir);
         assert!(drill_restore(&dest, &scratch_dir, 5, 42, u64::MAX).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn swap_dirs(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("ergon-swap-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (target, stage) = (root.join("data"), root.join("data/.ergon-restore-stage-1"));
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::create_dir_all(target.join("backups")).unwrap();
+        std::fs::write(target.join("backups/b.zip"), "backup").unwrap();
+        std::fs::write(target.join(".vault.key"), "key").unwrap();
+        (root, target, stage)
+    }
+
+    #[test]
+    fn restoring_into_a_new_folder_creates_it_and_leaves_no_work_folders() {
+        let (root, data) = data_dir_with(&[("workspace/a.txt", b"alpha".to_vec())]);
+        let dest = root.join("b.zip");
+        build_backup_archive(&data, &[], &dest).unwrap();
+        let fresh = root.join("not-there-yet/data");
+        let done = restore_backup(&dest, &fresh, false).unwrap();
+        assert!(done.verified_on_disk && done.pre_restore_snapshot.is_none());
+        assert_eq!(std::fs::read(fresh.join("workspace/a.txt")).unwrap(), b"alpha");
+        assert_eq!(std::fs::read_dir(&fresh).unwrap().count(), 1, "only the restored files");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_leaves_the_downloaded_folders_the_backup_never_holds() {
+        // Backups skip these (they can be downloaded again), so a restore must not delete them.
+        let kept = ["voice/models/model.onnx", "models/embed/model.safetensors", "ocr/engine.bin", "update-check/copy.txt"];
+        let (root, data) = data_dir_with(&[("workspace/a.txt", b"alpha".to_vec())]);
+        let dest = root.join("b.zip");
+        build_backup_archive(&data, &[], &dest).unwrap();
+        for rel in kept {
+            std::fs::create_dir_all(data.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(data.join(rel), "big download").unwrap();
+        }
+        std::fs::write(data.join("workspace/a.txt"), "damaged").unwrap();
+        restore_backup(&dest, &data, true).unwrap();
+        assert_eq!(std::fs::read(data.join("workspace/a.txt")).unwrap(), b"alpha");
+        for rel in kept {
+            assert!(data.join(rel).is_file(), "{rel} was deleted by the restore");
+        }
+        assert!(!dir_has_non_backup_content(&root.join("only-downloads")), "no folder is no data");
+        std::fs::create_dir_all(root.join("only-downloads/voice")).unwrap();
+        assert!(!dir_has_non_backup_content(&root.join("only-downloads")), "downloads alone are not data worth a safety snapshot");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_swap_that_cannot_finish_puts_the_old_files_back() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root ignores folder permissions; CI runs this as a normal user
+        }
+        let (root, target, stage) = swap_dirs("undo");
+        std::fs::write(target.join("a.txt"), "old a").unwrap();
+        std::fs::create_dir_all(target.join("z")).unwrap();
+        std::fs::write(target.join("z/inner.txt"), "old z").unwrap();
+        std::fs::write(stage.join("a.txt"), "new a").unwrap();
+        std::fs::write(stage.join("b.txt"), "new b").unwrap();
+        // A folder that cannot be moved to a new parent stops the swap after `a.txt` has already gone aside.
+        std::fs::set_permissions(target.join("z"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let swapped = swap_in(&stage, &target, &target.join(".ergon-pre-restore-old-1"));
+        std::fs::set_permissions(target.join("z"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(swapped.is_err());
+        assert_eq!(std::fs::read_to_string(target.join("a.txt")).unwrap(), "old a");
+        assert_eq!(std::fs::read_to_string(target.join("z/inner.txt")).unwrap(), "old z");
+        assert!(!target.join("b.txt").exists());
+        assert_eq!(std::fs::read_to_string(stage.join("b.txt")).unwrap(), "new b", "the staged files are still staged");
+        assert_eq!(std::fs::read_to_string(target.join("backups/b.zip")).unwrap(), "backup");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copying_in_keeps_the_staging_folder_backups_and_keys() {
+        // Where renames are refused the staged files are copied in. The staging folder sits inside the
+        // data folder, so emptying the data folder must not empty it too (the whole restore would be lost).
+        let (root, target, stage) = swap_dirs("copy");
+        std::fs::write(target.join("old.txt"), "old").unwrap();
+        std::fs::create_dir_all(target.join("olddir")).unwrap();
+        std::fs::write(target.join("olddir/x.txt"), "old x").unwrap();
+        std::fs::create_dir_all(stage.join("sub")).unwrap();
+        std::fs::write(stage.join("sub/new.txt"), "new").unwrap();
+        copy_over(&stage, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("sub/new.txt")).unwrap(), "new");
+        assert!(!target.join("old.txt").exists() && !target.join("olddir").exists());
+        assert!(stage.join("sub/new.txt").is_file(), "the staging folder survives until the restore is done");
+        assert_eq!(std::fs::read_to_string(target.join("backups/b.zip")).unwrap(), "backup");
+        assert_eq!(std::fs::read_to_string(target.join(".vault.key")).unwrap(), "key");
         let _ = std::fs::remove_dir_all(&root);
     }
 

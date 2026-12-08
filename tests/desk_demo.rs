@@ -200,6 +200,11 @@ fn parser_reads_real_phrasing_and_refuses_to_guess() {
     let (found, unresolved) = p("we need 40 chairs");
     assert!(found.is_empty() && unresolved == vec!["Stackable classroom chair".to_string()]);
     assert!(p("what colours do you have?").0.is_empty());
+    // "50%" is not 50 desks: left for the model, which works it out from the order.
+    for t in ["please increase the desks by 50%", "up the student desks by 50 percent"] {
+        let (found, unresolved) = p(t);
+        assert!(found.is_empty() && unresolved == vec!["Adjustable student desk".to_string()], "{t}");
+    }
 }
 
 #[test]

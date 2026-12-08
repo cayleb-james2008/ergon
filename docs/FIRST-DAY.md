@@ -33,9 +33,10 @@ on that computer.
 
 ## Phone
 
-Settings has one code for the phone ("Put Ergon on your phone"). Scan it with the camera and tap
+Settings has one code for the phone ("Put Ergon on your phone"; a phone or tablet does not show it, since the code is for another device). Scan it with the camera and tap
 once: the phone is signed in as that person, with nothing typed, and stays signed in for 30 days.
-The code works once and lasts 10 minutes; a new one replaces the old.
+The code works once and lasts 10 minutes; a new one replaces the old. A used or run-out code says so and
+points to New code on the computer.
 
 Ergon then offers to sit on the home screen (Add to Home Screen) and a slim bar offers alerts.
 After one tap on "Turn on alerts", a question that needs a yes wakes the phone even with Ergon
@@ -48,7 +49,7 @@ the bar says so.
 Where the company uses a private network, the phone still has to join it first: install the
 network app, set the server address, and ask your agent to "add my phone" (an administrator can
 also paste the code the phone shows). The network app cannot be driven from outside, so that part
-stays a few taps in the app itself. Settings shows the same two steps under the code.
+stays a few taps in the app itself. Settings lists the steps under the code ("Phone can't open it?"). A box reachable by a public address (a trial box on a sslip.io name) shows a phone that has not joined a page saying so instead of a bare "Forbidden"; a box on its own private name simply does not open for that phone.
 
 ## How the one-tap link is kept safe
 

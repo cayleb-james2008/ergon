@@ -11,7 +11,17 @@ const DAY_MS: u64 = 86_400_000;
 /// How often the newest backup is drilled (restored in part), and how many files besides the biggest.
 const DRILL_EVERY_MS: u64 = 7 * DAY_MS;
 const DRILL_SAMPLE: usize = 49;
-static DRILLING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Bumped when the drill proves more than before; a green answer from an older drill is not trusted.
+const DRILL_V: u64 = 2;
+/// The data folders being drilled right now: one drill at a time in each.
+static DRILLING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+struct Drilling(PathBuf);
+impl Drop for Drilling {
+    fn drop(&mut self) {
+        DRILLING.lock().unwrap_or_else(|p| p.into_inner()).retain(|d| *d != self.0);
+    }
+}
 
 pub struct Inputs {
     pub data_dir: PathBuf,
@@ -62,33 +72,47 @@ fn restore_cache(data_dir: &Path) -> PathBuf {
     data_dir.join("watch_restore.json")
 }
 
-/// The weekly restore drill: reads back every file in the newest backup, restores a sample of them
-/// (the biggest, plus 49 picked at random) into a scratch folder, matches each against the backup's
-/// record, then throws the folder away. The sample never takes more than a quarter of the free disk,
-/// so the drill costs the same on a small box as on a big one. A failed drill runs again the next day,
-/// or at once on a newer backup. The answer is kept for the screen.
+/// The weekly restore drill: reads back every file in the newest backup, runs the real restore on a sample
+/// of them (the biggest, plus 49 picked at random) into a scratch folder inside the data folder, as the user
+/// Ergon runs as, matches each against the backup's record, then throws the folder away. The sample never
+/// takes more than a quarter of the free disk, so the drill costs the same on a small box as on a big one.
+/// A failed drill runs again the next day, or at once on a newer backup. The answer is kept for the screen.
 pub fn run_restore_test(data_dir: &Path, now: u64) {
     let Some(zip) = newest_backup(data_dir) else { return };
     let name = zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let prior: Value = std::fs::read(restore_cache(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let age = now.saturating_sub(prior["ms"].as_u64().unwrap_or(0));
-    if (prior["ok"] == true && age < DRILL_EVERY_MS) || (prior["ok"] == false && prior["name"] == name && age < DAY_MS) {
+    let kept_red = prior["ok"] == false && age < DAY_MS && (prior["name"] == name || prior["asked"] == true);
+    if (prior["ok"] == true && prior["v"] == DRILL_V && age < DRILL_EVERY_MS) || kept_red {
         return;
     }
-    let _one_at_a_time = match DRILLING.try_lock() {
-        Ok(g) => g,
-        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-        Err(_) => return,
+    let _one_at_a_time = {
+        let mut busy = DRILLING.lock().unwrap_or_else(|p| p.into_inner());
+        if busy.iter().any(|d| d == data_dir) {
+            return;
+        }
+        busy.push(data_dir.to_path_buf());
+        Drilling(data_dir.to_path_buf())
     };
     let scratch = data_dir.join(format!("watch-restore-{now}"));
     let budget = disk_free(data_dir).map_or(1 << 30, |(free, _)| free / 4);
     let res = backup::drill_restore(&zip, &scratch, DRILL_SAMPLE, now, budget);
     let _ = std::fs::remove_dir_all(&scratch);
     let out = match &res {
-        Ok(r) => json!({"name": name, "ms": now, "ok": true, "files": r.restored_files, "of_files": r.archive_files, "bytes": r.restored_bytes}),
-        Err(e) => json!({"name": name, "ms": now, "ok": false, "error": e}),
+        Ok(r) => json!({"name": name, "ms": now, "ok": true, "v": DRILL_V, "files": r.restored_files, "of_files": r.archive_files, "bytes": r.restored_bytes}),
+        Err(e) => json!({"name": name, "ms": now, "ok": false, "v": DRILL_V, "error": e}),
     };
     let _ = std::fs::write(restore_cache(data_dir), out.to_string());
+}
+
+/// A restore someone asked for has just worked or failed: Box Health shows that at once, red until the
+/// next restore works or a day passes and the drill runs again. Takes the restore's file count on success.
+pub fn note_restore(data_dir: &Path, name: &str, outcome: Result<(usize, u64), &str>) {
+    let rec = match outcome {
+        Ok((files, bytes)) => json!({"name": name, "ms": now(), "v": DRILL_V, "asked": true, "ok": true, "files": files, "of_files": files, "bytes": bytes}),
+        Err(e) => json!({"name": name, "ms": now(), "v": DRILL_V, "asked": true, "ok": false, "error": e}),
+    };
+    let _ = std::fs::write(restore_cache(data_dir), rec.to_string());
 }
 
 fn size(b: u64) -> String {
@@ -101,12 +125,18 @@ fn restore_check(data_dir: &Path, now: u64) -> Value {
         return check("restore", "Restore test", "warn", "Not yet", "No backup has been test-restored yet. The weekly restore drill runs on its own once a backup exists.");
     };
     if r["ok"] != true {
-        return check("restore", "Restore test", "bad", "Failed", format!("The newest backup would not restore: {}", r["error"].as_str().unwrap_or("unknown error")));
+        let who = if r["asked"] == true { "The last restore that was asked for failed" } else { "The newest backup would not restore" };
+        return check("restore", "Restore test", "bad", "Failed", format!("{who}: {}", r["error"].as_str().unwrap_or("unknown error")));
+    }
+    if r["v"] != DRILL_V {
+        return check("restore", "Restore test", "warn", "Not yet", "The last restore test is from an older version of Ergon and did not run a real restore. The new one runs within minutes.");
     }
     let s = if now.saturating_sub(ms) < 9 * DAY_MS { "ok" } else { "warn" };
-    let detail = match (r["files"].as_u64(), r["of_files"].as_u64()) {
-        (Some(n), Some(of)) => format!("Weekly drill: {n} of {of} files ({}) from the newest backup were restored into a scratch folder and every one matched. Every file in that backup was also read back and checked. The folder was then deleted.", size(r["bytes"].as_u64().unwrap_or(0))),
-        _ => "The newest backup was restored into a scratch folder and every file matched. The folder was then deleted.".into(),
+    let (n, of) = (r["files"].as_u64().unwrap_or(0), r["of_files"].as_u64().unwrap_or(0));
+    let detail = if r["asked"] == true {
+        format!("A restore that was asked for put back all {n} files ({}) and every one matched.", size(r["bytes"].as_u64().unwrap_or(0)))
+    } else {
+        format!("Weekly drill: {n} of {of} files ({}) from the newest backup went through the real restore, as the user Ergon runs as, into a scratch folder and every one matched. Every file in that backup was also read back and checked. The folder was then deleted.", size(r["bytes"].as_u64().unwrap_or(0)))
     };
     check("restore", "Restore test", s, &format!("{} ago", ago(now.saturating_sub(ms))).replace("under 1h ago", "Just now"), detail)
 }
@@ -414,7 +444,7 @@ fn not_covered() -> [Value; 2] {
 
 /// The IT job, area by area, with what Ergon really does today. Edit this when a feature lands or goes.
 const IT_DESK: [(&str, &str, &str); 8] = [
-    ("Backups and restore", "covered", "Scheduled backups of any size, a weekly restore drill of the newest one (a sample of its files restored into a scratch folder), and an alert when either goes stale or fails."),
+    ("Backups and restore", "covered", "Scheduled backups of any size, a weekly restore drill of the newest one (a sample of its files put back by the real restore into a scratch folder), a red line the moment a restore that was asked for fails, and an alert when any of it goes stale or fails."),
     ("Updates and patching", "partly", "Ergon updates itself and puts the old version back if a new one will not start or does not answer (tested on Windows and Linux). Free disk and memory are watched on Windows and Linux. The operating system underneath is not patched by Ergon."),
     ("Accounts and access", "partly", "Admins add people, reset passwords, turn accounts off, and failed sign-ins are throttled and watched."),
     ("Onboarding and offboarding", "partly", "One approval sets up a new person (account, starter agent set, mail directory) or shuts a leaver down (sessions, keys, saved sign-ins, files and mail handed over, undo window). Ergon cannot remove access inside Microsoft, Google or other outside apps, or enroll a PC for them."),
@@ -656,6 +686,47 @@ mod tests {
         assert_eq!(status(&r, "restore"), "ok", "{r}");
         assert_eq!(status(&r, "backup"), "ok", "{r}");
         assert!(std::fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("watch-restore-")));
+    }
+
+    #[test]
+    fn a_restore_someone_asked_for_turns_the_line_red_until_one_works() {
+        let d = tmp("asked");
+        std::fs::write(d.join("hello.txt"), "hi").unwrap();
+        backup::run_backup_with_config(&d, &backup::BackupConfig { enabled: true, ..Default::default() }, None).unwrap();
+        let t = now();
+        run_restore_test(&d, t);
+        assert_eq!(status(&collect(&inputs(&d), t), "restore"), "ok");
+
+        // The restore itself failed: red at once, and the drill leaves it red for a day, even for the same backup.
+        note_restore(&d, "ergon-backup-x.zip", Err("create staging directory: Permission denied (os error 13)"));
+        let r = collect(&inputs(&d), t);
+        assert_eq!(status(&r, "restore"), "bad", "{r}");
+        assert!(r.to_string().contains("The last restore that was asked for failed: create staging directory: Permission denied"), "{r}");
+        run_restore_test(&d, t + 3_600_000);
+        assert_eq!(status(&collect(&inputs(&d), t + 3_600_000), "restore"), "bad");
+        // A day later the drill runs again and, finding restores work, clears it.
+        run_restore_test(&d, t + DAY_MS + 3_600_000);
+        assert_eq!(status(&collect(&inputs(&d), t + DAY_MS + 3_600_000), "restore"), "ok");
+
+        note_restore(&d, "ergon-backup-x.zip", Err("boom"));
+        note_restore(&d, "ergon-backup-x.zip", Ok((7, 1234)));
+        let line = collect(&inputs(&d), now());
+        let line = line["checks"].as_array().unwrap().iter().find(|c| c["id"] == "restore").unwrap().clone();
+        assert_eq!(line["status"], "ok");
+        assert!(line["detail"].as_str().unwrap().starts_with("A restore that was asked for put back all 7 files"), "{line}");
+    }
+
+    #[test]
+    fn a_green_answer_from_an_older_restore_test_is_not_trusted() {
+        let d = tmp("old-green");
+        std::fs::write(d.join("hello.txt"), "hi").unwrap();
+        backup::run_backup_with_config(&d, &backup::BackupConfig { enabled: true, ..Default::default() }, None).unwrap();
+        let t = now();
+        // What earlier versions wrote: green, fresh, from a test that never ran the real restore.
+        std::fs::write(restore_cache(&d), json!({"name": "x.zip", "ms": t, "ok": true, "files": 1, "of_files": 1, "bytes": 2}).to_string()).unwrap();
+        assert_eq!(status(&collect(&inputs(&d), t), "restore"), "warn");
+        run_restore_test(&d, t);
+        assert_eq!(status(&collect(&inputs(&d), t), "restore"), "ok");
     }
 
     #[test]
