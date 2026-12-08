@@ -303,7 +303,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
     match (method, path) {
         // Static UI shell (renders login/setup screen when unauthenticated; zero user data)
         ("GET" | "HEAD", "/" | "/phone" | "/manage") => RouteAccess::Public,
-        ("GET" | "HEAD", p) if p.starts_with("/chunks/") => RouteAccess::Public,
+        ("GET" | "HEAD", p) if p.starts_with("/chunks/") || crate::phone::asset(p).is_some() => RouteAccess::Public,
         // Cryptographically signed node-to-hub WebSocket tunnel (Ed25519 + timestamp + nonce verified in handler)
         ("GET", "/api/tunnel/ws") => RouteAccess::Public,
 
@@ -315,7 +315,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         ("POST", "/api/auth/setup") => RouteAccess::PublicSetupOnly,
 
         // Authenticated self password change & per-person plugins catalog
-        ("POST", "/api/auth/password") => RouteAccess::AuthenticatedSelf,
+        ("POST", "/api/auth/password" | "/api/auth/phone-link") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/auth/two-step") => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/auth/two-step/begin" | "/api/auth/two-step/confirm" | "/api/auth/two-step/disable") => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/auth/two-step/reset") => RouteAccess::RequireAdmin,

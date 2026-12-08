@@ -1,0 +1,46 @@
+name: phone-real-trial
+
+# Temporary: five everyday asks to the real AI, and what reaches the phone. Removed before the pull request merges.
+on:
+  push:
+    branches: [claude/project-thread-0ic85f]
+    paths: [".github/workflows/phone-real-trial.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build Ergon
+        run: cargo build --locked --bin ergon
+      - name: Five asks on the real AI, and the phone
+        working-directory: frontend
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          E2E_CHROME: /usr/bin/google-chrome
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          mkdir -p e2e/.out/phone-real
+          E2E_MODEL_KEY_FILE="$RUNNER_TEMP/model-key" node e2e/phone-real.mjs 2>&1 | tee /tmp/phone-real.txt || true
+          rm -f "$RUNNER_TEMP/model-key"
+          { echo '```'; tail -n 12 /tmp/phone-real.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

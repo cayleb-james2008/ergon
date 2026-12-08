@@ -27,7 +27,9 @@ export async function company(name, modelScript = "workday-model.mjs") {
   const env = { PATH: "/usr/bin:/bin", HOME: path.join(RUN, "home"), TMPDIR: RUN, TZ: "UTC", LANG: "C.UTF-8" };
   const spawnLogged = (n, cmd, args, extra = {}) =>
     spawn(cmd, args, { cwd: ROOT, detached: true, stdio: ["ignore", fs.openSync(path.join(RUN, `${n}.log`), "w"), fs.openSync(path.join(RUN, `${n}.log`), "a")], env: { ...env, ...extra } });
-  const model = spawnLogged("model", process.execPath, [path.join(E2E, "fixtures", modelScript), String(modelPort)]);
+  // E2E_MODEL_KEY_FILE points the box at the real AI (DeepSeek V4.1 Flash on OpenCode Go) instead of the scripted model.
+  const real = process.env.E2E_MODEL_KEY_FILE;
+  const model = real ? null : spawnLogged("model", process.execPath, [path.join(E2E, "fixtures", modelScript), String(modelPort)]);
   // Reachable on its public address, no admin from the environment: the owner creates it on the first page.
   const server = spawnLogged("app", BIN, ["--no-open", "--host", "127.0.0.1", "--port", String(port)], {
     ERGON_DATA_DIR: path.join(RUN, "data"),
@@ -35,13 +37,14 @@ export async function company(name, modelScript = "workday-model.mjs") {
     ERGON_DISABLE_HOST_APP_SCAN: "1",
     ERGON_UPDATE_MODE: "off",
     ERGON_BACKUP_TICK_MS: "500",
-    ERGON_MODEL_BASE_URL: `http://127.0.0.1:${modelPort}`,
-    ERGON_MODEL_ID: "hy4-flash",
+    ERGON_MODEL_BASE_URL: real ? process.env.E2E_MODEL_BASE_URL || "https://opencode.ai/inference/go/openai/v1" : `http://127.0.0.1:${modelPort}`,
+    ERGON_MODEL_ID: real ? process.env.E2E_MODEL_ID || "deepseek-v4.1-flash" : "hy4-flash",
+    ...(real ? { ERGON_MODEL_API_KEY: fs.readFileSync(real, "utf8").trim() } : {}),
   });
   let browser;
   const stop = async () => {
     if (browser) await browser.close().catch(() => {});
-    for (const c of [server, model]) try { process.kill(-c.pid, "SIGTERM"); } catch {}
+    for (const c of [server, model].filter(Boolean)) try { process.kill(-c.pid, "SIGTERM"); } catch {}
   };
   for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => (stop(), process.exit(130)));
 

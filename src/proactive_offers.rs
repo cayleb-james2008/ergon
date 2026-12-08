@@ -190,6 +190,7 @@ pub fn emit_notification(
             }),
         );
     }
+    crate::phone::push_soon(person_data_dir);
 
     item
 }
