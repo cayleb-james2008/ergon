@@ -40,11 +40,11 @@ fn world(name: &str) -> World {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("people.json"), json!({"people": [{"id": "ray", "name": "Ray", "role": "admin"}, {"id": "lena", "name": "Lena", "role": "office"}]}).to_string()).unwrap();
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mock = std::process::Command::new("python3").args([concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/mock_apps.py"), &port.to_string()]).spawn().unwrap();
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // The stand-in picks its own free port and says which, so tests running side by side never share one.
+    let mut mock = std::process::Command::new("python3").args([concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/mock_apps.py"), "0"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut first = String::new();
+    BufReader::new(mock.stdout.take().unwrap()).read_line(&mut first).unwrap();
+    let port: u16 = first.trim().parse().expect("the stand-in apps did not start");
     World { root, base: format!("http://127.0.0.1:{port}"), mock }
 }
 
@@ -190,6 +190,23 @@ fn a_dead_address_never_shows_the_key_it_was_called_with() {
     secret_store::set_secret(&cfg.data_dir, "plugin:app-ghost:api_key", "ghost-secret-key-99").unwrap();
     let err = run(&cfg, "app-ghost", "list_things", json!({})).unwrap_err();
     assert!(!err.contains("ghost-secret-key-99") && !err.contains("ghost-secret-key"), "{err}");
+}
+
+#[test]
+fn a_key_the_app_refuses_is_dropped_and_the_person_is_asked_again() {
+    let w = world("wrongkey");
+    let (cfg, ctx) = person(&w, "ray");
+    let _policy = tripwire::ScopedLocalPolicy::new(&w.root, Some(true), Some(true));
+    connect(&cfg, &ctx, json!({"app": "Parcelly", "docs": format!("{}/parcelly/openapi.json", w.base)})).unwrap();
+    secret_store::set_secret(&cfg.data_dir, "plugin:app-parcelly:api_key", "not-the-right-key").unwrap();
+    let err = run(&cfg, "app-parcelly", "get_orders", json!({})).unwrap_err();
+    assert!(err.contains("not signed in") && !err.contains("not-the-right-key"), "{err}");
+    // The wrong key is gone, so the sign-in button comes back, and the right key then works.
+    assert!(run(&cfg, "app-parcelly", "get_orders", json!({})).unwrap_err().contains("not signed in"));
+    assert!(ergon_rs::app_connect::wizard_fields(&cfg.data_dir, "app-parcelly").is_some_and(|f| f.len() == 1));
+    sign_in(&cfg, "app-parcelly");
+    let ok = run(&cfg, "app-parcelly", "get_orders", json!({})).unwrap();
+    assert!(ok.contains("awaiting_shipment"), "{ok}");
 }
 
 #[test]

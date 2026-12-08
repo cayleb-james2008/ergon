@@ -1993,7 +1993,8 @@ pub(super) fn try_route_runs_and_chat(
                                 }
                             }
                             *status = "connected".to_string();
-                            *connected_label = Some("Connected".to_string());
+                            // An app's key is only tried on its first call, so the card does not claim more than it knows.
+                            *connected_label = Some(if plugin_id.starts_with(crate::app_connect::PREFIX) { "Key saved" } else { "Connected" }.to_string());
                             outcome_msg = Some(format!("Configured {plugin_id}"));
                         }
                     }

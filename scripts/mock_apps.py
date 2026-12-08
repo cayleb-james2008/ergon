@@ -155,4 +155,6 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 18495), H).serve_forever()
+    srv = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 18495), H)
+    print(srv.server_address[1], flush=True)  # port 0 picks a free one; tests read it from here
+    srv.serve_forever()

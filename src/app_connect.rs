@@ -731,7 +731,7 @@ pub fn execute(cfg: &Config, plugin_id: &str, action: &str, args: &Value, thread
         return Err(format!("{name} is not signed in yet. Your person now sees a sign-in button in this chat: do every other part of the ask, then say in one sentence that this part waits for the button."));
     }
     if is_read(op) {
-        let out = run_read(cfg, &slug, &spec, op, args)?;
+        let out = run_read(cfg, &slug, &spec, op, args).map_err(|e| forget_refused_key(cfg, &slug, &spec, e))?;
         return Ok(format!("{out}{}", mark_tested(&cfg.data_dir, &slug).unwrap_or_default()));
     }
     let (url, _) = build(&spec, op, args)?;
@@ -754,6 +754,18 @@ pub fn execute(cfg: &Config, plugin_id: &str, action: &str, args: &Value, thread
         }),
     );
     Ok(format!("parked for your person's approval (decision {id}): {name} · {label} requires Approve/Deny before anything is sent."))
+}
+
+/// A key the app turns down (HTTP 401) is dropped, so the person gets a new sign-in button, not the same failure every time.
+fn forget_refused_key(cfg: &Config, slug: &str, spec: &Value, err: String) -> String {
+    let oauth = spec["auth"]["type"] == "oauth2_client_credentials";
+    if spec["auth"]["type"] == "none" || !(err.contains("HTTP 401") || oauth && err.starts_with("sign-in: HTTP 4")) {
+        return err;
+    }
+    for (field, ..) in fields_for(&spec["auth"]) {
+        let _ = secret_store::delete_secret(&cfg.data_dir, &vault_key(slug, field));
+    }
+    format!("{} is not signed in: it did not accept the key, so the key was removed ({}). Your person now sees a new sign-in button in this chat: say in one sentence that this part waits for it, and do not try again before they have used it.", spec["name"].as_str().unwrap_or("The app"), crate::truncate(&err, 160))
 }
 
 /// The yes or no on a parked change.
