@@ -1,6 +1,6 @@
 # Growth: Ergon works the numbers out from the company's own data
 
-Run 2026-12-07 22:40 on code at commit 7c6614dd8 with `scripts/real_model_proof.py` through OpenCode Go. Made-up company and data. Real server, agent loop, tools, ledger, cards and audit log.
+Run 2026-12-08 00:32 on code at commit 56e148048 with `scripts/real_model_proof.py` through OpenCode Go. Made-up company and data. Real server, agent loop, tools, ledger, cards and audit log.
 
 ## Result
 
@@ -20,7 +20,7 @@ Run 2026-12-07 22:40 on code at commit 7c6614dd8 with `scripts/real_model_proof.
 - PASS: imported data, started over the web: no number for the idea with no rows
 - PASS: its card proposes the bundle
 
-Run: deepseek-v4.1-flash: 15 of 15 checks, 83 model calls (24 failed, 24 of them refused as busy, HTTP 429), 585181 tokens in, 26240 out, 1086 s.
+Run: deepseek-v4.1-flash: 15 of 15 checks, 78 model calls (15 failed, 15 of them refused as busy, HTTP 429), 725677 tokens in, 24349 out, 828 s.
 
 ## The data
 
@@ -38,32 +38,30 @@ Run: deepseek-v4.1-flash: 15 of 15 checks, 83 model calls (24 failed, 24 of them
 ## The card
 
 ```
-Tested 4 ideas for Raise average completed-order value on avg completed order total (baseline 198.69), all at once.
-- free shipping code FREESHIP: +15.2%, stopped early ($0.0097, 771 rows where Promo Code is FREESHIP)
-- bundle discount code BUNDLE10: best, +30.6% ($0.0099, 723 rows where Promo Code is BUNDLE10 and Status is Completed)
-- loyalty points code LOYALTY: -2.4%, stopped early ($0.0177, 809 rows where Promo Code is LOYALTY)
-- a postcard mailing: stopped before it measured anything ($0.0156)
-Ergon worked the numbers out itself: the average Order Total ($) in orders-2026.xlsx, only rows where Status is Completed. Normal is 198.69, from 2764 rows.
-Spent $0.0529 of your $0.3000 cap.
+Tested 4 ideas for Which promotion actually raises average order value on completed orders on average order total (baseline 198.69), all at once.
+- free shipping code FREESHIP: +15.2%, stopped early ($0.0073, 771 rows where Promo Code is FREESHIP)
+- bundle discount code BUNDLE10: best, +30.6% ($0.0131, 723 rows where Promo Code is BUNDLE10)
+- loyalty points code LOYALTY: -2.4%, stopped early ($0.0079, 809 rows where Promo Code is LOYALTY)
+- a postcard mailing: stopped before it measured anything ($0.0196)
+Ergon worked the numbers out itself: the average Order Total ($) in orders-2026.xlsx#Orders, only rows where Status is Completed. Normal is 198.69, from 2764 rows.
+Spent $0.0479 of your $0.3000 cap.
 Approve to add the best idea to the company playbook.
 ---
 Tested 4 ideas for a bigger average order on average completed order (baseline 198.69), all at once.
-- free shipping code FREESHIP: +15.2%, stopped early ($0.0188, 771 rows where Promo Code is FREESHIP or Freeship or freeship or FREESHIP  and Status is completed)
-- bundle discount code BUNDLE10: best, +30.6% ($0.0155, 723 rows where Promo Code is BUNDLE10 and Status is completed)
-- loyalty points code LOYALTY: -2.4%, stopped early ($0.0159, 809 rows where Promo Code is LOYALTY)
-- a postcard mailing: stopped before it measured anything ($0.0109)
+- free shipping code FREESHIP: +15.2%, stopped early ($0.0127, 771 rows where Promo Code is FREESHIP)
+- bundle discount code BUNDLE10: best, +30.6% ($0.0093, 723 rows where Promo Code is BUNDLE10)
+- loyalty points code LOYALTY: -2.4%, stopped early ($0.0074, 809 rows where Promo Code is LOYALTY)
+- a postcard mailing: stopped before it measured anything ($0.0083)
 Ergon worked the numbers out itself: the average Order Total ($) in orders-2026, only rows where Status is completed. Normal is 198.69, from 2764 rows.
-Spent $0.0612 of your $0.3000 cap.
+Spent $0.0377 of your $0.3000 cap.
 Approve to add the best idea to the company playbook.
 ```
 
 ## What Ergon said back
 
-> BUNDLE10 is the one that actually lifts your average order: completed orders with that code average $256.54 against $198.53 for orders with no promo — about 29% higher. FREESHIP lifts too, to $230.25 (about 16%), and LOYALTY is flat-to-down at $195.25. The postcard mailing left no trace in the order export, so it couldn't be tested from this data. The four tests cost $0.053 of the $0.30 you allowed.
+> BUNDLE10 is the one that actually lifts the average: completed orders with it run $259.54 against $198.69 for normal no-promo orders, +30.6% (+$60.85 an order). FREESHIP is real but smaller (+15.2%, $228.81), LOYALTY is slightly below normal (-2.4%, $193.92). The postcard mailing could not be tested — the export has no column or code that marks who received one, so there is no group to measure; if you have a mailed-customer list I can match it in.
 > 
-> Two things worth knowing before you bank on this: your $215 guess was a bit high — the real no-promo average is $198.53, since about 400 rows have blank or unreadable totals left out of the maths. And a promo code being on an order doesn't prove the promo caused a bigger basket; bigger spenders may just use codes more. What it does show is that BUNDLE10 buyers spend the most, and the data supports promoting it. Say the word and I'll add it to the playbook.
-> 
-> From: orders-2026.xlsx
+> The test itself used $0.048 of your $0.30 cap, on 6,000 rows; your guess of about $215 was high — normal comes out at $198.69 across 2,764 completed orders. Amounts were cleaned first ($ signs, commas, (123.45) as negatives) and Cancelled, Refunded, VOID and n/a totals were excluded, so the headline numbers are not skewed by the big orders in those statuses. One caution: this compares orders that already happened, it is not a controlled test, 
 
 ## A number that disagreed
 
@@ -71,32 +69,43 @@ The model never stated its own number in this run; the refusal is shown by the s
 
 ## What the main agent did
 
-- list_dir , "args": {"path": "."}}, {"tool": "query_table", "args": {"path": "orders-2026.xlsx", "limit": 5}}]}
-- query_table , "args": {"path": "orders-2026.xlsx", "limit": 5}}]}
 - HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- query_table ,"args":{"path":"orders-2026.xlsx","group_by":["Status"],"aggregates":[{"col":"Order Total ($)","fn":"sum","as":"total"},{"col":"Order #","fn":"count","as":"n"}]}},{"tool
-- query_table ,"args":{"path":"orders-2026.xlsx","group_by":["Promo Code"],"aggregates":[{"col":"Order #","fn":"count","as":"n"}],"sort":{"col":"n","dir":"desc"},"limit":50}}]}
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="path" string="true">orders-2026.xlsx</｜DSML｜ parameter> <｜DSML｜ parameter name="group_by" string
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="list_dir"> <｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter> </｜DSML｜ invoke> <｜DSML｜ invoke name="query_company_db"> <
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="run_plugin_action"> <｜DSML｜ parameter name="plugin_id" string="true">office-excel</｜DSML｜ parameter> <｜DSML｜ parameter name="action" s
 - HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="clean_dataset"> <｜DSML｜ parameter name="input_file" string="true">orders-2026.xlsx</｜DSML｜ parameter> <｜DSML｜ parameter name="key_colu
-- read_file , "args": {"path": "Orders 2026 Cleaned - Diff Report.md"}}, {"tool": "query_table", "args": {"path": "Orders 2026 Cleaned.csv", "limit": 3}}, {"tool": "query_table", "ar
-- query_table , "args": {"path": "Orders 2026 Cleaned.csv", "limit": 3}}, {"tool": "query_table", "args": {"path": "orders-2026.xlsx", "limit": 2, "where": [{"col": "Order Total ($)",
-- query_table , "args": {"path": "orders-2026.xlsx", "limit": 2, "where": [{"col": "Order Total ($)", "op": "gte", "value": -999999999999}]}}]</｜DSML｜ parameter> </｜DSML｜ invoke> </｜DS
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="path" string="true">orders-2026.xlsx</｜DSML｜ parameter> <｜DSML｜ parameter name="where" string="f
-- growth_loop ,"args":{"action":"run_experiments","goal":"Raise average completed-order value","metric_name":"avg completed order total","ideas":["free shipping code FREESHIP","bundle
+- read_file }
+- growth_loop }
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="path" string="true">orders-2026.xlsx#Orders</｜DSML｜ parameter> <｜DSML｜ parameter name="group_by"
+- query_table }
+- query_table }
+- query_table }
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="path" string="true">orders-2026.xlsx#Orders</｜DSML｜ parameter> <｜DSML｜ parameter name="group_by"
+- query_table }
+- clean_dataset }
+- read_file }
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="args" string="false">false</｜DSML｜ parameter> <｜DSML｜ parameter name="where" string="false">fals
+- query_table }
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="args" string="false">false</｜DSML｜ parameter> </｜DSML｜ invoke> </｜DSML｜ calls>
+- query_table }
 - HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="path" string="true">orders-2026.xlsx</｜DSML｜ parameter> <｜DSML｜ parameter name="where" string="f
-- query_table ,"args":{"path":"orders-2026.xlsx","where":[{"col":"Status","op":"eq","value":"Completed"},{"col":"Promo Code","op":"eq","value":""},{"col":"Order Total ($)","op":"gte","
-- query_table ,"args":{"path":"orders-2026.xlsx","where":[{"col":"Status","op":"eq","value":"Completed"},{"col":"Promo Code","op":"eq","value":"FREESHIP"},{"col":"Order Total ($)","op"
-- query_table ,"args":{"path":"orders-2026.xlsx","where":[{"col":"Status","op":"eq","value":"Completed"},{"col":"Promo Code","op":"eq","value":"BUNDLE10"},{"col":"Order Total ($)","op"
-- query_table ,"args":{"path":"orders-2026.xlsx","where":[{"col":"Status","op":"eq","value":"Completed"},{"col":"Promo Code","op":"eq","value":"LOYALTY"},{"col":"Order Total ($)","op":
-- update_memory ,"args":{"note":"Erin's order exports (e.g. orders-2026.xlsx) have messy data: promo codes and statuses vary in case and trailing spaces, order totals arrive as text with
-- emit_ui_card ,"card":{"kind":"SummaryCard","id":"promo-test-2026","topic":"estimate","title":"Which promo raises average order value","status":"BUNDLE10 wins","summary":"Completed ord
-- answered: {"done":true,"summary":"BUNDLE10 is the one that actually lifts your average order: completed orders with that code average $256.54 against $198.53 for orders with no pro
+- build_tool }
+- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
+- build_tool }
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="args" string="true">true</｜DSML｜ parameter> </｜DSML｜ invoke> </｜DSML｜ calls>
+- query_table }
+- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
+- query_table ,"args":{"aggregates":[{"as":"rows","col":"order","fn":"count"},{"as":"avg_total","col":"order_total","fn":"avg"}],"limit":10,"path":"Orders Cleaned.csv","where":[{"col":
+- query_table ,"args":{"aggregates":[{"as":"rows","col":"order","fn":"count"},{"as":"avg_total","col":"order_total","fn":"avg"}],"limit":10,"path":"Orders Cleaned.csv","where":[{"col":
+- query_table ,"args":{"aggregates":[{"as":"rows","col":"order","fn":"count"},{"as":"avg_total","col":"order_total","fn":"avg"}],"limit":10,"path":"Orders Cleaned.csv","where":[{"col":
+- write_file ,"args":{"path":"Promo Lift Test - orders-2026.md","content":"# Promo lift test — orders-2026.xlsx (sheet \"Orders\")\n\nCompleted orders only, with a real numeric total.
+- HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
+- emit_ui_card }
+- emit_ui_card }
+- answered: {"done":true,"summary":"BUNDLE10 is the one that actually lifts the average: completed orders with it run $259.54 against $198.69 for normal no-promo orders, +30.6% (+$60
 
 ## Busy answers
 
-24 refused; the service's Retry-After on them: ['13', '20', '40', '45', '46', '48', '50', '52', '54', '55']. First said: {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
+15 refused; the service's Retry-After on them: ['34', '37', '41', '42', '45', '47', '48', '50', '51', '52']. First said: {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
 
 ## Not proven
 
