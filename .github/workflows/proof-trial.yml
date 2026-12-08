@@ -3,6 +3,7 @@ name: proof-trial
 on:
   push:
     branches: [claude/project-thread-u1jx1s]
+    paths: ['src/**', 'scripts/growth_ideas_proof.py', '.proof/**', '.github/workflows/proof-trial.yml']
 permissions:
   contents: read
 concurrency:
