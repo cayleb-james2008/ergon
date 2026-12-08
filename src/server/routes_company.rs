@@ -1056,6 +1056,12 @@ pub(super) fn try_route_company_work(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
+        // What a phone needs to subscribe to this person's alerts, and what a woken phone should show.
+        ("GET", "/api/push/key") => match crate::phone::public_key(&runtime.cfg.data_dir) {
+            Ok(key) => respond_json(stream, 200, &json!({ "key": key })),
+            Err(e) => respond_err(stream, 500, &e),
+        },
+        ("GET", "/api/push/alerts") => respond_json(stream, 200, &json!({ "alerts": crate::phone::alerts(&runtime.cfg.data_dir) })),
         ("GET", "/api/push/subscriptions") => {
             let subs: Vec<Value> = proactive_offers::list_push_subscriptions(&runtime.cfg.data_dir)
                 .into_iter()

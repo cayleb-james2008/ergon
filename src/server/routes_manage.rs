@@ -72,7 +72,7 @@ fn watch_inputs(state: &AppState) -> watch::Inputs {
     }
 }
 
-/// Every few minutes: look at the box, test the newest backup, and tell the admins what turned amber or red.
+/// Every few minutes: look at the box, drill the newest backup when it is due, and tell the admins what turned amber or red.
 pub(super) fn start_watch_thread(state: &Arc<AppState>) {
     let weak = Arc::downgrade(state);
     let tick = std::env::var("ERGON_WATCH_TICK_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(300u64).max(1);
@@ -83,7 +83,9 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
             break;
         }
         let now = watch::now();
-        watch::run_restore_test(&st.cfg.data_dir, now);
+        // The drill reads the whole backup, so it runs on its own thread and never holds up the checks.
+        let dir = st.cfg.data_dir.clone();
+        std::thread::spawn(move || watch::run_restore_test(&dir, now));
         let report = watch::collect(&watch_inputs(&st), now);
         let admins: Vec<_> = st.auth.list_users().into_iter().filter(|u| u.role.is_admin() && !u.disabled).collect();
         watch::alert_changes(&st.cfg.data_dir, &report, |id, title, body| {

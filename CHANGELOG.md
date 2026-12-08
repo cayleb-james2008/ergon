@@ -7,6 +7,8 @@ itself from the newest release (see README, "Versions and updates").
 ## 0.51.11 - 2026-12-08
 
 ### Added
+- **Backups of any size, drilled every week.** A file of any size now backs up and restores: big files are stored in 32 MiB pieces, so memory stays flat (a 1 GiB file took 107 MiB at most) instead of the old stop at 128 MiB. A 1 GiB file, a 40 MiB file and 200,000 small files back up, verify, restore and drill on Linux and Windows. Every week Ergon reads back the whole newest backup, restores a sample of its files (the biggest plus 49 more) into a scratch folder, matches each, and deletes the folder. The Restore test line in Box Health says how many files it restored, and a backup killed part-way never replaces or prunes the last good one. Backups made before this still restore; a backup with big files made now needs this version or newer to restore.
+- **A phone in one scan.** Settings shows one code ("Put Ergon on your phone"). Scan it and one tap signs the phone in as that person for 30 days, with nothing typed (the code works once and lasts 10 minutes). Ergon can sit on the home screen as an app, and a slim bar offers alerts: with Ergon closed, a question that needs a yes wakes the phone, and a plain yes-or-no has Yes and Not now on the lock screen. Anything about money, security, deleting or a choice opens Ergon instead. The alert is only a wake-up (Apple, Google and Mozilla never see the question), a signed-out phone is told only that something is waiting, and each phone is checked against the company's outbound rules. Joining a private company network is still the network app's own taps.
 - **Let people sign in with company accounts.** The admin asks the agent ("let people sign in with our Microsoft accounts"). It lists exactly what to click in Entra, Google, Okta or Keycloak and which two values to paste, checks the provider, then shows ONE approval card; the secret never sits on the card and is kept in the encrypted vault, not in the config file. The sign-in screen shows one button, "Sign in with your company account", with the password form behind "Use a username and password instead". Roles follow the provider's groups at every sign-in (the last admin is never demoted). An unconfirmed email is refused with a plain sentence. A leaver is signed out within 5 minutes; an outage at the provider signs nobody out. Passwords stop working for linked accounts while it is on. The desktop app does the whole sign-in inside its window. Proven on a real Keycloak in Docker with a real browser, including its one-time code.
 
 ### Fixed
@@ -20,6 +22,7 @@ itself from the newest release (see README, "Versions and updates").
 - **A job that ends in an error says why.** Your question stays in the chat with the reason in plain words, instead of being taken off the screen with "I couldn't reach my AI" and advice to send it all again.
 - **A job that runs out of steps names the files it saved**, so you can open them or ask to carry on.
 - **New chat is ready to type in**: the cursor lands in the message box, so typing no longer presses the button and piles up empty chats.
+- Opening a web page for you no longer leaves your browser flashing in the taskbar, and your agent cannot put up its own card to ask again for something you said no to.
 
 ## 0.51.10 - 2026-12-08
 
