@@ -154,6 +154,21 @@ pub const STEP_CAP: usize = 48;
 pub const STUCK_PREFIX: &str = "I got stuck, so I stopped.";
 /// Starts the copy of the request that survives compaction.
 const ASK_AGAIN: &str = "The ask, word for word:\n";
+
+/// What a short, unnamed ask ("Sort out that stock thing.", "Draft the memo.") may not save before the agent has asked.
+const SAVING_TOOLS: [&str; 5] = ["write_file", "update_memory", "record_lesson", "build_tool", "schedule_task"];
+const ASK_FIRST_NOTE: &str = "Note: nothing was saved yet. Your person's ask was only a few words and names nothing specific. If what you found points to exactly ONE thing they must mean (a file or record that matches their words), say which in a line and save it now. If you are guessing, or two or more things could fit, save nothing: reply done with ONE short question that names the choices you found.";
+
+/// A short first message that points at something without naming it. Digits, quotes, an @, a path, a file name or a
+/// capitalised name make it specific enough to act on.
+fn vague_ask(task: &str) -> bool {
+    let words: Vec<&str> = task.split_whitespace().collect();
+    let word = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let named = task.chars().any(|c| c.is_ascii_digit() || matches!(c, '"' | '@' | '/' | '\\'))
+        || words.iter().any(|w| w.trim_end_matches(['.', '?', '!', ',']).contains('.'))
+        || words.iter().skip(1).any(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).starts_with(char::is_uppercase));
+    words.len() <= 7 && !named && words.iter().any(|w| matches!(word(w).as_str(), "that" | "this" | "those" | "it" | "the"))
+}
 pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
 
@@ -3793,6 +3808,9 @@ fn run_loop(
     // Looks the model asked for together in one reply: they run one after another with no model call between.
     let mut queued: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
     let mut claim_checked = false;
+    // One hold on the first save of a vague first ask: ask which one instead of guessing.
+    let mut ask_first = (allow_delegate && label.is_none() && history.is_empty() && vague_ask(task)).then_some(ASK_FIRST_NOTE);
+    let mut hold_note: Option<&str> = None;
     let mut last_tool = String::new();
     let mut lookups = 0usize;
     let mut reads = 0usize;
@@ -4229,6 +4247,10 @@ fn run_loop(
                 run_trace.chars_saved = run_trace.chars_saved.saturating_add(delta);
                 run_trace.est_tokens_saved = run_trace.est_tokens_saved.saturating_add(delta / 4);
                 (cached_note, true)
+            } else if let Some(note) = SAVING_TOOLS.contains(&tool.as_str()).then(|| ask_first.take()).flatten() {
+                hold_note = Some(note);
+                held = true;
+                ("not saved yet".to_string(), true)
             } else {
                 // Tripwire: refuse calls carrying the bait key or a secret,
                 // calls reaching outside the workspace for credentials, and
@@ -4690,6 +4712,10 @@ fn run_loop(
         if let Some(nudge) = loop_nudge {
             spotlighted.push_str("\n\n");
             spotlighted.push_str(&nudge);
+        }
+        if let Some(note) = hold_note.take() {
+            spotlighted.push_str("\n\n");
+            spotlighted.push_str(note);
         }
         if let Some(token_economy::Stuck::Warn(times)) = stuck {
             spotlighted.push_str(&format!("\n\nStop repeating this: it has given the same answer {times} times and will not change. Reply done now: say what you tried and what came back, and ask your person one short question or offer the next thing you can do."));
@@ -7826,6 +7852,31 @@ mod ask_survives_compaction_tests {
             assert!(compact_messages_if_needed(&mut messages, &WriteLedger::default(), ask, 2000, None, "t"));
             let kept: Vec<&str> = messages.iter().filter_map(|m| m["content"].as_str()).filter(|c| c.contains(ask)).collect();
             assert_eq!(kept, [format!("{ASK_AGAIN}{ask}")], "round {round}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod vague_ask_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_short_ask_that_names_nothing_is_vague() {
+        for vague in ["Sort out that stock thing.", "Draft the memo.", "Summarize the meeting notes.", "send it", "Fix this"] {
+            assert!(vague_ask(vague), "{vague}");
+        }
+        for named in [
+            "What were our top 5 products on Shopify last week?",
+            "Email Acme to say their order shipped today.",
+            "Total jan.csv.",
+            "Open \"the memo\" please",
+            "Reply to dana@acme.test",
+            "Check reports/stock",
+            "Write a short thank-you note to the customer for the chairs they ordered last week please",
+            "hello there",
+            "Thanks",
+        ] {
+            assert!(!vague_ask(named), "{named}");
         }
     }
 }

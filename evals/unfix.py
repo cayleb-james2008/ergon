@@ -35,6 +35,7 @@ FIXES = {
     "no-pc-desktop-action": (LIB, "        let full = if has_pc { full } else { without_pc_tools(full) };", "        let full = if has_pc || true { full } else { without_pc_tools(full) };", "PR 106: no desktop_action without a paired computer"),
     "unseen-figure-flag": (LIB, "    if odd.is_empty() { summary } else {", "    if true || odd.is_empty() { summary } else {", "6caf908: a figure nothing read contains is called out"),
     "reads-nudge": (LIB, "        if reads == 8 && lookups != 6 {", "        if false && reads == 8 && lookups != 6 {", "06cddff: eight looks in a row and nothing made, answer or ask which"),
+    "ask-first": (LIB, "history.is_empty() && vague_ask(task)).then_some(ASK_FIRST_NOTE)", "history.is_empty() && vague_ask(task) && false).then_some(ASK_FIRST_NOTE)", "a short unnamed first ask holds its first save until the agent has asked which"),
     "vague-asks-ask": (LIB, "; ask about a really vague ask in one short question instead of guessing.", ".", "PR 61: a really vague ask gets one short question"),
 }
 

@@ -213,7 +213,7 @@ fn scripted_model(replies: Vec<&'static str>) -> SocketAddr {
     addr
 }
 
-fn run(c: &Config, tag: &str, replies: Vec<&'static str>, task: &str) {
+fn run(c: &Config, tag: &str, replies: Vec<&'static str>, task: &str) -> std::path::PathBuf {
     use std::sync::{Arc, Mutex};
     let person = ergon_rs::Person { id: "alice".into(), name: "Alice".into(), role: "pm".into() };
     let mut p = c.person_config(&person);
@@ -225,6 +225,7 @@ fn run(c: &Config, tag: &str, replies: Vec<&'static str>, task: &str) {
     let store: ergon_rs::SharedStore = Arc::new(Mutex::new(ergon_rs::Store::load(&p.data_dir.join("threads.json"))));
     let tid = store.lock().unwrap().create_thread();
     let _ = ergon_rs::run_agent_live(&p, &ctx, &store, &tid, task, &[], None);
+    p.workspace_dir
 }
 
 #[test]
@@ -242,6 +243,18 @@ fn a_reply_the_ai_garbled_and_a_run_that_goes_in_circles_each_leave_a_case_with_
     assert_eq!(l.len(), 1, "{:?}", mistakes::cases(&c));
     assert_eq!((l[0]["checks"].clone(), l[0]["tools"].clone()), (json!([{"type": "no_give_up"}]), json!(["read_file"])));
     assert!(!everything(&c).to_lowercase().contains("karen"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_short_ask_that_names_nothing_gets_asked_about_before_anything_is_saved() {
+    let (c, root) = cfg("askfirst");
+    let write = r#"{"tool":"write_file","args":{"path":"memo.md","content":"Memo: chairs"}}"#;
+    let done = r#"{"done":true,"summary":"Which memo do you mean?"}"#;
+    let vague = run(&c, "vague", vec![write, done], "Draft the memo.");
+    assert!(!vague.join("memo.md").exists(), "a guess was saved");
+    let named = run(&c, "named", vec![write, done], "Draft the memo as memo.md");
+    assert!(named.join("memo.md").exists(), "a specific ask was held");
     let _ = std::fs::remove_dir_all(&root);
 }
 

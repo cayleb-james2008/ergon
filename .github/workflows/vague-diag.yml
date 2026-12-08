@@ -33,9 +33,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-assets-
             ${{ runner.os }}-cargo-linux-
-      - name: Build
-        run: cargo build --locked --bin ergon
-      - name: Run the two vague cases, each in a thread of its own
+      - name: Build with the hold on a vague ask
+        run: |
+          cargo build --locked --bin ergon
+          cp target/debug/ergon "$RUNNER_TEMP/ergon-with"
+      - name: Build with the hold taken out
+        run: |
+          mkdir "$RUNNER_TEMP/without"
+          tar --exclude=./target --exclude=./.git -cf - . | tar -xf - -C "$RUNNER_TEMP/without"
+          python3 evals/unfix.py "$RUNNER_TEMP/without" ask-first
+          cd "$RUNNER_TEMP/without" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo build --locked --bin ergon
+          cp "$GITHUB_WORKSPACE/target/debug/ergon" "$RUNNER_TEMP/ergon-without"
+      - name: Run the two vague cases, each in a company of its own
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
@@ -47,5 +56,5 @@ jobs:
           cs = cs["cases"] if isinstance(cs, dict) else cs
           json.dump([c for c in cs if c["id"] in ("vague-stock", "vague-memo")], open("two.json", "w"))
           PY
-          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases two.json --cases-only --case-reps 4 here=target/debug/ergon
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases two.json --cases-only --case-reps 4 with="$RUNNER_TEMP/ergon-with" without="$RUNNER_TEMP/ergon-without"
           rm -f "$RUNNER_TEMP/model-key"
