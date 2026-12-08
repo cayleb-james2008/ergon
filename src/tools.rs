@@ -2682,7 +2682,13 @@ pub fn execute_tool_full(
             Ok(out.to_string())
         }
         "growth_loop" => {
-            let action = args["action"].as_str().unwrap_or("list_bottlenecks");
+            const COMPARE: &str = "To compare ideas call {\"action\": \"run_experiments\", \"goal\", \"metric_name\", \"ideas\": [...], \"budget_usd\", \"measure\": {...}, \"baseline_where\": [...]}.";
+            let action = match args["action"].as_str() {
+                Some(a) => a,
+                // Settings with no action get told how to call it: an empty listing reads as "the test found nothing".
+                None if args.as_object().is_some_and(|o| o.keys().any(|k| !k.starts_with('_'))) => return Err(format!("growth_loop did nothing: it needs \"action\". {COMPARE}")),
+                None => "list_bottlenecks",
+            };
             let out = match action {
                 "list_bottlenecks" => json!({
                     "ok": true,
@@ -2852,7 +2858,7 @@ pub fn execute_tool_full(
                     )?;
                     json!({ "ok": true, "breakthrough": item.to_json() })
                 }
-                other => return Err(format!("unknown growth_loop action: {other}")),
+                other => return Err(format!("unknown growth_loop action: {other}. {COMPARE}")),
             };
             Ok(out.to_string())
         }
