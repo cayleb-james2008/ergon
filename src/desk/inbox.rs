@@ -19,7 +19,7 @@ pub fn status(root: &Config) -> Value {
 }
 
 pub fn set_enabled(root: &Config, on: bool) -> Result<Value, String> {
-    with_lock(|| {
+    with_lock(root, || {
         let mut st = read(&path(root), json!({}));
         st["enabled"] = json!(on);
         write(&path(root), &st).map(|_| status(root))
@@ -107,7 +107,7 @@ pub fn poll(root: &Config, people: &[Person]) -> Result<Vec<Value>, String> {
         }
     }
     st["checked_ms"] = json!(crate::records::now_millis());
-    with_lock(|| {
+    with_lock(root, || {
         // Keep an admin's on/off choice made while this check was running.
         let enabled = read(&path(root), json!({}))["enabled"].clone();
         st["enabled"] = enabled;

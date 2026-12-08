@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 pub const VAULT_FILE: &str = "secrets.enc.json";
@@ -45,11 +45,11 @@ const ENV_KEY_DOMAIN: &str = "ergon-secret-vault:env-key:v1:";
 const KEYCHAIN_SERVICE: &str = "ergon-vault-key";
 const KEYCHAIN_TIMEOUT: Duration = Duration::from_millis(1500);
 
-static VAULT_LOCK: Mutex<()> = Mutex::new(());
 static VAULT_OVERRIDES: OnceLock<RwLock<HashMap<PathBuf, VaultOverride>>> = OnceLock::new();
 
-fn with_vault_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = VAULT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+/// One lock per vault file: each person's (and the company's) vault is its own.
+fn with_vault_lock<T>(data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(vault_path(data_dir));
     f()
 }
 
@@ -819,7 +819,7 @@ fn save_vault_doc_unlocked(
 /// Decrypt and return a single secret by exact vault key, or `Ok(None)` if absent.
 /// Returns `Err(...)` if the vault file is corrupted or AEAD authentication fails.
 pub fn get_secret(data_dir: &Path, key: &str) -> Result<Option<String>, String> {
-    with_vault_lock(|| {
+    with_vault_lock(data_dir, || {
         let Some(doc) = load_vault_doc_unlocked(data_dir)? else {
             return Ok(None);
         };
@@ -843,7 +843,7 @@ pub fn set_secrets_batch(data_dir: &Path, pairs: &[(String, String)]) -> Result<
     if pairs.is_empty() {
         return Ok(());
     }
-    with_vault_lock(|| {
+    with_vault_lock(data_dir, || {
         let existing = load_vault_doc_unlocked(data_dir)?;
         let (master, source) = resolve_master_key(data_dir, true)?
             .ok_or_else(|| "unable to initialize vault master key".to_string())?;
@@ -872,7 +872,7 @@ pub fn set_secrets_batch(data_dir: &Path, pairs: &[(String, String)]) -> Result<
 
 /// Delete a single secret from the encrypted vault. Returns `Ok(true)` if removed.
 pub fn delete_secret(data_dir: &Path, key: &str) -> Result<bool, String> {
-    with_vault_lock(|| {
+    with_vault_lock(data_dir, || {
         let Some(mut doc) = load_vault_doc_unlocked(data_dir)? else {
             return Ok(false);
         };
@@ -897,7 +897,7 @@ pub fn load_prefix_secrets(
     data_dir: &Path,
     prefix: &str,
 ) -> Result<BTreeMap<String, String>, String> {
-    with_vault_lock(|| {
+    with_vault_lock(data_dir, || {
         let Some(doc) = load_vault_doc_unlocked(data_dir)? else {
             return Ok(BTreeMap::new());
         };
@@ -928,7 +928,7 @@ pub fn sync_prefix_secrets(
     prefix: &str,
     desired: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    with_vault_lock(|| {
+    with_vault_lock(data_dir, || {
         let existing = load_vault_doc_unlocked(data_dir)?;
         if existing.is_none() && desired.is_empty() {
             return Ok(());
@@ -961,7 +961,7 @@ pub fn sync_prefix_secrets(
 /// Verify that every entry in `secrets.enc.json` decrypts and passes AEAD
 /// authentication. Returns the number of verified secrets.
 pub fn verify_vault_integrity(data_dir: &Path) -> Result<usize, String> {
-    with_vault_lock(|| {
+    with_vault_lock(data_dir, || {
         let Some(doc) = load_vault_doc_unlocked(data_dir)? else {
             return Ok(0);
         };
@@ -1001,7 +1001,7 @@ pub fn recovery_codes(data_dir: &Path) -> Result<Vec<(PathBuf, KeySource, String
         if !vault_path(&dir).exists() && !(root && env_set) {
             continue;
         }
-        if let Some((key, source)) = with_vault_lock(|| resolve_master_key(&dir, false))? {
+        if let Some((key, source)) = with_vault_lock(&dir, || resolve_master_key(&dir, false))? {
             out.push((dir, source, recovery_code(&key)));
             if root && source == KeySource::Env {
                 break;
@@ -1083,6 +1083,27 @@ mod tests {
         let _ov = ScopedVaultOverride::new(&dir, VaultOverride { key: Some(code), ..Default::default() });
         assert_eq!(get_secret(&dir, "mail").unwrap().as_deref(), Some("hunter2"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_persons_vault_never_waits_on_anothers() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let (a, b) = (tmp("lock-a"), tmp("lock-b"));
+        let held = crate::tools::path_lock(&vault_path(&a));
+        let guard = held.lock().unwrap();
+        let (tx, rx) = channel();
+        let b2 = b.clone();
+        std::thread::spawn(move || { set_secret(&b2, "k", "v").unwrap(); tx.send(()).unwrap(); });
+        rx.recv_timeout(Duration::from_secs(10)).expect("a save in another vault waited on this one");
+        let (tx, rx) = channel();
+        let a2 = a.clone();
+        std::thread::spawn(move || { set_secret(&a2, "k", "v").unwrap(); tx.send(()).unwrap(); });
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "a save in the held vault did not wait");
+        drop(guard);
+        rx.recv_timeout(Duration::from_secs(10)).expect("the held vault's save never finished");
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
     }
 
     #[test]

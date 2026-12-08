@@ -44,7 +44,12 @@ Measured on main at 17e1421: 137k lines of Rust in 98 top-level modules, 18k lin
 Order of work: 3 (preset) -> 1 (registry) -> 2 (store, module by module) -> 4 -> 5 -> 6/7.
 Constraint: nothing merges to main before the demo bundle is built; all work is on a branch.
 
-## Status (Dec 7)
-- Done on branch: company preset (3), tool registry (1), per-file locks for 23 modules (2).
-- Still on process-wide locks: desktop_control, remote_tunnel, connectors, mcp, secret_store, company_db, library, plugins, plugin_registry, plugin_cloud, it_desk, it_duties, two_step, signal_triggers, model_router, self_improve, tool_builder, records, harness_steward, private_evals siblings. Each needs the same treatment (key the lock on the file, not the process).
+## Status (Dec 8)
+- Done: company preset (3), tool registry (1), and the state locks (2). No `static Mutex<()>` is left in `src/`: every
+  save locks the file it changes (`lock_file!` / `tools::path_lock`), so one person's save never waits on another's.
+  Company-wide files still have one lock each (the company's own mail log, its nodes, its improve folder), which is
+  right for a file everyone shares. `live_runs.json` is now one file per person (`live_runs/<person>.json`).
+  Measured in `evidence/locks/README.md`.
+- Next wall at very high load: the company mail log (`company/desk/mail.json`) is one file that every inbound mail
+  rewrites whole; it belongs with step 4 (desk out of core).
 - Not started: desk out of core (4), catalog layers (5), god files (6).
