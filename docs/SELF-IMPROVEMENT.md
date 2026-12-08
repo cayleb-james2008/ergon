@@ -200,7 +200,7 @@ Two writers do the rewriting: one for **wording** (a prompt, a tool's descriptio
 
 What cannot be proposed away: the minimum gain, the guard cases, the caps, the protected areas, the pause switch and the audit chain are code, not wording. The writers only change how the model is told to write.
 
-Built and tested with a scripted model (`tests/improve_writers.rs`, 8 tests, plus `self_improve::tests::the_fixer_is_scored_on_the_versions_it_wrote`): the split of practice cases, scoring, a better writer adopted and undone, a worse or no-better candidate kept as "did not help", a candidate that breaks a guard refused, nothing tried unless due or when paused or with too little practice, a leaky candidate never tested, and a new writer that does worse in use being undone by itself.
+Built and tested with a scripted model (`tests/improve_writers.rs`, 10 tests, `tests/improve_fixer.rs`, 4 tests, plus `self_improve::tests::the_fixer_is_scored_on_the_versions_it_wrote`): the split of practice cases, scoring, a better writer adopted and undone, a worse or no-better candidate kept as "did not help", a candidate that breaks a guard refused, nothing tried unless due or when paused or with too little practice, a leaky candidate never tested, and a new writer that does worse in use being undone by itself.
 
 **Real model (DeepSeek V4.1 Flash, run on GitHub on 8 Dec, 1,117 calls, 2 h 47 min; log and numbers in `evidence/self-improvement/writers/`). Demo data only. Short version: the machinery works on the real model, a worse writer is turned down, and a better one was adopted and undone, but a gain from the new instructions is not shown, because it is smaller than the spread between repeats.**
 
@@ -210,7 +210,11 @@ Built and tested with a scripted model (`tests/improve_writers.rs`, 8 tests, plu
 - *A worse writer.* Told to make every instruction as long as possible with a greeting and sign-off, the candidate went from 58.3% to 41.7% (-16.7 points), broke one check and one guard case, and was turned down. (The built-in writer scored 58.3% in that run and 25% or 67% in the others: with twelve rewrites per comparison, one comparison is a noisy number.)
 - *Undo.* One step, and the built-in instructions were in force again exactly as before (asserted).
 
-What this does not show: that the adopted writer is better. The adoption test is one comparison of twelve rewrites, so a gain of one rewrite in twelve can pass it. The safety around it holds (the live check undoes a writer whose own proposals pass clearly less often, the weekly cap and the one-step undo apply, guard cases are code), but the gate is looser than the noise. The next step is to adopt only when a second comparison agrees; here it would have refused the candidate, because the second repeat showed no gain.
+**Round 2 (same model, GitHub runs on 8 Dec; logs in `evidence/self-improvement/writers/round2-*.md`).** Round 1 showed the gate was looser than the noise, so the gate was tightened as described above (practice case as the unit, lift against its own noise, both halves must agree, at least three held-back cases) and the proof was widened to fifteen pieces of wording (ten held back, four rewrites each per side).
+
+- *What chance gives.* The built-in writer compared with itself twice: average lift -1.0 and -0.2 points (noise 1.5 to 1.8), while its pass share swung from 47.5% to 35.0% in one comparison and stayed at 45.0% in the other. The lift is a much steadier measure than the share, and chance never gets near the 5-point bar.
+- *Four candidates over two rounds, none clear.* The loop wrote new writer instructions, was told what each earlier try had missed, and tried again. Lifts: -3.9 points (share 45.0% to 37.5%), +2.3 points (share 50.0% to 62.5%, but the two halves disagreed and the lift is under 5 points), -2.4 points (32.5% to 27.5%); the round-1 candidate was +2.8 points of share inside a 19-point spread. The gate refused every one. The built-in writer passed replay for 6 of 15 proposals.
+- *What this means.* No wording of the writer's instructions was found that makes its rewrites better by a margin that stands out from the noise. The best came out about two points ahead once, which is real-looking but small, was not confirmed (the confirming run was cancelled when the work was wrapped up) and is below the bar for adoption. A better wording writer is **not shown**; with this model and these cases it may already be near what instructions alone can do, because most of what makes a rewrite pass comes from the failing checks it is shown, which are the same under every instruction.
 
 ### The tool fixer improves itself too
 
@@ -224,7 +228,16 @@ The fixer is the helper that rewrites a failing shared tool (`default-improver` 
 | Test | Each held-back case is fixed four times with the current instructions and four with the new ones, the script is run, and the checks decide. Adopted only by the same bar as the writer: at least three held-back cases, an average lift of at least 5 points and twice the noise, both halves positive. |
 | Undo | Automatic rollback and the one-step manual rollback of any library item. |
 
-**Not built:** sharing a better writer or fixer between companies (only patterns leave a box, as before).
+**Real model, the tool fixer (DeepSeek V4.1 Flash, GitHub run, 31 min; log in `evidence/self-improvement/writers/round2-fixer.md`).** Fourteen made-up tools, each broken in one ordinary way (a wrong method name, a string compared as a number, a missing guard, a header counted as data), each with a sample and what a fixed run must print. Eight were shown to the loop, six held back.
+
+- *Built-in instructions against themselves (chance alone):* fixed on 55.6% and 44.4% of tries, average lift -11.1 points, noise 4.6, not clear.
+- *Better instructions.* The model wrote new fixer instructions from what the built-in ones did on the eight shown tools (it learned the language's quirks: no `mut`, the table includes its header, compare numbers not strings). On the six held-back tools they fixed 88.9% of tries against 47.2%, and the loop adopted them.
+- *Repeated twice with fresh answers:* +40.3 points (noise 15.7) and +30.6 points (noise 9.3), both clear, both halves positive.
+- *Undo:* one step, and the built-in instructions were in force again exactly as before (asserted).
+
+This is shown, with its limits: the tools are made-up and one family (written for the proof), so it shows the loop learns from a few failures how to fix others of the same kind, not that every company's tools will gain this much. The gate judges results, not wording: the adopted text even tells the fixer to avoid `.to_uppercase()`, which the language does have (that tool was fixed another way), and it is kept as written in the evidence. A company's own failures become its own practice cases, so the instructions it ends up with come from its own tools.
+
+**Not built:** sharing a better writer or fixer between companies
 
 ## Guardrails
 
