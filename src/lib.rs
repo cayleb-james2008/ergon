@@ -2428,7 +2428,7 @@ fn system_prompt_for_session(
          {software_charter}\
          - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
-         - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson (for the company) or update_memory (for this person).\n\
+         - Recall First: Check memory_recall and browse_library before reinventing solutions; save verified discoveries with update_memory (scope \"company\" to help colleagues, otherwise for this person).\n\
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via browse_library (item_id) -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
@@ -2471,7 +2471,7 @@ fn system_prompt_for_session(
         prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     }
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !comp_s.is_empty() {
-        comp_s = "\n\n         [Company shared memory folded — call read_company_memory to inspect]".to_string();
+        comp_s = "\n\n         [Company shared memory folded — look it up with memory_recall]".to_string();
         prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     }
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES {
@@ -3299,6 +3299,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "audit_contract" => "Reviewing contract clauses".to_string(),
         "triage_inbox" => "Triaging incoming items".to_string(),
         "clean_dataset" => "Cleaning and normalizing dataset".to_string(),
+        "growth_loop" => "Working through your ideas".to_string(),
         "compare_documents" => "Comparing document changes".to_string(),
         "draft_brief" => "Drafting brief from sources".to_string(),
         "extract_tables" => "Extracting structured table".to_string(),
@@ -4221,6 +4222,7 @@ fn run_loop(
         };
         let mut args = reply["args"].clone();
         tools::strip_server_keys(&mut args);
+        let tool = tool_registry::route(tool, &mut args);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -5495,7 +5497,7 @@ fn run_agent_inner(
             system.push_str(&format!("\n\n         HELPERS IN THE SHARED LIBRARY, use one as profile when it fits the part: {}", helpers.join("; ")));
         }
         system.push_str(&format!(
-            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan only if the goal needs it (a direct task needs no plan), then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Leave workspace out so helpers write into the person's own files, and use swarm helpers (not spawn_sub_session) for goals. Follow with swarm_wait (it returns when a helper reports, or after a short wait; then read_board) , check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
+            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan only if the goal needs it (a direct task needs no plan), then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Leave workspace out so helpers write into the person's own files, and use swarm helpers for goals. Follow with swarm_wait (it returns when a helper reports, or after a short wait; then read_board) , check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
         ));
     }
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {

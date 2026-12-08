@@ -18,6 +18,7 @@ itself from the newest release (see README, "Versions and updates").
 - **Deleting a company file can be undone.** Removing a file asks nothing: a toast offers Undo, and for 30 days the file waits under "Recently removed" at the bottom of the Files screen with a Put back button, as it was (same saver, same people who see it, same category). Your agent can list and restore removed files when you ask. Proof: `tests/shared_files.rs`, `frontend/e2e/files.mjs`.
 
 ### Changed
+- **One way to remember, one way to ask for help**: your agent now looks everything up in one place and writes notes for you or for the company through one tool, and uses helpers instead of side chats for parallel work. Older saved steps keep working.
 - **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, compares it with the rows none of the ideas used, and turns down a figure that does not match the data. Idea tests can also be started over the web.
 
 ### Changed
@@ -30,6 +31,8 @@ itself from the newest release (see README, "Versions and updates").
 - **Restoring a backup works on a company server again, and the health check can no longer say "all good" while it doesn't.** On the Docker/Coolify install a restore failed with "create staging directory: Permission denied": it built its work folder next to the data folder, and the service's user owns the data volume but not the folder around it. A restore now stages and swaps inside the data folder, never touching what is around it, keeps backups, vault keys and the downloaded voice, document-reader and memory-model folders (which backups never hold, and a restore used to delete) where they are, and undoes every move if one fails. The weekly restore drill now runs that same real restore (safety snapshot and swap included) on a sample of the newest backup, as the user Ergon runs as, so it fails whenever a real restore would. A restore someone asks for turns the Box Health "Restore test" line red at once if it fails (green again when one works), and an older green answer that never ran the real restore is no longer trusted: the line says "Not yet" until the new drill has run, within minutes of the update. Tests: `tests/backup_restore.rs` (`a_restore_needs_no_write_access_next_to_the_data_folder`, run as a non-root user), `src/backup.rs`, `src/watch.rs`.
 - **Idea test results stay with you until your yes**: your agent can no longer put them on the shared drive, in a shared helper or in a shared space either, and the result card appears in the chat that asked.
 - **Big spreadsheets no longer stop partway**: cleaning and reconciling now get through tens of thousands of rows, a filter on numbers no longer counts "n/a" as one, and a second wait for a busy AI shows on screen.
+- **A helper that hit a problem says so** instead of looking finished or idle.
+- **Company lessons are found by when they apply first**, as in the system they came from.
 - Opening a web page for you no longer leaves your browser flashing in the taskbar, and your agent cannot put up its own card to ask again for something you said no to.
 
 ## 0.51.10 - 2026-12-08
