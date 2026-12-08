@@ -490,7 +490,7 @@ pub fn detect_local_gateways() -> Vec<DetectedGateway> {
         ),
         (
             "http://127.0.0.1:8790/v1",
-            "hy4-flash",
+            DEFAULT_MODEL_ID,
             "Local OpenCode Zen (:8790)",
         ),
         (

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the old and new browser-capture paths on spoken RHL-style questions.
+"""Compare the old and new browser-capture paths on spoken estimator-style questions.
 
 Needs: pip install sherpa-onnx scipy numpy, plus the Parakeet TDT v3 int8 model and a Piper voice
 (github.com/k2-fsa/sherpa-onnx releases: asr-models, tts-models). Usage:

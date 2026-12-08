@@ -13,6 +13,7 @@ itself from the newest release (see README, "Versions and updates").
 - **A figure, invoice number or status the run never saw is flagged**, and a card that carries a warning says so in its summary line.
 
 ### Changed
+- **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
 - **Website is a Library app** that a company's preset adds, instead of a part of the Workspace panel.
 - **Today's header** is a city skyline that follows the time of day.
 - **A vague request** gets one short "which one?" question instead of a long search.

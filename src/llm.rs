@@ -823,7 +823,7 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
-/// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
+/// A personal key whose plan is used up hands the work to the company's key, once, and is left alone for ten minutes. Only for the same model: Ergon never switches models by itself.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
     session: &str,
@@ -838,8 +838,8 @@ fn call_model_with_usage_streaming_raw(
     let own = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
     crate::model_gate::mark_out_of_quota(&own);
     match crate::model_gate::fallback_for(&own) {
-        Some((base, id, key)) => {
-            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's model instead");
+        Some((base, id, key)) if id == cfg.model_id => {
+            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's key instead");
             let company = Config { model_base_url: base, model_id: id, api_key: key, ..cfg.clone() };
             call_in_line(&company, session, messages, stream_target)
         }
