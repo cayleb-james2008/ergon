@@ -6,6 +6,10 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Fixed
+- **A question asked twice shows once, and a different question still goes through.** A second ask of what is already waiting now answers with the existing question instead of an error, so no run counts it as a failure.
+- **The Office desk shows "Set up" and "Estimate replies" to the owner of a local install**, and its card in the Library shows the desk instead of a blank box. A numbered list that numbers its own items no longer shows each number twice.
+
 ### Changed
 - **No one waits on anyone else's save.** Every remaining process-wide lock (connectors, secret vault, file history, security log, desk, API keys, records, improve, file sorting, backup runs and others) is now one lock per file or folder, and the list of running chats is one file per person instead of one shared file rewritten at every step. The first start after the update splits the old file by itself and nothing is lost. At 500 people at once on a 4-core test machine, at a hard pace the box finished 1,956 chats a minute instead of 735 (the same load, no errors, and the box now runs out of processor before it runs out of room), and at a normal pace the slowest 1 in 20 chats took 2.9 s instead of 4.2 s. From 125 to 500 people the numbers grow in step with no jump (`evidence/locks/README.md`). The next wall is the company's one mail file, noted there.
 

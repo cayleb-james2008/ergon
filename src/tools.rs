@@ -2375,9 +2375,10 @@ pub fn execute_tool_full(
             crate::desktop_control::asks_again(&records::load_decisions(&cfg.data_dir), args["_thread"].as_str().unwrap_or(""), &card)
         } => Err("blocked: your person said NO to that. Do not ask again: say what stays undone and finish.".to_string()),
         // One question, one card: a second way of asking what is already waiting would put two cards on screen, and a yes on one would do nothing.
-        "flag_decision" | "request_checkpoint" | "emit_ui_card" if question_already_waiting(cfg, name, args) => Err(
-            "blocked: that question is already waiting for your person's answer, so it was not asked a second time. Do not ask it again in another form: say in one short line that you are waiting for their answer, and finish.".to_string(),
-        ),
+        "flag_decision" | "request_checkpoint" | "emit_ui_card" if let Some(waiting) = question_already_waiting(cfg, name, args) => Ok(format!(
+            "{ALREADY_WAITING}{}, so it was not asked a second time. Do not ask it again in another form: say in one short line that you are waiting for their answer, and finish.",
+            waiting.map(|id| format!(" (decision {id})")).unwrap_or_default()
+        )),
         "flag_decision" => {
             let summary = args["summary"]
                 .as_str()
@@ -3703,22 +3704,32 @@ mod date_math_tests {
 }
 
 /// Whether this call would ask a question that is already open in the same chat: a pending question or checkpoint, or a choice
-/// card asked in the last two minutes that has no answer yet.
-fn question_already_waiting(cfg: &Config, name: &str, args: &Value) -> bool {
+/// card asked in the last two minutes that has no answer yet. `Some(Some(id))` names the waiting decision.
+/// How the answer to a repeat ask starts; the agent loop uses it to tell a repeat from a new question.
+pub const ALREADY_WAITING: &str = "that question is already waiting for your person's answer";
+
+fn question_already_waiting(cfg: &Config, name: &str, args: &Value) -> Option<Option<String>> {
     let asking_card = matches!(args["card"]["kind"].as_str(), Some("QuickChoiceCard" | "PermissionGateCard"));
     if name == "emit_ui_card" && !asking_card {
-        return false;
+        return None;
     }
     let thread = args["_thread"].as_str().unwrap_or("");
     if thread.is_empty() {
-        return false;
+        return None;
     }
-    if records::load_decisions(&cfg.data_dir).iter().any(|d| d["status"] == "pending" && d["thread_id"] == thread && matches!(d["kind"].as_str(), Some("question" | "checkpoint"))) {
-        return true;
+    // The same tool asking a different question is a new question; a second tool or the same words is a repeat.
+    let own = match name { "flag_decision" => "question", "request_checkpoint" => "checkpoint", _ => "" };
+    let words = args["summary"].as_str().unwrap_or("");
+    if let Some(d) = records::load_decisions(&cfg.data_dir).iter().find(|d| {
+        d["status"] == "pending" && d["thread_id"] == thread && matches!(d["kind"].as_str(), Some("question" | "checkpoint"))
+            && (d["kind"] != own || (!words.is_empty() && d["summary"] == words))
+    }) {
+        return Some(d["id"].as_str().map(str::to_string));
     }
-    name != "emit_ui_card"
+    (name != "emit_ui_card"
         && crate::ui_cards::list_cards_for_thread(&cfg.data_dir, thread).iter().any(|c| {
             matches!(&c.card, crate::contracts::UiCard::QuickChoiceCard { id, selected_id: None, .. } if !id.starts_with(crate::ui_cards::UNDO_DELETE_PREFIX))
                 && records::now_millis().saturating_sub(c.updated_ms) < 120_000
-        })
+        }))
+    .then_some(None)
 }

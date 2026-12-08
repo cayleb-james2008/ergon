@@ -4745,7 +4745,7 @@ fn run_loop(
                 ui_cards: ui_cards_acc.clone(),
             });
         }
-        if tool == "request_checkpoint" && ok {
+        if tool == "request_checkpoint" && ok && !result_text.starts_with(tools::ALREADY_WAITING) {
             let cp_pause = tools::parse_checkpoint_tool_args(cfg, &args)?;
             let mut snap_messages: Vec<Value> = messages
                 .iter()
