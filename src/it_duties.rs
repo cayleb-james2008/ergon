@@ -17,7 +17,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use crate::{phish, Config, PeopleState};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Mutex, RwLock};
+use std::sync::RwLock;
 
 const DAY_MS: u64 = 86_400_000;
 const UNUSED_ACCOUNT_DAYS: u64 = 90;
@@ -25,8 +25,6 @@ const NEVER_SIGNED_IN_DAYS: u64 = 14;
 const STALE_KEY_DAYS: u64 = 90;
 const REPEAT_QUIET_DAYS: u64 = 7;
 const MAX_ADMINS: usize = 3;
-
-static LOCK: Mutex<()> = Mutex::new(());
 
 pub struct Ctx<'a> {
     pub root: &'a Config,
@@ -43,7 +41,7 @@ pub fn state(root: &Config) -> Value {
 }
 
 fn update_state(root: &Config, f: impl FnOnce(&mut Value)) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(path(root));
     let mut st = state(root);
     f(&mut st);
     if let Ok(bytes) = serde_json::to_vec_pretty(&st) {

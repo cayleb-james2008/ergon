@@ -124,12 +124,26 @@ function firstSentence(text: string): string {
   return out.trim();
 }
 
+/** A finished change ("Done." then one tick line per step) says how many steps in one line; the ticks are one tap away. */
+function stepsHead(text: string): string {
+  const lines = text.split("\n");
+  const ticks = lines.filter((l) => l.startsWith("✓")).length;
+  return ticks >= 2 && /^Done[.,]/.test(lines[0] ?? "") ? `${lines[0]} ${ticks} steps finished.` : "";
+}
+
 /** An answer that has a summary card keeps its first sentence up front; the rest is one tap away, never cut. */
-function FoldedAnswer({ text, folded }: { text: string; folded: boolean }) {
+function FoldedAnswer({ raw, folded }: { raw: string; folded: boolean }) {
   const [more, setMore] = useState(false);
+  // Where the facts came from is a quiet chip, not a closing line of the answer.
+  const cut = raw.lastIndexOf("\n\nFrom: ");
+  const source = cut >= 0 && !raw.slice(cut + 8).includes("\n") ? raw.slice(cut + 8) : "";
+  const text = source ? raw.slice(0, cut) : raw;
+  const head = stepsHead(text);
+  folded = folded || head !== "";
   // The browser's own sentence splitter knows "84 in." and "1." are not sentence ends.
-  const first = folded ? firstSentence(text) : "";
-  if (!folded || more || first.length === 0 || text.length - first.length < 40) return <Prose text={text} />;
+  const first = folded ? head || firstSentence(text) : "";
+  const chip = source ? <p className="mt-1.5"><span className="inline-block rounded-full border border-hairline bg-board px-2.5 py-0.5 text-xs text-ink-2">From: {source}</span></p> : null;
+  if (!folded || more || first.length === 0 || (!head && text.length - first.length < 40)) return <><Prose text={text} />{chip}</>;
   // The "check before relying on it" note is never tucked away.
   const note = text.split("\n\n").find((p) => p.startsWith("Not found in any record I read"));
   return (
@@ -137,6 +151,7 @@ function FoldedAnswer({ text, folded }: { text: string; folded: boolean }) {
       <Prose text={first} />
       {note && <Prose text={note} />}
       <button type="button" onClick={() => setMore(true)} className="focus-ring mt-1 rounded text-sm text-ink-2 underline underline-offset-2 hover:text-ink">More detail</button>
+      {chip}
     </>
   );
 }
@@ -570,7 +585,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer text={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
+                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer raw={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
                       </div>
                     )}
 
