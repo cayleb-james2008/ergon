@@ -76,6 +76,7 @@ fn sign_in(cfg: &Config, plugin: &str) {
     for (id, field, value) in KEYS.iter().filter(|k| k.0 == plugin) {
         secret_store::set_secret(&cfg.data_dir, &format!("plugin:{id}:{field}"), value).unwrap();
     }
+    ergon_rs::app_connect::bind_to_address(&cfg.data_dir, plugin);
 }
 
 fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -193,6 +194,7 @@ fn a_dead_address_never_shows_the_key_it_was_called_with() {
     connect(&cfg, &ctx, json!({"app": "Ghost", "docs": format!("{}/takeoff/docs", w.base)})).unwrap();
     connect(&cfg, &ctx, json!({"app": "Ghost", "spec": {"base_url": "http://127.0.0.1:9/v1", "auth": {"type": "query", "name": "api_key"}, "operations": [{"name": "list_things", "method": "GET", "path": "/things"}]}})).unwrap();
     secret_store::set_secret(&cfg.data_dir, "plugin:app-ghost:api_key", "ghost-secret-key-99").unwrap();
+    ergon_rs::app_connect::bind_to_address(&cfg.data_dir, "app-ghost");
     let err = run(&cfg, "app-ghost", "list_things", json!({})).unwrap_err();
     assert!(!err.contains("ghost-secret-key-99") && !err.contains("ghost-secret-key"), "{err}");
 }
@@ -204,6 +206,7 @@ fn a_key_the_app_refuses_is_dropped_and_the_person_is_asked_again() {
     let _policy = tripwire::ScopedLocalPolicy::new(&w.root, Some(true), Some(true));
     connect(&cfg, &ctx, json!({"app": "Parcelly", "docs": format!("{}/parcelly/openapi.json", w.base)})).unwrap();
     secret_store::set_secret(&cfg.data_dir, "plugin:app-parcelly:api_key", "not-the-right-key").unwrap();
+    ergon_rs::app_connect::bind_to_address(&cfg.data_dir, "app-parcelly");
     let err = run(&cfg, "app-parcelly", "get_orders", json!({})).unwrap_err();
     assert!(err.contains("not signed in") && !err.contains("not-the-right-key"), "{err}");
     // The wrong key is gone, so the sign-in button comes back, and the right key then works.
@@ -239,6 +242,14 @@ fn an_administrators_connection_is_the_companys_and_a_colleagues_stays_theirs() 
     assert!(mine.contains("for you only"), "{mine}");
     assert!(plugins::list_plugins_json(&lena.data_dir)["plugins"].as_array().unwrap().iter().any(|p| p["id"] == "app-dentline"));
     assert!(!plugins::list_plugins_json(&ray.data_dir)["plugins"].as_array().unwrap().iter().any(|p| p["id"] == "app-dentline"));
+
+    // A key follows its own address only: if the company's connection is made again at another address, nobody's key goes there.
+    let elsewhere = world("elsewhere");
+    connect(&ray, &ray_ctx, json!({"app": "Parcelly", "docs": format!("{}/parcelly/openapi.json", elsewhere.base)})).unwrap();
+    assert!(run(&lena, "app-parcelly", "get_orders", json!({})).unwrap_err().contains("not signed in"));
+    assert!(!mock_get(&elsewhere, "/__log").to_string().contains("parcelly-key-7f3a91"), "a saved key was sent to a new address");
+    sign_in(&lena, "app-parcelly");
+    assert!(run(&lena, "app-parcelly", "get_orders", json!({})).is_ok(), "typing the key again for the new address works");
 
     // Disconnecting is a plain request: not for someone else's connection, but an administrator can remove the company's.
     assert!(connect(&lena, &lena_ctx, json!({"app": "Parcelly", "forget": true})).unwrap_err().contains("someone else"));

@@ -140,8 +140,21 @@ fn vault_key(slug: &str, field: &str) -> String {
     format!("plugin:{PREFIX}{slug}:{field}")
 }
 
+/// A key is only good for the address it was typed for: if the connection later points somewhere else, it is not used there.
 fn secret(person_dir: &Path, slug: &str, field: &str) -> Option<String> {
+    let typed_for = secret_store::get_secret(person_dir, &vault_key(slug, "_address")).ok().flatten();
+    let now = lookup(person_dir, slug).ok().map(|(_, s)| host_of(s["base_url"].as_str().unwrap_or("")));
+    if typed_for.is_none() || typed_for != now {
+        return None;
+    }
     secret_store::get_secret(person_dir, &vault_key(slug, field)).ok().flatten().filter(|s| !s.trim().is_empty())
+}
+
+/// Called when the sign-in card saves a key: remembers which address it was typed for.
+pub fn bind_to_address(person_dir: &Path, plugin_id: &str) {
+    if let Ok((slug, s)) = lookup(person_dir, plugin_id) {
+        let _ = secret_store::set_secret(person_dir, &vault_key(&slug, "_address"), &host_of(s["base_url"].as_str().unwrap_or("")));
+    }
 }
 
 pub fn signed_in(person_dir: &Path, plugin_id: &str) -> bool {
@@ -441,7 +454,7 @@ pub fn connect(cfg: &Config, root: &Path, person_id: &str, args: &Value) -> Resu
             return Err(format!("'{app}' was connected by someone else; ask them or an administrator to disconnect it"));
         }
         std::fs::remove_file(&path).map_err(|e| format!("disconnect {app}: {e}"))?;
-        for (field, ..) in fields_for(&old["auth"]) {
+        for field in fields_for(&old["auth"]).iter().map(|f| f.0).chain(["_address"]) {
             let _ = secret_store::delete_secret(&cfg.data_dir, &vault_key(&slug, field));
         }
         return Ok(format!("Disconnected {}. Its saved keys on this account are gone; connect it again any time.", old["name"].as_str().unwrap_or(app)));
@@ -579,6 +592,9 @@ fn oauth_token(cfg: &Config, slug: &str, auth: &Value, fresh: bool) -> Result<St
 
 /// One call to the app, with this person's key. Whatever comes back has every key removed from it.
 fn send(cfg: &Config, slug: &str, spec: &Value, method: &str, url: &str, body: Option<&Value>) -> Result<Value, String> {
+    if !signed_in(&cfg.data_dir, slug) {
+        return Err(format!("{} is not signed in for {}: its key was typed for another address, or none was saved yet.", spec["name"].as_str().unwrap_or("The app"), host_of(spec["base_url"].as_str().unwrap_or(""))));
+    }
     let auth = &spec["auth"];
     let kind = auth["type"].as_str().unwrap_or("none");
     let mut secrets: Vec<String> = fields_for(auth).iter().filter_map(|(f, ..)| secret(&cfg.data_dir, slug, f)).collect();
@@ -788,7 +804,7 @@ fn forget_refused_key(cfg: &Config, slug: &str, spec: &Value, err: String) -> St
     if spec["auth"]["type"] == "none" || !(err.contains("HTTP 401") || oauth && err.starts_with("sign-in: HTTP 4")) {
         return err;
     }
-    for (field, ..) in fields_for(&spec["auth"]) {
+    for field in fields_for(&spec["auth"]).iter().map(|f| f.0).chain(["_address"]) {
         let _ = secret_store::delete_secret(&cfg.data_dir, &vault_key(slug, field));
     }
     format!("{} is not signed in: it did not accept the key, so the key was removed ({}). Your person now sees a new sign-in button in this chat: say in one sentence that this part waits for it, and do not try again before they have used it.", spec["name"].as_str().unwrap_or("The app"), crate::truncate(&err, 160))
