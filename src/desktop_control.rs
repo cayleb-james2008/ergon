@@ -1162,14 +1162,15 @@ fn same_step(asked: &Value, method: &str, args: &Value) -> bool {
 
 /// A no stands for the rest of that conversation: the step is not run and not asked again.
 /// `question` is what the computer would ask now, once it has said it needs a yes.
+/// Element ids are renumbered on every read, so those steps are matched by the question only.
 pub fn was_refused(decisions: &[Value], thread: &str, method: &str, args: &Value, question: Option<&str>) -> bool {
     // A no to clicking by sight in a window covers whatever would be clicked first.
     let about = |q: &str| q.split(", starting with").next().unwrap_or(q).to_string();
-    decisions.iter().any(|d| {
+    !thread.is_empty() && decisions.iter().any(|d| {
         d["kind"] == "pc_work"
             && d["status"] == "denied"
             && d["thread_id"] == thread
-            && (same_step(&d["payload"], method, args) || question.is_some_and(|q| d["summary"].as_str().is_some_and(|s| about(s) == about(q))))
+            && ((d["payload"]["element"].is_null() && same_step(&d["payload"], method, args)) || question.is_some_and(|q| d["summary"].as_str().is_some_and(|s| about(s) == about(q))))
     })
 }
 
@@ -1179,7 +1180,8 @@ pub fn already_done(decisions: &[Value], thread: &str, method: &str, args: &Valu
     static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let now = crate::records::now_millis();
     let found = decisions.iter().find(|d| {
-        d["kind"] == "pc_work"
+        !thread.is_empty()
+            && d["kind"] == "pc_work"
             && d["status"] == "approved"
             && d["thread_id"] == thread
             && d["resolved_ts"].as_u64().is_some_and(|t| now.saturating_sub(t.into()) < 600_000)
@@ -1728,6 +1730,14 @@ mod answer_tests {
         assert!(!was_refused(&no, "t", "ui.click", &tries(120, 148, "Count"), None));
         assert!(!was_refused(&no, "other", "ui.click", &tries(320, 148, "Send report"), None));
         assert!(was_refused(&no, "t", "ui.click", &json!({"element": "e9"}), Some("Press \"Send report\" in Counter?")));
+    }
+
+    #[test]
+    fn a_no_to_one_control_does_not_block_whatever_gets_its_id_next() {
+        let no = answered("denied", json!({"action": "ui.click", "window": "1", "element": "e2"}));
+        let next = json!({"window": "1", "element": "e2"});
+        assert!(!was_refused(&no, "t", "ui.click", &next, None));
+        assert!(!was_refused(&no, "t", "ui.click", &next, Some("Press \"Delete\" in Counter?")));
     }
 
     #[test]
