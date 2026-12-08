@@ -922,8 +922,17 @@ fn swap(exe: &Path, staged: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A throwaway copy run only to try a version (`update_replay`). The running build is started on one from its own file,
+/// so it must not tidy, guard or swap anything beside that file: the staged version is waiting there.
+fn is_replay_copy() -> bool {
+    std::env::var("ERGON_REPLAY_COPY").as_deref() == Ok("1")
+}
+
 /// Removes files a previous update left next to the executable.
 fn cleanup_leftovers(exe: &Path) {
+    if is_replay_copy() {
+        return;
+    }
     let _ = std::fs::remove_file(exe.with_extension("old"));
     let _ = std::fs::remove_file(beside(exe, "new"));
     let _ = std::fs::remove_file(beside(exe, "prev.new"));
@@ -1146,6 +1155,9 @@ static TRIAL: std::sync::OnceLock<TrialRun> = std::sync::OnceLock::new();
 /// place of this one if the new version has already failed once, and watches a
 /// version that is on trial.
 pub fn guard_start(exe: &Path, running: &str, args: &[String]) {
+    if is_replay_copy() {
+        return;
+    }
     match boot_guard(exe, running) {
         Boot::Normal => {}
         Boot::WentBack(from) => {

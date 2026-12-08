@@ -265,6 +265,8 @@ fn totals_model(mode: u8) -> (u16, Arc<AtomicU8>) {
                 let total = if bad { wrong } else { good };
                 let reply = if users.last().is_some_and(|u| u.starts_with("Tool result")) {
                     json!({"done": true, "summary": format!("Saved {name}.csv. {name} owes ${total}.")})
+                } else if task.contains("Update Ergon") {
+                    json!({"tool": "request_it_change", "args": {"kind": "update"}})
                 } else {
                     json!({"tool": "write_file", "args": {"path": format!("{name}.csv"), "content": format!("total,{total}\n")}})
                 };
@@ -394,6 +396,26 @@ fn an_admin_can_just_ask_to_update_ergon_and_the_new_version_is_tried_before_it_
     assert!(wait_for(120, || std::fs::read(b.dir.join("ergon")).unwrap() != original), "never installed:\n{}", b.log());
     let (_, page) = call_as(b.port, "GET", "/api/update", "{}", Some(&admin));
     assert_eq!(page["tried"].as_str(), Some("Tried on 5 of your recent tasks: none got worse."), "4 recent tasks and the kept mistake: {page}");
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_dir_all(&b.dir);
+}
+
+#[test]
+fn asking_for_the_update_in_a_chat_is_answered_in_that_chat_when_the_try_is_over() {
+    let real = real_build();
+    let (b, _box, admin, _) = box_with_history("chatask", &real, "", vec![]);
+    let original = std::fs::read(b.dir.join("ergon")).unwrap();
+    let (st, said) = call_as(b.port, "POST", "/api/chat", &json!({"thread_id": "main", "message": "Please Update Ergon"}).to_string(), Some(&admin));
+    assert_eq!(st, 200, "{said}");
+    let (_, all) = call_as(b.port, "GET", "/api/decisions", "{}", Some(&admin));
+    let card = all["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "it_change" && d["status"] == "pending").unwrap_or_else(|| panic!("no card was asked: {said}\n{all}")).clone();
+    let (st, approved) = call_as(b.port, "POST", &format!("/api/decisions/{}/approve", card["id"].as_str().unwrap()), "{}", Some(&admin));
+    assert_eq!(st, 200, "{approved}");
+    // The try takes a few minutes in real life; the person who asked hears how it went right where they asked.
+    let told = |text: &str| call_as(b.port, "GET", "/api/threads/main", "{}", Some(&admin)).1.to_string().contains(text);
+    assert!(wait_for(120, || told("tried version 99.0.0 on a copy of your recent work and none of it got worse")), "no answer in the chat:\n{}", b.log());
+    // The asked-for task is one the running build is started on a copy for; that must not remove the staged file.
+    assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "installed");
     let _ = std::fs::remove_file(&real);
     let _ = std::fs::remove_dir_all(&b.dir);
 }

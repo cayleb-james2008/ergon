@@ -42,6 +42,8 @@ pub struct Ctx<'a> {
     pub library: &'a Library,
     /// The box's own updater, where there is one (approving an update needs it; asking does not).
     pub updater: Option<std::sync::Arc<crate::update::Updater>>,
+    /// Says something in the chat where this was asked, for work that finishes later. None when it was not asked in a chat.
+    pub tell: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 struct Step {
@@ -561,12 +563,20 @@ fn apply_update(ctx: &Ctx, plan: &Plan, entry: Value) -> Result<String, String> 
     }
     // The try takes minutes: it runs on its own, and Box Health shows it and then what became of it.
     let version = snap["latest"].as_str().unwrap_or("the newest version").to_string();
+    let tell = ctx.tell.clone();
     std::thread::spawn(move || {
-        if let Err(e) = updater.apply_authorized() {
-            crate::logging::info("ergon::update", &format!("update did not install: {e}"));
+        let held = |u: &crate::update::Updater| u.snapshot()["held"]["line"].is_string();
+        let said = match updater.apply_authorized() {
+            Ok(v) => format!("I tried version {v} on a copy of your recent work and none of it got worse, so it is installed. It starts the next time Ergon restarts."),
+            Err(e) if held(&updater) => format!("{e} Say \"install the held update anyway\" if you want it regardless."),
+            Err(e) => format!("Ergon was not updated: {e}"),
+        };
+        crate::logging::info("ergon::update", &said);
+        if let Some(tell) = tell {
+            tell(said);
         }
     });
-    step("try", Ok(format!("Trying version {version} on a copy of your recent tasks. Box Health shows how it goes: installed, or held back with the reason")))
+    step("try", Ok(format!("Trying version {version} on a copy of your recent tasks. It takes a few minutes; I will say here how it went, installed or held back with the reason")))
 }
 
 /// Parks one change for approval in the asking administrator's own list.
