@@ -9,6 +9,7 @@ import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
 import { SkyArt } from "@/views/SkyArt";
+import { useSkyline } from "@/lib/skyline";
 import { workTitle } from "@/lib/words";
 import { flatTables } from "@/lib/flat";
 import { scrubUserText, type SwarmSummary } from "@/lib/v050";
@@ -224,6 +225,7 @@ export function Today({
     await load();
   };
 
+  const [showSky] = useSkyline();
   const data = brief ?? EMPTY;
   // The morning brief and meeting notes are news, not questions: they never count as waiting on you.
   const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep";
@@ -279,7 +281,7 @@ export function Today({
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-8">
         <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-6">
           <header>
-            <SkyArt />
+            {showSky && <SkyArt />}
             <h1 className="text-title font-medium text-ink">
               {greeting}
               {personName === "You" ? "" : `, ${personName.split(" ")[0]}`}

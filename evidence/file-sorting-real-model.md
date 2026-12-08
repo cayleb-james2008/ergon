@@ -1,6 +1,6 @@
 # Company files sort themselves: real model and real screens
 
-Made-up company ("Oakline" style data), real server, real standing duty, real model through OpenCode Go (DeepSeek V4.1 Flash). Nothing here is RHL data.
+Made-up company ("Oakline" style data), real server, real standing duty, real model through OpenCode Go (DeepSeek V4.1 Flash). Nothing here is real company data.
 
 ## What was run
 
