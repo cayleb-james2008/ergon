@@ -18,6 +18,8 @@ const MAX_KEPT: u64 = 16 * 1024 * 1024;
 /// shortcut: one folder walk, no watcher; fine for a job folder, upgrade if a space holds tens of thousands of files.
 const MAX_FILES: usize = 5000;
 const MAX_SHOWN_TEXT: usize = 200_000;
+/// Word and Excel files are zipped, so the file is bigger than the words in it.
+const MAX_SHOWN_OFFICE: usize = 5_000_000;
 
 /// One agent's run inside a space.
 pub struct ActiveRun {
@@ -32,6 +34,8 @@ pub struct ActiveRun {
     start: BTreeMap<String, String>,
     reads: Mutex<HashMap<String, Option<String>>>,
     touched: Mutex<HashSet<String>>,
+    /// Files this run wrote only to make a Word or PDF from: they go when the run ends.
+    helpers: Mutex<HashSet<String>>,
     sdir: PathBuf,
     /// The last few things the agent did, newest last: tool, the file it names, when it began, and whether it is over.
     /// The newest is what it is doing this moment, for everyone watching the space.
@@ -129,6 +133,7 @@ impl RunGuard {
             start,
             reads: Mutex::new(HashMap::new()),
             touched: Mutex::new(HashSet::new()),
+            helpers: Mutex::new(HashSet::new()),
             sdir: sdir.to_path_buf(),
             doing: Mutex::new(Vec::new()),
             task: Mutex::new(String::new()),
@@ -143,6 +148,12 @@ impl RunGuard {
 impl Drop for RunGuard {
     fn drop(&mut self) {
         CURRENT.with(|c| *c.borrow_mut() = None);
+        // The Markdown a Word or PDF was made from is a stand-in the agent wrote for itself: it is not left in the shared folder.
+        for rel in self.0.helpers.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+            if safe_rel(rel).is_ok() && !self.0.start.contains_key(rel) {
+                let _ = std::fs::remove_file(self.0.folder.join(rel));
+            }
+        }
         let _ = sweep(&self.0.sdir, &self.0.folder, Some(&*self.0));
         ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).retain(|r| !Arc::ptr_eq(r, &self.0));
         crate::space_events::touch_dir(&self.0.sdir, "run", &[]);
@@ -430,6 +441,23 @@ pub fn kept(sdir: &Path, sha: &str) -> Option<Vec<u8>> {
     std::fs::read(blob(sdir, sha)).ok()
 }
 
+/// A Word or PDF was just made from `rel`. When this run wrote that file itself (it was not in the folder before) and the
+/// person did not ask for it, it was only a stand-in and goes when the run ends, so the shared folder holds the document and
+/// not the notes behind it. True when it will go.
+pub fn note_helper(rel: &str) -> bool {
+    CURRENT.with(|c| {
+        let Some(run) = c.borrow().as_ref().filter(|r| !r.start.contains_key(rel)).cloned() else { return false };
+        // A file the person asked for by name or in its own format (Markdown, text, CSV, a copy to keep) is theirs to keep: when
+        // in doubt nothing is removed.
+        let ask = run.task.lock().unwrap_or_else(|p| p.into_inner()).to_lowercase();
+        if [rel.to_lowercase().as_str(), ".md", "markdown", "text", "txt", "csv", "plain", "keep", "both", "twice", "copy"].iter().any(|w| ask.contains(w)) || ask.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with("edit")) {
+            return false;
+        }
+        run.helpers.lock().unwrap_or_else(|p| p.into_inner()).insert(rel.to_string());
+        true
+    })
+}
+
 /// The folder (`<root>/spaces/<id>`) of the space the agent on this thread is working in.
 pub fn current_dir() -> Option<PathBuf> {
     CURRENT.with(|c| c.borrow().as_ref().map(|r| r.sdir.clone()))
@@ -450,8 +478,35 @@ pub fn before_latest(sdir: &Path, folder: &Path, rel: &str) -> Result<Option<Str
     };
     Ok(match from {
         None => Some(String::new()),
-        Some(sha) => std::fs::read(blob(sdir, &sha)).ok().and_then(|b| String::from_utf8(b).ok()),
+        Some(sha) => std::fs::read(blob(sdir, &sha)).ok().and_then(|b| words_of(rel, &b)),
     })
+}
+
+/// A file's words as the screen draws them: plain text as is, a Word document as markdown, an Excel workbook as its first
+/// sheet in comma separated rows. None for anything else (a picture, a PDF) or a file that cannot be read.
+pub fn words_of(rel: &str, bytes: &[u8]) -> Option<String> {
+    use crate::docs;
+    match rel.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
+        Some("docx") if bytes.len() <= MAX_SHOWN_OFFICE => docs::docx_to_markdown(bytes).ok(),
+        Some("xlsx") if bytes.len() <= MAX_SHOWN_OFFICE => docs::xlsx_sheets(bytes).ok()?.into_iter().next().map(|s| docs::rows_to_csv(&s.rows)),
+        Some("docx" | "xlsx") => None,
+        _ if bytes.len() <= MAX_SHOWN_TEXT => String::from_utf8(bytes.to_vec()).ok(),
+        _ => None,
+    }
+}
+
+fn words_at(sdir: &Path, rel: &str, sha: Option<&str>) -> Value {
+    sha.and_then(|sha| std::fs::read(blob(sdir, sha)).ok()).and_then(|b| words_of(rel, &b)).map_or(Value::Null, |t| json!(t))
+}
+
+/// The bytes of a file as one recorded change left it (`before`: as it was before the change); None when not kept.
+pub fn change_bytes(sdir: &Path, rel: &str, id: &str, before: bool) -> Option<Vec<u8>> {
+    let all = changes(sdir);
+    let c = all.iter().find(|c| c["id"] == id && c["path"] == rel)?;
+    if (before && c["op"] == "create") || (!before && c["op"] == "delete") {
+        return None;
+    }
+    std::fs::read(blob(sdir, c[if before { "before" } else { "after" }].as_str()?)).ok()
 }
 
 /// What one recorded change did to its file: the words before and after. A file the change made has no words before (empty),
@@ -459,8 +514,8 @@ pub fn before_latest(sdir: &Path, folder: &Path, rel: &str) -> Result<Option<Str
 pub fn change_texts(sdir: &Path, rel: &str, id: &str) -> Option<(Value, Value)> {
     let all = changes(sdir);
     let c = all.iter().find(|c| c["id"] == id && c["path"] == rel)?;
-    let before = if c["op"] == "create" { json!("") } else { text_of(sdir, c["before"].as_str()) };
-    let after = if c["op"] == "delete" { json!("") } else { text_of(sdir, c["after"].as_str()) };
+    let before = if c["op"] == "create" { json!("") } else { words_at(sdir, rel, c["before"].as_str()) };
+    let after = if c["op"] == "delete" { json!("") } else { words_at(sdir, rel, c["after"].as_str()) };
     Some((before, after))
 }
 
@@ -471,7 +526,7 @@ pub fn text_at_start(sdir: &Path, rel: &str) -> Option<String> {
     if first["op"] == "create" {
         return Some(String::new());
     }
-    text_of(sdir, first["before"].as_str()).as_str().map(str::to_string)
+    words_at(sdir, rel, first["before"].as_str()).as_str().map(str::to_string)
 }
 
 /// Called after a write went through.
@@ -479,6 +534,8 @@ pub fn wrote(full: &Path, bytes: &[u8]) {
     CURRENT.with(|c| {
         if let Some(run) = c.borrow().as_ref() {
             if let Some(rel) = rel_in(run, full) {
+                // Written again after the export: it is the agent's deliverable now, not a stand-in.
+                run.helpers.lock().unwrap_or_else(|p| p.into_inner()).remove(&rel);
                 run.reads.lock().unwrap_or_else(|p| p.into_inner()).insert(rel.clone(), Some(sha256_hex(bytes)));
                 run.touched.lock().unwrap_or_else(|p| p.into_inner()).insert(rel);
             }

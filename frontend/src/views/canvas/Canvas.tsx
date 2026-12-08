@@ -43,14 +43,13 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
   const { space, members, files, changes } = st;
   const [view, setView] = useState<View>("latest");
   const [lines, setLines] = useState(false);
+  const [side, setSide] = useState<"after" | "before">("after");
   const [shown, setShown] = useState<Shown | null | undefined>(undefined);
   const page = useRef<HTMLDivElement>(null);
   const loaded = useRef("");
   const now = st.now_ms ?? Date.now();
 
   const exists = (p: string) => files.some((f) => f.path === p);
-  // Following the work never lands on a file that cannot be shown here (a drawing, a huge sheet).
-  const canShow = (p: string) => files.some((f) => f.path === p && showable(p, f.size));
   const agents = members.filter((m) => m.working);
   const steps = (m: SpaceMember) => {
     const d = m.doing;
@@ -58,10 +57,10 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
   };
   const busyOn = agents
     .flatMap(steps)
-    .filter((s) => canShow(s.path) && (s.live || now - s.since < RECENT_MS))
+    .filter((s) => exists(s.path) && (s.live || now - s.since < RECENT_MS))
     .sort((a, b) => Number(WRITES.has(b.tool)) - Number(WRITES.has(a.tool)) || b.since - a.since)[0]?.path;
-  const lastTouched = changes.find((c) => c.op !== "revert" && !c.undone_by && canShow(c.path))?.path;
-  const focus = pinned && exists(pinned) ? pinned : busyOn ?? lastTouched ?? (files.find((f) => canShow(f.path)) ?? files[0])?.path ?? "";
+  const lastTouched = changes.find((c) => c.op !== "revert" && !c.undone_by && exists(c.path))?.path;
+  const focus = pinned && exists(pinned) ? pinned : busyOn ?? lastTouched ?? (files.find((f) => showable(f.path, f.size)) ?? files[0])?.path ?? "";
   const following = !pinned || !exists(pinned);
   const entry = files.find((f) => f.path === focus);
   const kind = kindOf(focus);
@@ -71,6 +70,7 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
   const shownChange = version ?? last;
   const url = `/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`;
   const words = !!entry && kind !== "picture" && showable(focus, entry.size);
+  const compare = kind === "picture" && view !== "final" && shownChange && shownChange.op !== "create" && shownChange.op !== "delete" ? shownChange : undefined;
 
   const here = agents.filter((m) => steps(m).some((s) => s.path === focus));
   const sentence = (m: SpaceMember) => {
@@ -91,7 +91,7 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
         text = typeof v?.after === "string" ? v.after : "";
         base = version.op !== "create" && typeof v?.before === "string" ? v.before : null;
       } else {
-        const t = await fetch(url, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+        const t = await fetch(`${url}&words=1`, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
         if (t === null || t.includes("\u0000")) return void (!stop && (setShown(null), (loaded.current = key)));
         text = t;
         // The server says what the file was before its newest change, or before the first one, so the marks survive a reload.
@@ -116,6 +116,8 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
     if (box && mark) box.scrollTop += mark.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
   }, [shown, lines]);
 
+  useEffect(() => setSide("after"), [focus, picked]);
+
   const outline = useMemo(() => (kind === "doc" && shown ? headingsOf(shown.text) : []), [kind, shown]);
   const jump = (title: string) => {
     const hit = [...(page.current?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6,[role=heading]") ?? [])].find((h) => h.textContent?.includes(title));
@@ -124,7 +126,11 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
 
   const body = (() => {
     if (!entry) return null;
-    if (kind === "picture") return <Picture src={`${url}&view=1&v=${stamp}`} name={focus} />;
+    if (kind === "picture") {
+      const old = compare && side === "before";
+      const src = version || old ? `${url}&view=1&change=${(compare ?? version)!.id}${old ? "&side=before" : ""}` : `${url}&view=1&v=${stamp}`;
+      return <Picture src={src} name={focus} />;
+    }
     if (!words || shown === null) return <Elsewhere path={focus} size={kb(entry.size)} href={url} computer={space.computer?.name} />;
     if (shown === undefined) return <p className="text-sm text-ink-2" role="status">Opening…</p>;
     if (kind === "sheet") return <SheetGrid text={shown.text} base={shown.base} path={focus} />;
@@ -170,6 +176,13 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
                     </>
                   )}
                 </Tool>
+              )}
+              {compare && (
+                <div role="group" aria-label="Which picture" className="flex h-8 items-center rounded-lg border border-hairline p-0.5 text-sm">
+                  {([["Before", "before"], ["After", "after"]] as const).map(([label, to]) => (
+                    <button key={to} type="button" aria-pressed={side === to} onClick={() => setSide(to)} className={cn("focus-ring h-full rounded-md px-2 text-ink-2 hover:text-ink", side === to && "bg-board font-medium text-ink")}>{label}</button>
+                  ))}
+                </div>
               )}
               {outline.length > 1 && (
                 <Tool label="Outline" Icon={ListTree} width="w-72">

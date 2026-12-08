@@ -17,6 +17,11 @@ Mistakes kept as tests: --cases FILE runs saved cases too (evals/regressions.jso
 GET /api/improve/mistakes returns), each judged by the box's own checks (POST /api/improve/check) on the reply plus
 everything the run wrote, and a case that asks for a readable reply also fails if any reply was unreadable on the way.
 --cases-only skips the six tasks above.
+
+Speed: --tasks speed runs five lookups and four quotes instead, and --interleave sets every build up first and
+takes the tasks in turns, so a busy key slows all of them alike; the summary then gives each kind's median time,
+model requests and cached share. One build can carry the settings (ERGON_LEAN_TOOLS=1, ERGON_BATCH_HINT=1,
+ERGON_REASONING_EFFORT=first) as --env LABEL KEY=VALUE.
 """
 import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
@@ -31,6 +36,24 @@ SEED = {
     "msa.md": "# Master Services Agreement\n## Termination\nEither party may end this agreement with 30 days written notice.\n"
               "## Payment\nInvoices are due in 30 days.\n## Confidentiality\nBoth parties keep shared information private.\n",
 }
+
+SPEED_SEED = {
+    "orders.csv": "job,item,qty,due,status\nRidgeway,oak desk,4,2026-12-14,ready\nHarbor,task chair,12,2026-12-15,open\nMaple School,student desk,22,2026-12-18,open\n",
+    "prices.csv": "item,unit_price\noak desk,612.00\ntask chair,189.50\nstudent desk,148.00\nwhiteboard,370.00\nbookshelf,245.00\nstackable chair,68.00\n"
+                  "conference table,1480.00\nfiling cabinet,212.00\n",
+    "customers.csv": "customer,contact,discount_pct\nRidgeway,Dana Pruitt,10\nHarbor,Lee Soto,0\nMaple School,Karen Doyle,5\n",
+    "order-1.csv": "item,qty\noak desk,4\ntask chair,10\nwhiteboard,2\n",
+}
+
+def _pricebook():
+    """A 240-row price book (about 11 KB: three read windows), and what two of its SKUs cost."""
+    price = lambda i: 20 + (i * 37) % 900 + 0.25 * (i % 4)
+    rows = [f"SKU-{1000 + i},{['chair', 'desk', 'table', 'shelf', 'lectern', 'cabinet'][i % 6]} model {i},{['seating', 'desks', 'tables', 'storage'][i % 4]},{price(i):.2f},{7 + i % 5}" for i in range(240)]
+    return "sku,item,category,unit_price,lead_days\n" + "\n".join(rows) + "\n", 6 * price(117) + 2 * price(203)
+
+
+PRICEBOOK, PRICEBOOK_QUOTE = _pricebook()
+SPEED_SEED["pricebook.csv"] = PRICEBOOK
 
 # (name, task, check(workspace_dir, reply) -> bool)
 TASKS = [
@@ -48,6 +71,29 @@ TASKS = [
      lambda w, r: "cedar" in r.lower() and "410.25" in r),
 ]
 
+# The speed set: asks answered from a file or two (lookups) and priced papers (quotes). Totals worked out by hand:
+# order-1 = 4 x 612 + 10 x 189.50 + 2 x 370 = 5083.00; Ridgeway = 4 x 612 less 10% = 2203.20; Maple = 22 x 148 less 5% = 3093.20.
+SPEED_TASKS = [t for t in TASKS if t[0] == "biggest invoice"] + [
+    ("open orders", "Which orders in orders.csv are still open, and which is due first?",
+     lambda w, r: "harbor" in r.lower() and ("maple" in r.lower() or "two" in r.lower())),
+    ("follow-up owner", "Who owns the invoice follow-up for order 1042, and when is it due?",
+     lambda w, r: "lena" in r.lower() and "11" in r),
+    ("notice period", "How many days written notice does either side need to end the MSA?",
+     lambda w, r: "30" in r),
+    ("chair price", "What is the unit price of a task chair in prices.csv?",
+     lambda w, r: "189.5" in r),
+    ("price an order", "Price order-1.csv from prices.csv: a line total for each item and a TOTAL row. Save it as quote-1.csv.",
+     lambda w, r: _has(w, "quote-1.csv", ["5083"])),
+    ("ridgeway quote", "Make a quote for the Ridgeway job from orders.csv and prices.csv, with their discount from customers.csv. Save it as quote-ridgeway.csv.",
+     lambda w, r: _has(w, "quote-ridgeway.csv", ["2203.2"])),
+    ("maple email", "Write the quote email to Karen at Maple School for their desk order, priced from prices.csv with their discount. Save it as quote-email-maple.md.",
+     lambda w, r: _has(w, "quote-email-maple.md", ["3093.2", "Karen"])),
+    ("big price book", "Quote 6 of SKU-1117 and 2 of SKU-1203 for Harbor from pricebook.csv. Save it as quote-harbor.csv with a TOTAL row.",
+     lambda w, r: _has(w, "quote-harbor.csv", [f"{PRICEBOOK_QUOTE:.2f}"])),
+]
+KIND = {"biggest invoice": "lookup", "open orders": "lookup", "follow-up owner": "lookup", "notice period": "lookup", "chair price": "lookup",
+        "price an order": "quote", "ridgeway quote": "quote", "maple email": "quote", "big price book": "quote"}
+
 
 def _read(w, name):
     try:
@@ -58,7 +104,7 @@ def _read(w, name):
 
 def _has(w, name, needles):
     text = _read(w, name)
-    return bool(text) and all(n in text for n in needles)
+    return bool(text) and all(n in text or n in text.replace(",", "") for n in needles)
 
 
 TROUBLE = {}
@@ -111,11 +157,11 @@ def trouble(data):
 
 
 def model_requests(data, since):
-    """The model requests the box logged after byte `since` of its log: (count, prompt tokens, cached, written, seconds)."""
+    """The model requests the box logged after byte `since` of its log: (count, prompt tokens, cached, written, seconds, rows)."""
     path = os.path.join(data, "logs", "ergon.log")
     text = open(path, "rb").read()[since:].decode(errors="replace") if os.path.exists(path) else ""
-    rows = re.findall(r"call ergon-\S+: (\d+) ms, (\d+) tokens in \((\d+) cached\), (\d+) out", text)
-    return len(rows), sum(int(r[1]) for r in rows), sum(int(r[2]) for r in rows), sum(int(r[3]) for r in rows), sum(int(r[0]) for r in rows) / 1000
+    rows = [[int(x) for x in r] for r in re.findall(r"call ergon-\S+: (\d+) ms, (\d+) tokens in \((\d+) cached\), (\d+) out", text)]
+    return len(rows), sum(r[1] for r in rows), sum(r[2] for r in rows), sum(r[3] for r in rows), sum(r[0] for r in rows) / 1000, rows
 
 
 def model_log(data, since, last=12):
@@ -217,7 +263,8 @@ def run_one(box, label, rep, name, task, check):
            "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
            "cached_tokens": sum(u.get("cached_tokens", 0) for u in usage),
            "completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
-           "requests": (req := model_requests(box.data, logged))[0], "model_secs": round(req[4], 1),
+           "requests": (req := model_requests(box.data, logged))[0], "model_secs": round(req[4], 1), "model_calls": req[5],
+           "trace": [m["content"].split("\n")[0][:60] for m in msgs if m.get("role") == "step"],
            "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps}
     print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
           f"{res['prompt_tokens']:>7} prompt tokens, {res['calls']} calls, {res['requests']} model requests, {res['model_secs']} s of model time", flush=True)
@@ -244,13 +291,18 @@ def run_one(box, label, rep, name, task, check):
     return res
 
 
+def tasks_and_seed(args):
+    return (SPEED_TASKS, {**SEED, **SPEED_SEED}) if args.tasks == "speed" else (TASKS, None)
+
+
 def run_build(label, binary, key, args):
     results, bad = [], [0, 0]
+    tasks, seed = tasks_and_seed(args)
     if not args.cases_only:  # the everyday tasks share one warmed-up company
-        box = Box(label, binary, key, args, warm=True)
+        box = Box(label, binary, key, args, warm=True, seed=seed)
         try:
             for rep in range(args.reps):
-                results += [run_one(box, label, rep, name, task, check) for name, task, check in TASKS]
+                results += [run_one(box, label, rep, name, task, check) for name, task, check in tasks]
         finally:
             box.close()
             bad = [bad[0] + box.trouble[0], bad[1] + box.trouble[1]]
@@ -268,6 +320,44 @@ def run_build(label, binary, key, args):
     return results
 
 
+def run_interleaved(builds, key, args):
+    """Every build gets its own warmed-up company first, then the tasks go round: each task on each build, one
+    after the other, the order turning every time. A key that is busy for ten minutes slows every build alike."""
+    tasks, seed = tasks_and_seed(args)
+    boxes = {label: Box(label, binary, key, args, warm=True, seed=seed) for label, binary in builds}
+    report = {label: [] for label in boxes}
+    try:
+        turn = 0
+        for rep in range(args.reps):
+            for name, task, check in tasks:
+                labels = list(boxes)
+                labels = labels[turn % len(labels):] + labels[:turn % len(labels)]
+                turn += 1
+                for label in labels:
+                    report[label].append(run_one(boxes[label], label, rep, name, task, check))
+    finally:
+        for label, box in boxes.items():
+            box.close()
+            TROUBLE[label] = tuple(box.trouble)
+    return report
+
+
+def speed_summary(report):
+    """Per build and kind of ask: passes, middle and slowest times, model requests, and how much of the prompt was cached."""
+    med = lambda xs: sorted(xs)[len(xs) // 2] if xs else 0
+    for label, rs in report.items():
+        for kind in ("lookup", "quote"):
+            mine = [r for r in rs if KIND.get(r["task"]) == kind]
+            if not mine:
+                continue
+            ms = [c[0] / 1000 for r in mine for c in r["model_calls"]]
+            tok = sum(r["prompt_tokens"] for r in mine)
+            print(f"{label:>8} {kind:<6} {sum(r['ok'] for r in mine):>2}/{len(mine):<2} passed  median {med([r['secs'] for r in mine]):5.1f} s  "
+                  f"slowest {max(r['secs'] for r in mine):5.1f} s  {sum(r['requests'] for r in mine) / len(mine):4.1f} requests  "
+                  f"{med(ms):4.1f} s per request  {tok // max(sum(r['requests'] for r in mine), 1):>5} prompt tokens each  "
+                  f"{100 * sum(r['cached_tokens'] for r in mine) // max(tok, 1)}% cached")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("builds", nargs="+", help="label=/path/to/ergon")
@@ -282,17 +372,22 @@ def main():
     ap.add_argument("--cases-strict", action="store_true",
                     help='exit 1 when a saved case fails every repeat: a fixed mistake is back (cases marked "open" are listed, not counted)')
     ap.add_argument("--min-pass", type=float, default=0, help="exit 1 when any build passes less than this share of its tasks")
+    ap.add_argument("--tasks", choices=["everyday", "speed"], default="everyday", help="speed: five lookups and four quotes")
+    ap.add_argument("--interleave", action="store_true", help="take the tasks in turns on every build (needs --tasks, not --cases)")
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--env", nargs=2, action="append", default=[], metavar=("LABEL", "KEY=VALUE"), help="a setting for one build only")
     args = ap.parse_args()
     key = open(os.path.expanduser(args.key_file)).read().strip()
     CASES.extend(c for c in (load_cases(args.cases) if args.cases else []) if not args.only or c["id"] in args.only.split(","))
-    report = {}
-    for b in args.builds:
-        label, binary = b.split("=", 1)
-        report[label] = run_build(label, binary, key, args)
+    builds = [b.split("=", 1) for b in args.builds]
+    if args.interleave:
+        report = run_interleaved(builds, key, args)
+    else:
+        report = {label: run_build(label, binary, key, args) for label, binary in builds}
     print()
+    if args.tasks == "speed":
+        speed_summary(report)
     for label, rs in report.items():
         n = len(rs)
         print(f"{label}: {sum(r['ok'] for r in rs)}/{n} passed, "
