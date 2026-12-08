@@ -134,6 +134,32 @@ pub fn measure(cfg: &Config, root: &Path, role: Role, spec: &Value, pick: &Value
 
 /// `measure`, leaving out every row that one of the `claimed` filter lists picks.
 pub fn measure_without(cfg: &Config, root: &Path, role: Role, spec: &Value, pick: &Value, claimed: &[Value]) -> Result<Measured, String> {
+    let (groups, skipped) = grouped(cfg, root, role, spec, pick, claimed)?;
+    let counted: usize = groups.values().map(|g| g.1).sum();
+    if counted == 0 {
+        return Err("no rows with a number match those filters".into());
+    }
+    let value = groups.values().map(|g| one(spec, g)).sum::<f64>() / groups.len() as f64;
+    Ok(Measured { value: (value * 100.0).round() / 100.0, rows: counted, skipped })
+}
+
+/// The number for each value of `spec`'s "per" column (each day, say), keyed the way `plain` writes it.
+/// Days with no matching row are absent, not zero.
+pub fn per_group(cfg: &Config, root: &Path, role: Role, spec: &Value, pick: &Value) -> Result<std::collections::BTreeMap<String, f64>, String> {
+    if spec["per"].as_str().is_none() {
+        return Err("a series needs \"per\", the column that splits it (a date)".into());
+    }
+    Ok(grouped(cfg, root, role, spec, pick, &[])?.0.iter().map(|(k, g)| (k.clone(), one(spec, g))).collect())
+}
+
+fn one(spec: &Value, (total, n): &(f64, usize)) -> f64 {
+    if spec["fn"].as_str().unwrap_or("avg") == "avg" { total / *n as f64 } else { *total }
+}
+
+type Groups = std::collections::BTreeMap<String, (f64, usize)>;
+
+/// Rows that pass, added up per value of "per": (total, rows) for each, and how many rows had no number.
+fn grouped(cfg: &Config, root: &Path, role: Role, spec: &Value, pick: &Value, claimed: &[Value]) -> Result<(Groups, usize), String> {
     let func = spec["fn"].as_str().unwrap_or("avg");
     if !["count", "sum", "avg"].contains(&func) {
         return Err(format!("measure \"fn\" is count, sum or avg, not '{func}'"));
@@ -145,7 +171,7 @@ pub fn measure_without(cfg: &Config, root: &Path, role: Role, spec: &Value, pick
     all.extend(filters(&columns, pick)?);
     let claimed = claimed.iter().map(|c| filters(&columns, c)).collect::<Result<Vec<_>, _>>()?;
 
-    let mut groups = std::collections::BTreeMap::<String, (f64, usize)>::new();
+    let mut groups = Groups::new();
     let mut skipped = 0;
     for row in &rows {
         let cell = |i: usize| row.get(i).map(String::as_str).unwrap_or("");
@@ -167,13 +193,7 @@ pub fn measure_without(cfg: &Config, root: &Path, role: Role, spec: &Value, pick
         g.0 += amount;
         g.1 += 1;
     }
-    let counted: usize = groups.values().map(|g| g.1).sum();
-    if counted == 0 {
-        return Err("no rows with a number match those filters".into());
-    }
-    let one = |(total, n): &(f64, usize)| if func == "avg" { total / *n as f64 } else { *total };
-    let value = groups.values().map(one).sum::<f64>() / groups.len() as f64;
-    Ok(Measured { value: (value * 100.0).round() / 100.0, rows: counted, skipped })
+    Ok((groups, skipped))
 }
 
 /// A number someone reported next to the data's own. Rounding is allowed; anything else is refused.

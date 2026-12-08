@@ -553,6 +553,8 @@ pub fn record_experiment_outcome(
         "winner" | "win" | "won" => "winner",
         "reverted" | "revert" | "lost" => "reverted",
         "running" => "running",
+        // A win that waits for the person's yes before it reaches the company playbook.
+        "proposed" => "proposed",
         _ => "draft",
     }
     .to_string();
@@ -1067,6 +1069,29 @@ pub fn prepare_batch(
     }
     let how = crate::measure::in_words(measure);
     Ok(Batch { id: batch_id, experiment_ids: ids, metric_before: base.value, baseline_rows: base.rows, ideas, goal, metric, how, budget_usd, thread: String::new() })
+}
+
+/// A live website change whose numbers are being watched. Kept private to its owner like any idea test; `site` says
+/// what to watch and how to put the page back (see `site.rs`).
+pub fn open_site_test(root_data_dir: &Path, title: &str, hypothesis: &str, metric: &str, before: f64, site: Value, person_id: &str) -> Result<GrowthExperiment, String> {
+    let exp = create_experiment(root_data_dir, "", title, hypothesis, "landing_page", vec!["Old page vs. new page".to_string()], Some(metric), Some(before), None, person_id)?;
+    edit_experiment(root_data_dir, &exp.id, |e| {
+        e.batch_id = Some(format!("site-{}", e.id));
+        e.measure = json!({ "site": site });
+        e.verdict = "running".to_string();
+    })?;
+    load_experiments(root_data_dir).into_iter().find(|e| e.id == exp.id).ok_or_else(|| "the test was not saved".to_string())
+}
+
+/// Change one experiment under the lock.
+pub fn edit_experiment(root_data_dir: &Path, id: &str, change: impl FnOnce(&mut GrowthExperiment)) -> Result<(), String> {
+    let _g = exp_lock();
+    let mut all = load_experiments(root_data_dir);
+    if let Some(e) = all.iter_mut().find(|e| e.id == id) {
+        change(e);
+        e.updated_ms = now_millis();
+    }
+    save_experiments(root_data_dir, &all)
 }
 
 /// Note which rows an idea's number came from.

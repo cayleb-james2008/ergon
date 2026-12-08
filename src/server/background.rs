@@ -1214,6 +1214,24 @@ pub(super) fn start_retention_thread(state: &Arc<AppState>) {
     });
 }
 
+/// Once an hour, website changes whose days are up are judged: a clearly worse one is put back, a clearly better one
+/// is offered for the company playbook.
+pub(super) fn start_site_tests_thread(state: &Arc<AppState>) {
+    let weak = Arc::downgrade(state);
+    let tick_ms = std::env::var("ERGON_SITE_TESTS_TICK_MS").ok().and_then(|s| s.trim().parse::<u64>().ok()).map_or(3_600_000, |ms| ms.clamp(250, 3_600_000));
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(tick_ms));
+        let Some(st) = weak.upgrade() else { break };
+        if shutdown_requested() {
+            break;
+        }
+        let closed = crate::site::check_due(&st.cfg, records::now_millis());
+        if closed > 0 {
+            eprintln!("ergon: judged {closed} measured website change(s)");
+        }
+    });
+}
+
 /// Every few minutes, ask the company sign-in provider whether the people signed in through it may still be in.
 /// Someone turned off or removed there loses their Ergon session at the next check. Does nothing without company sign-in.
 pub(super) fn start_sign_in_check_thread(state: &Arc<AppState>) {

@@ -1,0 +1,62 @@
+name: site-proof
+
+# Temporary: real-model proof that a website change is measured on real numbers. Removed in the last commit of its push.
+on:
+  push:
+    branches: [claude/project-thread-8fk1p8]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: site-proof
+  cancel-in-progress: false
+
+jobs:
+  site-proof:
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build Ergon
+        run: cargo build --locked --bin ergon
+      # The one AI key is shared: do not run beside the speed and red-team proofs (pushes 19 and 20).
+      - name: Wait for the other heavy proofs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 45); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=in_progress&per_page=100" --jq '[.workflow_runs[] | select(.name == "red-team" or .name == "speed-trial")] | length')
+            [ "$n" = 0 ] && break
+            echo "$n heavy proof(s) running; waiting a minute ($i)"; sleep 60
+          done
+      - name: Eight website changes on the real AI
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/site_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --out evidence/site | tee site-proof.txt || true
+          rm -f "$RUNNER_TEMP/model-key"
+          echo "===== site-proof.json ====="
+          cat evidence/site/site-proof.json
