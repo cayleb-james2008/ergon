@@ -244,6 +244,15 @@ pub fn listing(root: &Path, role: Role, person: &str, q: &str, category: &str) -
     json!({ "files": files, "tables": tables, "categories": crate::filing::CATEGORIES })
 }
 
+/// A file saved with a `category` goes straight under it, as the person's own pick (so Ergon never re-files it).
+fn under_asked_category(root: &Path, role: Role, person: &str, args: &Value, saved: Value) -> Result<String, String> {
+    let saved = match args["category"].as_str().filter(|c| !c.trim().is_empty()) {
+        Some(c) => categorize(root, role, person, saved["path"].as_str().unwrap_or(""), crate::filing::parse_choice(c)?)?,
+        None => saved,
+    };
+    Ok(json!({ "saved": saved }).to_string())
+}
+
 /// Agent tool `company_files`: list | read | write | save | get | delete | categorize.
 pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &Value) -> Result<String, String> {
     let path = args["path"].as_str().unwrap_or("");
@@ -263,7 +272,7 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
         }
         "write" => {
             let content = args["content"].as_str().ok_or("write needs args.content (use action \"save\" to file a workspace file)")?;
-            let saved = write(root, role, person, path, content.as_bytes(), args.get("roles")).map(|r| json!({ "saved": r }).to_string());
+            let saved = write(root, role, person, path, content.as_bytes(), args.get("roles")).and_then(|r| under_asked_category(root, role, person, args, r));
             crate::filing::kick(cfg, root);
             saved
         }
@@ -271,7 +280,7 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             let file = crate::tables::validate_workspace_rel_path(args["file"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
             let bytes = std::fs::read(cfg.workspace_dir.join(&file)).map_err(|_| format!("no workspace file \"{file}\""))?;
             let dest = if path.is_empty() { file.as_str() } else { path };
-            let saved = write(root, role, person, dest, &bytes, args.get("roles")).map(|r| json!({ "saved": r }).to_string());
+            let saved = write(root, role, person, dest, &bytes, args.get("roles")).and_then(|r| under_asked_category(root, role, person, args, r));
             crate::filing::kick(cfg, root);
             saved
         }

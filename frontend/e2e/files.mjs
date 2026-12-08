@@ -90,14 +90,16 @@ try {
     const now = await menu.locator("button", { hasText: "Invoices & payments" }).getByLabel("Current category").count();
     const rows = await menu.locator("button").count();
     const small = await menu.locator("button").evaluateAll((bs) => bs.filter((b) => b.getBoundingClientRect().height < 36).length);
+    const hidden = await menu.evaluate((m) => m.scrollHeight - m.clientHeight);
     await shot(p, "04-move-menu");
     await p.keyboard.press("Escape");
     await menu.waitFor({ state: "detached" });
-    return { pass: now === 1 && rows === 13 && small === 0, detail: `current mark ${now}, ${rows} lines, ${small} too short` };
+    return { pass: now === 1 && rows === 13 && small === 0 && hidden <= 1, detail: `current mark ${now}, ${rows} lines, ${small} too short, ${hidden}px hidden` };
   });
 
   await step("a long group shows twelve rows, 'Show all' opens the rest, and no group closes on its own", async () => {
     const names = Array.from({ length: 14 }, (_, i) => `invoice-20${String(i).padStart(2, "0")}.txt`);
+    names.push("Lakeside school district bleacher replacement phase 2 quote revision 7 FINAL approved.txt");
     await p.getByTestId("company-files-input").setInputFiles(names.map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(`${name}\nsample text`) })));
     await p.getByRole("button", { name: /^Show all/ }).waitFor({ timeout: 15000 });
     await p.waitForFunction(() => !document.body.innerText.includes("Just added"), null, { timeout: 15000 });
@@ -112,17 +114,37 @@ try {
     return { pass: before === 12 && after === 16 && open && label.includes("16"), detail: `${before} then ${after} rows, "${label}", all open ${open}` };
   });
 
+  await step("moving a file by keyboard leaves the keyboard on that file's move button", async () => {
+    await p.getByRole("button", { name: "Move scan-0007.txt to another category" }).focus();
+    await p.keyboard.press("Enter");
+    await p.locator("[data-radix-popper-content-wrapper]").waitFor();
+    await p.keyboard.press("ArrowDown");
+    await p.keyboard.press("Enter");
+    await p.waitForFunction(() => !document.body.innerText.includes("Just added"), null, { timeout: 8000 });
+    await p.waitForTimeout(600);
+    const on = await p.evaluate(() => document.activeElement?.getAttribute("data-move"));
+    const stillOther = await group("Other").count();
+    await moveTo(p, "scan-0007.txt", "Let Ergon decide");
+    await p.getByRole("heading", { name: "Other", exact: true }).waitFor({ timeout: 15000 });
+    return { pass: on === "scan-0007.txt" && stillOther === 0, detail: `focus on ${on}, still under Other ${stillOther}` };
+  });
+
   await step("search narrows across the groups, also by a category's name", async () => {
     const box = p.getByRole("searchbox", { name: "Search the library" });
     await box.fill("invoice");
+    await p.waitForFunction(() => document.querySelectorAll('[data-testid="company-files-group"]').length === 1, null, { timeout: 8000 }).catch(() => {});
     await p.getByRole("heading", { name: "Invoices & payments", exact: true }).waitFor({ timeout: 8000 });
     const n = await p.getByTestId("company-files-group").count();
     const falseEmpty = (await p.locator("body").innerText()).includes("Nothing matches");
     await box.fill("People");
+    await p.waitForFunction(() => document.querySelectorAll('[data-testid="company-files-group"]').length === 1, null, { timeout: 8000 }).catch(() => {});
     await p.getByRole("heading", { name: "People & HR", exact: true }).waitFor({ timeout: 8000 });
     const byCategory = await inGroup("People & HR", "employee-handbook.txt");
+    await box.fill("zzzzqq");
+    await p.getByText("Nothing matches").first().waitFor({ timeout: 8000 });
+    const boxes = (await p.getByText(/Nothing matches|No file matches/).count());
     await box.fill("");
-    return { pass: n === 1 && !falseEmpty && byCategory, detail: `${n} group(s), false empty ${falseEmpty}, by category ${byCategory}` };
+    return { pass: n === 1 && !falseEmpty && byCategory && boxes === 1, detail: `${n} group(s), false empty ${falseEmpty}, by category ${byCategory}, "nothing found" lines ${boxes}` };
   });
 
   await step("a phone shows the same groups, and the picker is reachable", async () => {
@@ -138,11 +160,19 @@ try {
     await ph.getByRole("tab", { name: "Files" }).click();
     await ph.getByRole("heading", { name: "Quotes & estimates", exact: true }).waitFor({ timeout: 8000 });
     await shot(ph, "02-phone");
+    const tail = await ph.getByText("FINAL approved.txt").first().boundingBox();
+    const ending = !!tail && tail.x + tail.width <= ph.viewportSize().width;
     const box = await ph.getByRole("button", { name: "Move Lakeside-bleacher-quote.txt to another category" }).boundingBox();
+    await ph.getByRole("button", { name: "Move Lakeside-bleacher-quote.txt to another category" }).click();
+    const menuBox = await ph.locator("[data-radix-popper-content-wrapper]").locator("button").last().boundingBox();
+    const view = ph.viewportSize();
+    await shot(ph, "02b-phone-menu");
+    await ph.keyboard.press("Escape");
     const m = await ph.evaluate(MEASURE);
     await pc.close();
     const fine = m.docOverflow <= 0 && m.smallTargets === 0 && m.lowContrast === 0 && m.unnamed.length === 0 && m.textClipped === 0;
-    return { pass: fine && !!box && box.width >= 40, detail: `picker ${Math.round(box?.width)}x${Math.round(box?.height)}; overflow ${m.docOverflow} small ${m.smallTargets} ${m.smallSample.join("|")} low ${m.lowContrast} ${m.lowSample.join("|")} unnamed ${m.unnamed.join("|")} clipped ${m.textClipped} ${m.clipSample.join("|")}` };
+    const reach = !!menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= view.height + 1;
+    return { pass: fine && !!box && box.width >= 40 && reach && ending, detail: `picker ${Math.round(box?.width)}x${Math.round(box?.height)}; "Let Ergon decide" on screen ${reach}; long name's ending visible ${ending}; overflow ${m.docOverflow} small ${m.smallTargets} ${m.smallSample.join("|")} low ${m.lowContrast} ${m.lowSample.join("|")} unnamed ${m.unnamed.join("|")} clipped ${m.textClipped} ${m.clipSample.join("|")}` };
   });
 
   await step("dark mode reads the same", async () => {

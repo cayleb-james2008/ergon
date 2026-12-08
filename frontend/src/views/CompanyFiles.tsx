@@ -40,6 +40,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
   const [categories, setCategories] = useState<string[]>([]);
   const [own, setQ] = useState("");
   const tries = useRef(0);
+  const keep = useRef<string | null>(null);
   const [wide, setWide] = useState<string[]>([]);
   const q = query ?? own;
   const pick = useRef<HTMLInputElement>(null);
@@ -59,6 +60,14 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
   useEffect(() => {
     if (files) onCount?.(files.length + tables.length);
   }, [files, tables, onCount]);
+
+  // A moved row lands in another group, so the keyboard would lose its place: put it back on that row's move button.
+  useEffect(() => {
+    if (!keep.current) return;
+    const at = [...document.querySelectorAll<HTMLElement>("[data-move]")].find((b) => b.dataset.move === keep.current);
+    keep.current = null;
+    at?.focus();
+  }, [files, tables]);
 
   // Ergon files new arrivals within seconds: look again until nothing waits (for about two minutes).
   const waiting = (files ?? []).some((f) => !f.category) || tables.some((t) => !t.category);
@@ -88,6 +97,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
     const r = await call("/api/company/files/category", { method: "POST", body: { ...to, category: pick === "auto" ? "" : pick } });
     if (r.ok) toast.success(pick === "auto" ? `${label} will be sorted again.` : `${label} is now under ${pick}.`);
     else toast.error(r.error || `Could not move ${label}.`);
+    keep.current = label;
     await load();
   };
 
@@ -125,7 +135,8 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a file" aria-label="Find a company file" />
       ) : null}
       {files && files.length + tables.length === 0 ? (
-        <Empty icon={FolderOpen} title={q ? "No file matches" : "No company files yet"} description="Price lists, templates and finished work that you or your agents save for everyone show up here, sorted by what they are." />
+        // Inside the Library its own search already says "nothing matches".
+        query !== undefined && q ? null : <Empty icon={FolderOpen} title={q ? "No file matches" : "No company files yet"} description="Price lists, templates and finished work that you or your agents save for everyone show up here, sorted by what they are." />
       ) : (
         <div className="flex flex-col gap-4" data-testid="company-files">
           {groups.map((g) => (
@@ -144,7 +155,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
                         row={
                           <span className="flex min-h-14 w-full flex-col justify-center rounded-lg px-4 py-2 text-left hover:bg-board">
                             <span className="flex items-center gap-2 text-ui font-medium text-ink">
-                              <span className="line-clamp-3 min-w-0 whitespace-normal break-words sm:line-clamp-none sm:truncate">{f.name}</span>
+                              <span className="min-w-0 whitespace-normal break-words sm:truncate">{f.name}</span>
                               {f.roles && f.roles.length > 0 && (
                                 <span className="inline-flex shrink-0 items-center gap-1 text-sm font-normal text-ink-2">
                                   <Lock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -172,7 +183,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
                     <span className="flex min-h-14 min-w-0 flex-1 flex-col justify-center px-4 py-2">
                       <span className="flex items-center gap-2 text-ui font-medium text-ink">
                         <Database className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
-                        <span className="line-clamp-3 min-w-0 whitespace-normal break-words sm:line-clamp-none sm:truncate">{t.source}</span>
+                        <span className="min-w-0 whitespace-normal break-words sm:truncate">{t.source}</span>
                       </span>
                       <span className="whitespace-normal break-words text-sm text-ink-2 sm:truncate">
                         Table in the company database · {t.rows.toLocaleString()} {t.rows === 1 ? "row" : "rows"}
@@ -203,16 +214,16 @@ function MoveTo({ label, now, categories, onPick }: { label: string; now?: strin
     setOpen(false);
     onPick(c);
   };
-  const row = "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-ui text-ink hover:bg-board focus-visible:bg-board focus-visible:outline-none";
+  const row = "flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-ui text-ink hover:bg-board focus-visible:bg-board focus-visible:outline-none";
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <Button variant="ghost" size="sm" aria-label={`Move ${label} to another category`} title="Move to another category">
+        <Button variant="ghost" size="sm" aria-label={`Move ${label} to another category`} title="Move to another category" data-move={label}>
           <FolderInput className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="end" sideOffset={4} collisionPadding={8} className="z-50 max-h-[min(24rem,var(--radix-popover-content-available-height))] w-64 overflow-y-auto rounded-xl border border-hairline bg-surface p-1 shadow-lg"
+        <Popover.Content align="end" sideOffset={4} collisionPadding={8} className="z-50 max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto rounded-xl border border-hairline bg-surface p-1 shadow-lg"
           onKeyDown={(e) => {
             if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
             const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
@@ -220,7 +231,7 @@ function MoveTo({ label, now, categories, onPick }: { label: string; now?: strin
             items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
             e.preventDefault();
           }}>
-          <p className="px-2.5 py-1.5 text-sm text-ink-2">Move to</p>
+          <p className="px-2.5 py-1 text-sm text-ink-2">Move to</p>
           {categories.map((c) => {
             const Icon = ICONS[c] ?? Folder;
             return (

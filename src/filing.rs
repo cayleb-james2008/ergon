@@ -124,7 +124,12 @@ fn ask(cfg: &Config, items: &[Item]) -> Answer {
          Reply with JSON only: {{\"categories\": [\"<category of item 1>\", \"<category of item 2>\", ...]}}, exactly one entry per item, in order.",
         CATEGORIES.join("; ")
     );
-    let Ok((reply, _)) = crate::call_model_with_usage(cfg, "ergon-filing", &[json!({"role": "system", "content": system}), json!({"role": "user", "content": list})]) else { return Answer::Down };
+    let reply = match crate::call_model_with_usage(cfg, "ergon-filing", &[json!({"role": "system", "content": system}), json!({"role": "user", "content": list})]) {
+        Ok((reply, _)) => reply,
+        // Reached, but it answered in sentences instead of the list.
+        Err(e) if e.starts_with(crate::llm::NOT_JSON) => return Answer::Garbled,
+        Err(_) => return Answer::Down,
+    };
     match reply["categories"].as_array().filter(|a| a.len() == items.len()) {
         Some(got) => Answer::Filed(got.iter().map(|c| c.as_str().and_then(pick)).collect()),
         None => Answer::Garbled,
@@ -136,6 +141,21 @@ fn ask(cfg: &Config, items: &[Item]) -> Answer {
 /// badly is filed by name too, and given up on after three tries. Returns how many items were filed.
 fn run(cfg: &Config, root: &Path) -> usize {
     let (mut seen, mut filed, mut down) = (HashSet::new(), 0, !cfg.model_configured());
+    if cfg.model_configured() {
+        // New arrivals get their place by name at once, so nothing waits under "Just added" while the model is busy;
+        // the model refines it right after.
+        let mut named = HashSet::new();
+        loop {
+            let items = pending(root, false, &named);
+            if items.is_empty() {
+                break;
+            }
+            for it in &items {
+                named.insert(format!("{}:{}", if it.table { "t" } else { "f" }, it.id));
+                put(root, it, by_name(&it.name), "rules");
+            }
+        }
+    }
     loop {
         let items = pending(root, cfg.model_configured(), &seen);
         if items.is_empty() {
@@ -150,13 +170,17 @@ fn run(cfg: &Config, root: &Path) -> usize {
                 Answer::Garbled => (by_name(&it.name), "garbled"),
                 Answer::Down => (by_name(&it.name), "rules"),
             };
-            if it.table {
-                let _ = import::set_category(root, &it.id, Some(cat), by);
-            } else {
-                shared_files::set_category(root, &it.id, cat, by);
-            }
+            put(root, it, cat, by);
             filed += 1;
         }
+    }
+}
+
+fn put(root: &Path, it: &Item, category: &str, by: &str) {
+    if it.table {
+        let _ = import::set_category(root, &it.id, Some(category), by);
+    } else {
+        shared_files::set_category(root, &it.id, category, by);
     }
 }
 

@@ -10,7 +10,8 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// A model that files by keyword, or is down (`"down"`), or answers with the wrong number of categories (`"garbled"`).
+/// A model that files by keyword, or is down (`"down"`), or answers with the wrong number of categories (`"garbled"`),
+/// or in plain sentences (`"prose"`), or takes two seconds to answer (`"slow"`).
 /// Returns its address, what it was sent and how many calls it got.
 fn clerk(mode: &str) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -38,8 +39,10 @@ fn clerk(mode: &str) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
             });
             let cats: Vec<&str> = items.iter().map(|t| if t.contains("quote") { "Quotes & estimates" } else if t.contains("payroll") { "people and hr" } else if t.contains("invoice") { "Invoices & payments" } else { "Reports & notes" }).collect();
             let cats = if mode == "garbled" { vec![] } else { cats };
+            if mode == "slow" { std::thread::sleep(std::time::Duration::from_secs(2)); }
+            let said = if mode == "prose" { "These all look like quotes to me!".to_string() } else { json!({"categories": cats}).to_string() };
             let out = if mode == "down" { "oops".to_string() } else {
-                json!({"choices": [{"message": {"role": "assistant", "content": json!({"categories": cats}).to_string()}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string()
+                json!({"choices": [{"message": {"role": "assistant", "content": said}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string()
             };
             let code = if mode == "down" { "500 Internal Server Error" } else { "200 OK" };
             let _ = (&st).write_all(format!("HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());
@@ -147,6 +150,31 @@ fn a_batch_the_model_answers_badly_is_filed_by_name_and_given_up_on_after_three_
 }
 
 #[test]
+fn an_answer_in_plain_sentences_counts_as_a_bad_answer_not_as_the_model_being_down() {
+    let (url, _, calls) = clerk("prose");
+    let (cfg, root) = env("prose", Some(&url));
+    shared_files::write(&root, Role::Admin, "ada", "invoice-1.txt", b"x", None).unwrap();
+    for run in 1..=5 {
+        filing::sweep(&cfg, &root);
+        assert_eq!(category_of(&root, Role::Admin, "invoice-1"), "Invoices & payments", "filed by name after run {run}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "asked three times, then left alone (not at every check, for ever)");
+}
+
+#[test]
+fn a_new_file_has_its_place_by_name_at_once_while_a_slow_model_still_thinks() {
+    let (url, _, _) = clerk("slow");
+    let (cfg, root) = env("slow", Some(&url));
+    shared_files::write(&root, Role::Admin, "ada", "Copy of Book1.txt", b"x", None).unwrap();
+    let (c2, r2) = (cfg.clone(), root.clone());
+    std::thread::spawn(move || filing::sweep(&c2, &r2)); // waits its turn behind other tests' runs, as a real run would
+    let wait_for_any = || (0..400).map(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); category_of(&root, Role::Admin, "Book1") }).find(|c| !c.is_null());
+    assert_eq!(wait_for_any().unwrap(), "Other", "the first place it gets is by name, not left under 'Just added' while the model is busy");
+    let later = (0..160).map(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); category_of(&root, Role::Admin, "Book1") }).find(|c| c == "Reports & notes");
+    assert!(later.is_some(), "then the model's answer replaces it");
+}
+
+#[test]
 fn imported_tables_are_filed_by_name_and_columns_and_keep_their_category() {
     let (url, seen, _) = clerk("ok");
     let (cfg, root) = env("tables", Some(&url));
@@ -185,4 +213,10 @@ fn the_agent_tool_lists_categories_and_files_on_request() {
     assert_eq!(ask(json!({"action": "list", "category": "contracts"})).unwrap()["files"][0]["path"], "price-list.txt");
     assert!(ask(json!({"action": "list", "category": "orders"})).unwrap()["files"].as_array().unwrap().is_empty());
     assert!(ask(json!({"action": "categorize", "path": "price-list.txt", "category": "Spaceships"})).is_err());
+    // Saved under the category the person named: that is their pick, and Ergon leaves it.
+    ask(json!({"action": "write", "path": "terms.txt", "content": "price list for 2026", "category": "contracts"})).unwrap();
+    assert_eq!(category_of(&root, Role::Admin, "terms"), "Contracts & legal");
+    filing::sweep(&cfg, &root);
+    assert_eq!(category_of(&root, Role::Admin, "terms"), "Contracts & legal");
+    assert!(ask(json!({"action": "write", "path": "x.txt", "content": "x", "category": "Spaceships"})).is_err());
 }
