@@ -311,13 +311,21 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             Ok(json!({"kind": "provider", "url": url, "requested_by": requester}))
         }
         "patch" => {
+            if !input["pause"].is_null() || !input["go"].is_null() || !input["pilots"].is_null() {
+                return Err("use kind 'rings' (not 'patch') to pause PC updates, set pilots, or go ahead with a stopped Ergon version".to_string());
+            }
             let people: Vec<(String, String)> = ctx.people.read().unwrap_or_else(|p| p.into_inner()).people.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
             let pcs = crate::pc_inventory::resolve(&ctx.root.data_dir, &text(input, "pc"), &people)?;
             let when = if text(input, "when") == "now" { "now" } else { "tonight" };
             Ok(json!({"kind": "patch", "pcs": pcs, "when": when, "requested_by": requester}))
         }
         "sign_in" => crate::company_sign_in::canonical(requester, input),
-        "update" => Ok(json!({"kind": "update", "requested_by": requester})),
+        "update" => {
+            if !input["pause"].is_null() || !input["go"].is_null() || !input["pilots"].is_null() || !input["pc"].is_null() {
+                return Err("use kind 'rings' (not 'update') to set pilots, pause PC updates, or go ahead with a stopped Ergon version on PCs".to_string());
+            }
+            Ok(json!({"kind": "update", "requested_by": requester}))
+        }
         "restore_backup" => {
             let want = flat(&text(input, "backup"), 120).to_ascii_lowercase();
             let undo = ["undo", "safety", "pre-restore"].iter().any(|w| want.contains(w));

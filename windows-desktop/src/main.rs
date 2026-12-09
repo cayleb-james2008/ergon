@@ -319,17 +319,19 @@ fn open_external_url(url: &str) {
 }
 
 fn run_node_agent_wrapper(extra_args: &[String]) -> i32 {
-    let cli = find_sibling_ergon_cli(false);
-    let mut cmd = Command::new(&cli);
-    cmd.arg("node-agent")
-        .args(extra_args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    apply_hidden_flags(&mut cmd);
-    match cmd.status() {
-        Ok(st) => st.code().unwrap_or(0),
-        Err(_) => 1,
+    loop {
+        let cli = find_sibling_ergon_cli(false);
+        let mut cmd = Command::new(&cli);
+        cmd.arg("node-agent")
+            .args(extra_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        apply_hidden_flags(&mut cmd);
+        match cmd.status() {
+            Ok(st) if st.code() == Some(0) => return 0,
+            Ok(_) | Err(_) => std::thread::sleep(Duration::from_secs(2)),
+        }
     }
 }
 

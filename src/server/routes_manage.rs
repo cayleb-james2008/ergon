@@ -392,8 +392,10 @@ fn render_windows_bootstrap_ps1(
          & $DestExe node-agent --enroll --hub \"{hub_url}\"{pub_flag} --token \"{token}\" --data $DataDir --name $env:COMPUTERNAME\r\n\
          if ($LASTEXITCODE -ne 0) {{ throw \"ergon node-agent enrollment failed ($LASTEXITCODE)\" }}\r\n\
          Unregister-ScheduledTask -TaskName \"ErgonNodeAgent\" -Confirm:$false -ErrorAction SilentlyContinue\r\n\
-         $NodeArgs = 'node-agent --hub \"{hub_url}\"{pub_flag} --data \"' + $DataDir + '\" --name \"' + $env:COMPUTERNAME + '\" --e2ee'\r\n\
-         $Action = New-ScheduledTaskAction -Execute $DestExe -Argument $NodeArgs\r\n\
+         $NodeScript = Join-Path $InstallDir \"ergon-node-agent.ps1\"\r\n\
+         $NodeBody = \"while (`$true) {{`r`n  & `\"$DestExe`\" node-agent --hub `\"{hub_url}`\"{pub_flag} --data `\"$DataDir`\" --name `\"$env:COMPUTERNAME`\" --e2ee`r`n  if (`$LASTEXITCODE -eq 0) {{ break }}`r`n  Start-Sleep -Seconds 2`r`n}}\"\r\n\
+         Set-Content -LiteralPath $NodeScript -Value $NodeBody -Encoding UTF8\r\n\
+         $Action = New-ScheduledTaskAction -Execute \"powershell.exe\" -Argument \"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `\"$NodeScript`\"\"\r\n\
          $Trigger = New-ScheduledTaskTrigger -AtLogOn\r\n\
          $Principal = New-ScheduledTaskPrincipal -UserId \"$env:USERDOMAIN\\$env:USERNAME\" -LogonType Interactive -RunLevel Highest\r\n\
          $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)\r\n\

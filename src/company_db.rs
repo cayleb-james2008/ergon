@@ -1254,7 +1254,7 @@ pub fn query_company_db_for_person(
         }
         // Which PCs run which Ergon version and why the others wait: administrators only.
         "pc_updates" => {
-            if !role.is_admin() {
+            if !is_admin {
                 return Err((403, "forbidden: only an administrator can see the PCs' updates".to_string()));
             }
             let admins: std::collections::HashSet<&str> = people.people.iter().filter(|p| p.role == "admin").map(|p| p.id.as_str()).collect();

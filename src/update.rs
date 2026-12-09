@@ -915,11 +915,17 @@ fn swap(exe: &Path, staged: &Path) -> Result<(), String> {
 
 #[cfg(windows)]
 fn swap(exe: &Path, staged: &Path) -> Result<(), String> {
-    let old = exe.with_extension("old");
-    let _ = std::fs::remove_file(&old);
-    std::fs::rename(exe, &old).map_err(|e| format!("cannot move {} aside: {e}", file_name(exe)))?;
+    let primary = exe.with_extension("old");
+    let _ = std::fs::remove_file(&primary);
+    let aside = if !primary.exists() {
+        primary
+    } else {
+        // Another process (such as the node agent) may still map the prior .old file until it restarts.
+        exe.with_extension(format!("old.{}.{}", std::process::id(), crate::records::now_millis()))
+    };
+    std::fs::rename(exe, &aside).map_err(|e| format!("cannot move {} aside: {e}", file_name(exe)))?;
     if let Err(e) = std::fs::rename(staged, exe) {
-        let _ = std::fs::rename(&old, exe);
+        let _ = std::fs::rename(&aside, exe);
         return Err(format!("cannot put the new build in place: {e}"));
     }
     Ok(())
@@ -937,6 +943,16 @@ fn cleanup_leftovers(exe: &Path) {
         return;
     }
     let _ = std::fs::remove_file(exe.with_extension("old"));
+    if let (Some(dir), Some(stem)) = (exe.parent(), exe.file_stem().and_then(|s| s.to_str())) {
+        let prefix = format!("{stem}.old.");
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
     let _ = std::fs::remove_file(beside(exe, "new"));
     let _ = std::fs::remove_file(beside(exe, "prev.new"));
 }

@@ -168,8 +168,16 @@ if (-not $IsHost -and -not [string]::IsNullOrWhiteSpace($HubUrl)) {
     }
     if (Test-IsAdministrator) {
         Unregister-ScheduledTask -TaskName "ErgonNodeAgent" -Confirm:$false -ErrorAction SilentlyContinue
-        $NodeArgs = "node-agent --hub `"$HubUrl`" --data `"$DataDir`" --name `"$env:COMPUTERNAME`" --e2ee"
-        $Action = New-ScheduledTaskAction -Execute $DestExe -Argument $NodeArgs
+        $NodeScript = Join-Path $InstallDir "ergon-node-agent.ps1"
+        $NodeScriptBody = @"
+while (`$true) {
+    & "$DestExe" node-agent --hub "$HubUrl" --data "$DataDir" --name "$env:COMPUTERNAME" --e2ee
+    if (`$LASTEXITCODE -eq 0) { break }
+    Start-Sleep -Seconds 2
+}
+"@
+        Set-Content -LiteralPath $NodeScript -Value $NodeScriptBody -Encoding UTF8
+        $Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$NodeScript`""
         $Trigger = New-ScheduledTaskTrigger -AtLogOn
         $Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
         $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
