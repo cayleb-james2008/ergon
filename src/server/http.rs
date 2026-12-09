@@ -1803,6 +1803,7 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
         || path == "/api/connections/access"
         || path.starts_with("/api/plugins/registry/updates/")
         || path.starts_with("/api/management/")
+        || path == "/api/enterprise/readiness"
         || matches!(
             path,
             "/api/update/check"
@@ -1825,6 +1826,7 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
         || path.starts_with("/api/company/memory/")
         || path == "/api/company/workflows"
         || path.starts_with("/api/company/workflows/")
+        || path == "/api/company/shared-systems"
     {
         return if method == "GET" {
             if p.has_scope("read") || p.has_scope("company_db") {

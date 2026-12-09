@@ -1,0 +1,965 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "bars": {
+    "company_pass_rate": 1.0,
+    "min_checks_per_company": 18,
+    "min_digital_score": 10,
+    "min_workflows": 6
+  },
+  "repeat": 2,
+  "all_runs_held_bars": true,
+  "companies_passed": 3,
+  "companies_total": 3,
+  "ok": true,
+  "results": [
+    {
+      "slug": "harbor-dental",
+      "name": "Harbor Dental Group",
+      "chat_import": {
+        "status": 200,
+        "rows": 6
+      },
+      "shared_systems": [
+        {
+          "id": "sys-node-d9e5069fcb0c-shared-schedules-patient-waitlist-master-xlsx",
+          "name": "Patient Waitlist Master",
+          "node_id": "node-d9e5069fcb0c",
+          "node_name": "harbor-dental-pc",
+          "owners": [
+            "Vik Cole"
+          ],
+          "path": "shared/Schedules/Patient_Waitlist_Master.xlsx",
+          "reported_ms": 1796823275075,
+          "row_hint": "15 rows (Patient, Phone, PreferredDay, Status, Owner)",
+          "update_rhythm": "daily"
+        },
+        {
+          "id": "sys-node-d9e5069fcb0c-shared-billing-insurer-claims-tracker-xlsx",
+          "name": "Insurer Claims Tracker",
+          "node_id": "node-d9e5069fcb0c",
+          "node_name": "harbor-dental-pc",
+          "owners": [
+            "Maya Patel"
+          ],
+          "path": "shared/Billing/Insurer_Claims_Tracker.xlsx",
+          "reported_ms": 1796823275075,
+          "row_hint": "12 rows (ClaimID, Insurer, Amount, DaysOpen, Owner)",
+          "update_rhythm": "daily"
+        }
+      ],
+      "map_seconds": 79.4,
+      "workflow_count": 6,
+      "digital_score": 17,
+      "summary_line": "Digital score: 17% (2 automated, 1 assisted, 5 manual workflows \u00b7 260 min/wk)",
+      "expected_score": {
+        "total_workflows": 8,
+        "counts": {
+          "manual": 5,
+          "assisted": 1,
+          "automated": 2
+        },
+        "workflow_shares": {
+          "manual": 62.5,
+          "assisted": 12.5,
+          "automated": 25.0
+        },
+        "total_minutes_per_week": 260.0,
+        "minutes_per_week": {
+          "manual": 200.0,
+          "assisted": 30.0,
+          "automated": 30.0
+        },
+        "minute_shares": {
+          "manual": 76.9,
+          "assisted": 11.5,
+          "automated": 11.5
+        },
+        "score_by_workflows": 31,
+        "score_by_minutes": 17
+      },
+      "workflows_block": {
+        "assisted": 1,
+        "automated": 2,
+        "manual": 5,
+        "shares": {
+          "assisted": 12.5,
+          "automated": 25.0,
+          "manual": 62.5
+        },
+        "total": 8
+      },
+      "minutes_block": {
+        "assisted": 30.0,
+        "automated": 30.0,
+        "manual": 200.0,
+        "shares": {
+          "assisted": 11.5,
+          "automated": 11.5,
+          "manual": 76.9
+        },
+        "total": 260.0
+      },
+      "by_role_count": 3,
+      "by_person_count": 3,
+      "checks": {
+        "chat_imported": true,
+        "shared_drive_scanned": true,
+        "map_card_created": true,
+        "map_approved": true,
+        "chat_only_workflows_mapped_with_evidence": true,
+        "scan_chat_ok": true,
+        "phone_chat_ok": true,
+        "interview_prompted_on_first_signin": true,
+        "interview_saved": true,
+        "scan_saved_as_told_manual": true,
+        "phone_saved_as_told_manual": true,
+        "interview_saved_in_workflows": true,
+        "mixed_states_created": true,
+        "readiness_endpoints_ok": true,
+        "no_team_agents_or_signal_rules": true,
+        "digital_score_workflow_counts_exact": true,
+        "digital_score_minutes_per_week_exact": true,
+        "digital_score_by_role_and_person": true
+      },
+      "passed": true
+    },
+    {
+      "slug": "northstar-freight",
+      "name": "Northstar Freight",
+      "chat_import": {
+        "status": 200,
+        "rows": 4
+      },
+      "shared_systems": [
+        {
+          "id": "sys-node-99968b0ccaf0-shared-dispatch-carrier-detention-log-csv",
+          "name": "Carrier Detention Log",
+          "node_id": "node-99968b0ccaf0",
+          "node_name": "northstar-freight-pc",
+          "owners": [
+            "Carlos Mendez"
+          ],
+          "path": "shared/Dispatch/Carrier_Detention_Log.csv",
+          "reported_ms": 1796823385244,
+          "row_hint": "13 rows (LoadID, Carrier, DockMinutes, FeeUSD, Owner)",
+          "update_rhythm": "daily"
+        }
+      ],
+      "map_seconds": 79.7,
+      "workflow_count": 6,
+      "digital_score": 19,
+      "summary_line": "Digital score: 19% (1 automated, 1 assisted, 6 manual workflows \u00b7 355 min/wk)",
+      "expected_score": {
+        "total_workflows": 8,
+        "counts": {
+          "manual": 6,
+          "assisted": 1,
+          "automated": 1
+        },
+        "workflow_shares": {
+          "manual": 75.0,
+          "assisted": 12.5,
+          "automated": 12.5
+        },
+        "total_minutes_per_week": 355.0,
+        "minutes_per_week": {
+          "manual": 250.0,
+          "assisted": 75.0,
+          "automated": 30.0
+        },
+        "minute_shares": {
+          "manual": 70.4,
+          "assisted": 21.1,
+          "automated": 8.5
+        },
+        "score_by_workflows": 19,
+        "score_by_minutes": 19
+      },
+      "workflows_block": {
+        "assisted": 1,
+        "automated": 1,
+        "manual": 6,
+        "shares": {
+          "assisted": 12.5,
+          "automated": 12.5,
+          "manual": 75.0
+        },
+        "total": 8
+      },
+      "minutes_block": {
+        "assisted": 75.0,
+        "automated": 30.0,
+        "manual": 250.0,
+        "shares": {
+          "assisted": 21.1,
+          "automated": 8.5,
+          "manual": 70.4
+        },
+        "total": 355.0
+      },
+      "by_role_count": 4,
+      "by_person_count": 3,
+      "checks": {
+        "chat_imported": true,
+        "shared_drive_scanned": true,
+        "map_card_created": true,
+        "map_approved": true,
+        "chat_only_workflows_mapped_with_evidence": true,
+        "scan_chat_ok": true,
+        "phone_chat_ok": true,
+        "interview_prompted_on_first_signin": true,
+        "interview_saved": true,
+        "scan_saved_as_told_manual": true,
+        "phone_saved_as_told_manual": true,
+        "interview_saved_in_workflows": true,
+        "mixed_states_created": true,
+        "readiness_endpoints_ok": true,
+        "no_team_agents_or_signal_rules": true,
+        "digital_score_workflow_counts_exact": true,
+        "digital_score_minutes_per_week_exact": true,
+        "digital_score_by_role_and_person": true
+      },
+      "passed": true
+    },
+    {
+      "slug": "oakridge-clinic",
+      "name": "Oakridge Physical Therapy",
+      "chat_import": {
+        "status": 200,
+        "rows": 4
+      },
+      "shared_systems": [
+        {
+          "id": "sys-node-a74f6a017a6c-shared-clinic-equipment-calibration-master-xlsx",
+          "name": "Equipment Calibration Master",
+          "node_id": "node-a74f6a017a6c",
+          "node_name": "oakridge-clinic-pc",
+          "owners": [
+            "Lee Chen"
+          ],
+          "path": "shared/Clinic/Equipment_Calibration_Master.xlsx",
+          "reported_ms": 1796823524133,
+          "row_hint": "10 rows (DeviceID, Room, LastCalibrated, NextDue, Owner)",
+          "update_rhythm": "daily"
+        }
+      ],
+      "map_seconds": 52.1,
+      "workflow_count": 6,
+      "digital_score": 12,
+      "summary_line": "Digital score: 12% (2 automated, 1 assisted, 5 manual workflows \u00b7 360 min/wk)",
+      "expected_score": {
+        "total_workflows": 8,
+        "counts": {
+          "manual": 5,
+          "assisted": 1,
+          "automated": 2
+        },
+        "workflow_shares": {
+          "manual": 62.5,
+          "assisted": 12.5,
+          "automated": 25.0
+        },
+        "total_minutes_per_week": 360.0,
+        "minutes_per_week": {
+          "manual": 305.0,
+          "assisted": 25.0,
+          "automated": 30.0
+        },
+        "minute_shares": {
+          "manual": 84.7,
+          "assisted": 6.9,
+          "automated": 8.3
+        },
+        "score_by_workflows": 31,
+        "score_by_minutes": 12
+      },
+      "workflows_block": {
+        "assisted": 1,
+        "automated": 2,
+        "manual": 5,
+        "shares": {
+          "assisted": 12.5,
+          "automated": 25.0,
+          "manual": 62.5
+        },
+        "total": 8
+      },
+      "minutes_block": {
+        "assisted": 25.0,
+        "automated": 30.0,
+        "manual": 305.0,
+        "shares": {
+          "assisted": 6.9,
+          "automated": 8.3,
+          "manual": 84.7
+        },
+        "total": 360.0
+      },
+      "by_role_count": 2,
+      "by_person_count": 2,
+      "checks": {
+        "chat_imported": true,
+        "shared_drive_scanned": true,
+        "map_card_created": true,
+        "map_approved": true,
+        "chat_only_workflows_mapped_with_evidence": true,
+        "scan_chat_ok": true,
+        "phone_chat_ok": true,
+        "interview_prompted_on_first_signin": true,
+        "interview_saved": true,
+        "scan_saved_as_told_manual": true,
+        "phone_saved_as_told_manual": true,
+        "interview_saved_in_workflows": true,
+        "mixed_states_created": true,
+        "readiness_endpoints_ok": true,
+        "no_team_agents_or_signal_rules": true,
+        "digital_score_workflow_counts_exact": true,
+        "digital_score_minutes_per_week_exact": true,
+        "digital_score_by_role_and_person": true
+      },
+      "passed": true
+    }
+  ],
+  "runs": [
+    {
+      "run": 1,
+      "bars": {
+        "bars_held": true,
+        "companies_passed": 3,
+        "companies_total": 3,
+        "min_checks_passed": 18,
+        "min_digital_score": 12,
+        "min_workflows": 7
+      },
+      "results": [
+        {
+          "slug": "harbor-dental",
+          "name": "Harbor Dental Group",
+          "chat_import": {
+            "status": 200,
+            "rows": 6
+          },
+          "shared_systems": [
+            {
+              "id": "sys-node-de7328dd339c-shared-schedules-patient-waitlist-master-xlsx",
+              "name": "Patient Waitlist Master",
+              "node_id": "node-de7328dd339c",
+              "node_name": "harbor-dental-pc",
+              "owners": [
+                "Vik Cole"
+              ],
+              "path": "shared/Schedules/Patient_Waitlist_Master.xlsx",
+              "reported_ms": 1796822963333,
+              "row_hint": "15 rows (Patient, Phone, PreferredDay, Status, Owner)",
+              "update_rhythm": "daily"
+            },
+            {
+              "id": "sys-node-de7328dd339c-shared-billing-insurer-claims-tracker-xlsx",
+              "name": "Insurer Claims Tracker",
+              "node_id": "node-de7328dd339c",
+              "node_name": "harbor-dental-pc",
+              "owners": [
+                "Maya Patel"
+              ],
+              "path": "shared/Billing/Insurer_Claims_Tracker.xlsx",
+              "reported_ms": 1796822963333,
+              "row_hint": "12 rows (ClaimID, Insurer, Amount, DaysOpen, Owner)",
+              "update_rhythm": "daily"
+            }
+          ],
+          "map_seconds": 95.0,
+          "workflow_count": 6,
+          "digital_score": 17,
+          "summary_line": "Digital score: 17% (2 automated, 1 assisted, 5 manual workflows \u00b7 260 min/wk)",
+          "expected_score": {
+            "total_workflows": 8,
+            "counts": {
+              "manual": 5,
+              "assisted": 1,
+              "automated": 2
+            },
+            "workflow_shares": {
+              "manual": 62.5,
+              "assisted": 12.5,
+              "automated": 25.0
+            },
+            "total_minutes_per_week": 260.0,
+            "minutes_per_week": {
+              "manual": 200.0,
+              "assisted": 30.0,
+              "automated": 30.0
+            },
+            "minute_shares": {
+              "manual": 76.9,
+              "assisted": 11.5,
+              "automated": 11.5
+            },
+            "score_by_workflows": 31,
+            "score_by_minutes": 17
+          },
+          "workflows_block": {
+            "assisted": 1,
+            "automated": 2,
+            "manual": 5,
+            "shares": {
+              "assisted": 12.5,
+              "automated": 25.0,
+              "manual": 62.5
+            },
+            "total": 8
+          },
+          "minutes_block": {
+            "assisted": 30.0,
+            "automated": 30.0,
+            "manual": 200.0,
+            "shares": {
+              "assisted": 11.5,
+              "automated": 11.5,
+              "manual": 76.9
+            },
+            "total": 260.0
+          },
+          "by_role_count": 3,
+          "by_person_count": 3,
+          "checks": {
+            "chat_imported": true,
+            "shared_drive_scanned": true,
+            "map_card_created": true,
+            "map_approved": true,
+            "chat_only_workflows_mapped_with_evidence": true,
+            "scan_chat_ok": true,
+            "phone_chat_ok": true,
+            "interview_prompted_on_first_signin": true,
+            "interview_saved": true,
+            "scan_saved_as_told_manual": true,
+            "phone_saved_as_told_manual": true,
+            "interview_saved_in_workflows": true,
+            "mixed_states_created": true,
+            "readiness_endpoints_ok": true,
+            "no_team_agents_or_signal_rules": true,
+            "digital_score_workflow_counts_exact": true,
+            "digital_score_minutes_per_week_exact": true,
+            "digital_score_by_role_and_person": true
+          },
+          "passed": true
+        },
+        {
+          "slug": "northstar-freight",
+          "name": "Northstar Freight",
+          "chat_import": {
+            "status": 200,
+            "rows": 4
+          },
+          "shared_systems": [
+            {
+              "id": "sys-node-170f02c292bb-shared-dispatch-carrier-detention-log-csv",
+              "name": "Carrier Detention Log",
+              "node_id": "node-170f02c292bb",
+              "node_name": "northstar-freight-pc",
+              "owners": [
+                "Carlos Mendez"
+              ],
+              "path": "shared/Dispatch/Carrier_Detention_Log.csv",
+              "reported_ms": 1796823089394,
+              "row_hint": "13 rows (LoadID, Carrier, DockMinutes, FeeUSD, Owner)",
+              "update_rhythm": "daily"
+            }
+          ],
+          "map_seconds": 63.0,
+          "workflow_count": 6,
+          "digital_score": 18,
+          "summary_line": "Digital score: 18% (1 automated, 1 assisted, 6 manual workflows \u00b7 380 min/wk)",
+          "expected_score": {
+            "total_workflows": 8,
+            "counts": {
+              "manual": 6,
+              "assisted": 1,
+              "automated": 1
+            },
+            "workflow_shares": {
+              "manual": 75.0,
+              "assisted": 12.5,
+              "automated": 12.5
+            },
+            "total_minutes_per_week": 380.0,
+            "minutes_per_week": {
+              "manual": 275.0,
+              "assisted": 75.0,
+              "automated": 30.0
+            },
+            "minute_shares": {
+              "manual": 72.4,
+              "assisted": 19.7,
+              "automated": 7.9
+            },
+            "score_by_workflows": 19,
+            "score_by_minutes": 18
+          },
+          "workflows_block": {
+            "assisted": 1,
+            "automated": 1,
+            "manual": 6,
+            "shares": {
+              "assisted": 12.5,
+              "automated": 12.5,
+              "manual": 75.0
+            },
+            "total": 8
+          },
+          "minutes_block": {
+            "assisted": 75.0,
+            "automated": 30.0,
+            "manual": 275.0,
+            "shares": {
+              "assisted": 19.7,
+              "automated": 7.9,
+              "manual": 72.4
+            },
+            "total": 380.0
+          },
+          "by_role_count": 4,
+          "by_person_count": 3,
+          "checks": {
+            "chat_imported": true,
+            "shared_drive_scanned": true,
+            "map_card_created": true,
+            "map_approved": true,
+            "chat_only_workflows_mapped_with_evidence": true,
+            "scan_chat_ok": true,
+            "phone_chat_ok": true,
+            "interview_prompted_on_first_signin": true,
+            "interview_saved": true,
+            "scan_saved_as_told_manual": true,
+            "phone_saved_as_told_manual": true,
+            "interview_saved_in_workflows": true,
+            "mixed_states_created": true,
+            "readiness_endpoints_ok": true,
+            "no_team_agents_or_signal_rules": true,
+            "digital_score_workflow_counts_exact": true,
+            "digital_score_minutes_per_week_exact": true,
+            "digital_score_by_role_and_person": true
+          },
+          "passed": true
+        },
+        {
+          "slug": "oakridge-clinic",
+          "name": "Oakridge Physical Therapy",
+          "chat_import": {
+            "status": 200,
+            "rows": 4
+          },
+          "shared_systems": [
+            {
+              "id": "sys-node-fe5775b12ebc-shared-clinic-equipment-calibration-master-xlsx",
+              "name": "Equipment Calibration Master",
+              "node_id": "node-fe5775b12ebc",
+              "node_name": "oakridge-clinic-pc",
+              "owners": [
+                "Lee Chen"
+              ],
+              "path": "shared/Clinic/Equipment_Calibration_Master.xlsx",
+              "reported_ms": 1796823209713,
+              "row_hint": "10 rows (DeviceID, Room, LastCalibrated, NextDue, Owner)",
+              "update_rhythm": "daily"
+            }
+          ],
+          "map_seconds": 31.5,
+          "workflow_count": 5,
+          "digital_score": 12,
+          "summary_line": "Digital score: 12% (2 automated, 1 assisted, 4 manual workflows \u00b7 360 min/wk)",
+          "expected_score": {
+            "total_workflows": 7,
+            "counts": {
+              "manual": 4,
+              "assisted": 1,
+              "automated": 2
+            },
+            "workflow_shares": {
+              "manual": 57.1,
+              "assisted": 14.3,
+              "automated": 28.6
+            },
+            "total_minutes_per_week": 360.0,
+            "minutes_per_week": {
+              "manual": 305.0,
+              "assisted": 25.0,
+              "automated": 30.0
+            },
+            "minute_shares": {
+              "manual": 84.7,
+              "assisted": 6.9,
+              "automated": 8.3
+            },
+            "score_by_workflows": 36,
+            "score_by_minutes": 12
+          },
+          "workflows_block": {
+            "assisted": 1,
+            "automated": 2,
+            "manual": 4,
+            "shares": {
+              "assisted": 14.3,
+              "automated": 28.6,
+              "manual": 57.1
+            },
+            "total": 7
+          },
+          "minutes_block": {
+            "assisted": 25.0,
+            "automated": 30.0,
+            "manual": 305.0,
+            "shares": {
+              "assisted": 6.9,
+              "automated": 8.3,
+              "manual": 84.7
+            },
+            "total": 360.0
+          },
+          "by_role_count": 2,
+          "by_person_count": 2,
+          "checks": {
+            "chat_imported": true,
+            "shared_drive_scanned": true,
+            "map_card_created": true,
+            "map_approved": true,
+            "chat_only_workflows_mapped_with_evidence": true,
+            "scan_chat_ok": true,
+            "phone_chat_ok": true,
+            "interview_prompted_on_first_signin": true,
+            "interview_saved": true,
+            "scan_saved_as_told_manual": true,
+            "phone_saved_as_told_manual": true,
+            "interview_saved_in_workflows": true,
+            "mixed_states_created": true,
+            "readiness_endpoints_ok": true,
+            "no_team_agents_or_signal_rules": true,
+            "digital_score_workflow_counts_exact": true,
+            "digital_score_minutes_per_week_exact": true,
+            "digital_score_by_role_and_person": true
+          },
+          "passed": true
+        }
+      ]
+    },
+    {
+      "run": 2,
+      "bars": {
+        "bars_held": true,
+        "companies_passed": 3,
+        "companies_total": 3,
+        "min_checks_passed": 18,
+        "min_digital_score": 12,
+        "min_workflows": 8
+      },
+      "results": [
+        {
+          "slug": "harbor-dental",
+          "name": "Harbor Dental Group",
+          "chat_import": {
+            "status": 200,
+            "rows": 6
+          },
+          "shared_systems": [
+            {
+              "id": "sys-node-d9e5069fcb0c-shared-schedules-patient-waitlist-master-xlsx",
+              "name": "Patient Waitlist Master",
+              "node_id": "node-d9e5069fcb0c",
+              "node_name": "harbor-dental-pc",
+              "owners": [
+                "Vik Cole"
+              ],
+              "path": "shared/Schedules/Patient_Waitlist_Master.xlsx",
+              "reported_ms": 1796823275075,
+              "row_hint": "15 rows (Patient, Phone, PreferredDay, Status, Owner)",
+              "update_rhythm": "daily"
+            },
+            {
+              "id": "sys-node-d9e5069fcb0c-shared-billing-insurer-claims-tracker-xlsx",
+              "name": "Insurer Claims Tracker",
+              "node_id": "node-d9e5069fcb0c",
+              "node_name": "harbor-dental-pc",
+              "owners": [
+                "Maya Patel"
+              ],
+              "path": "shared/Billing/Insurer_Claims_Tracker.xlsx",
+              "reported_ms": 1796823275075,
+              "row_hint": "12 rows (ClaimID, Insurer, Amount, DaysOpen, Owner)",
+              "update_rhythm": "daily"
+            }
+          ],
+          "map_seconds": 79.4,
+          "workflow_count": 6,
+          "digital_score": 17,
+          "summary_line": "Digital score: 17% (2 automated, 1 assisted, 5 manual workflows \u00b7 260 min/wk)",
+          "expected_score": {
+            "total_workflows": 8,
+            "counts": {
+              "manual": 5,
+              "assisted": 1,
+              "automated": 2
+            },
+            "workflow_shares": {
+              "manual": 62.5,
+              "assisted": 12.5,
+              "automated": 25.0
+            },
+            "total_minutes_per_week": 260.0,
+            "minutes_per_week": {
+              "manual": 200.0,
+              "assisted": 30.0,
+              "automated": 30.0
+            },
+            "minute_shares": {
+              "manual": 76.9,
+              "assisted": 11.5,
+              "automated": 11.5
+            },
+            "score_by_workflows": 31,
+            "score_by_minutes": 17
+          },
+          "workflows_block": {
+            "assisted": 1,
+            "automated": 2,
+            "manual": 5,
+            "shares": {
+              "assisted": 12.5,
+              "automated": 25.0,
+              "manual": 62.5
+            },
+            "total": 8
+          },
+          "minutes_block": {
+            "assisted": 30.0,
+            "automated": 30.0,
+            "manual": 200.0,
+            "shares": {
+              "assisted": 11.5,
+              "automated": 11.5,
+              "manual": 76.9
+            },
+            "total": 260.0
+          },
+          "by_role_count": 3,
+          "by_person_count": 3,
+          "checks": {
+            "chat_imported": true,
+            "shared_drive_scanned": true,
+            "map_card_created": true,
+            "map_approved": true,
+            "chat_only_workflows_mapped_with_evidence": true,
+            "scan_chat_ok": true,
+            "phone_chat_ok": true,
+            "interview_prompted_on_first_signin": true,
+            "interview_saved": true,
+            "scan_saved_as_told_manual": true,
+            "phone_saved_as_told_manual": true,
+            "interview_saved_in_workflows": true,
+            "mixed_states_created": true,
+            "readiness_endpoints_ok": true,
+            "no_team_agents_or_signal_rules": true,
+            "digital_score_workflow_counts_exact": true,
+            "digital_score_minutes_per_week_exact": true,
+            "digital_score_by_role_and_person": true
+          },
+          "passed": true
+        },
+        {
+          "slug": "northstar-freight",
+          "name": "Northstar Freight",
+          "chat_import": {
+            "status": 200,
+            "rows": 4
+          },
+          "shared_systems": [
+            {
+              "id": "sys-node-99968b0ccaf0-shared-dispatch-carrier-detention-log-csv",
+              "name": "Carrier Detention Log",
+              "node_id": "node-99968b0ccaf0",
+              "node_name": "northstar-freight-pc",
+              "owners": [
+                "Carlos Mendez"
+              ],
+              "path": "shared/Dispatch/Carrier_Detention_Log.csv",
+              "reported_ms": 1796823385244,
+              "row_hint": "13 rows (LoadID, Carrier, DockMinutes, FeeUSD, Owner)",
+              "update_rhythm": "daily"
+            }
+          ],
+          "map_seconds": 79.7,
+          "workflow_count": 6,
+          "digital_score": 19,
+          "summary_line": "Digital score: 19% (1 automated, 1 assisted, 6 manual workflows \u00b7 355 min/wk)",
+          "expected_score": {
+            "total_workflows": 8,
+            "counts": {
+              "manual": 6,
+              "assisted": 1,
+              "automated": 1
+            },
+            "workflow_shares": {
+              "manual": 75.0,
+              "assisted": 12.5,
+              "automated": 12.5
+            },
+            "total_minutes_per_week": 355.0,
+            "minutes_per_week": {
+              "manual": 250.0,
+              "assisted": 75.0,
+              "automated": 30.0
+            },
+            "minute_shares": {
+              "manual": 70.4,
+              "assisted": 21.1,
+              "automated": 8.5
+            },
+            "score_by_workflows": 19,
+            "score_by_minutes": 19
+          },
+          "workflows_block": {
+            "assisted": 1,
+            "automated": 1,
+            "manual": 6,
+            "shares": {
+              "assisted": 12.5,
+              "automated": 12.5,
+              "manual": 75.0
+            },
+            "total": 8
+          },
+          "minutes_block": {
+            "assisted": 75.0,
+            "automated": 30.0,
+            "manual": 250.0,
+            "shares": {
+              "assisted": 21.1,
+              "automated": 8.5,
+              "manual": 70.4
+            },
+            "total": 355.0
+          },
+          "by_role_count": 4,
+          "by_person_count": 3,
+          "checks": {
+            "chat_imported": true,
+            "shared_drive_scanned": true,
+            "map_card_created": true,
+            "map_approved": true,
+            "chat_only_workflows_mapped_with_evidence": true,
+            "scan_chat_ok": true,
+            "phone_chat_ok": true,
+            "interview_prompted_on_first_signin": true,
+            "interview_saved": true,
+            "scan_saved_as_told_manual": true,
+            "phone_saved_as_told_manual": true,
+            "interview_saved_in_workflows": true,
+            "mixed_states_created": true,
+            "readiness_endpoints_ok": true,
+            "no_team_agents_or_signal_rules": true,
+            "digital_score_workflow_counts_exact": true,
+            "digital_score_minutes_per_week_exact": true,
+            "digital_score_by_role_and_person": true
+          },
+          "passed": true
+        },
+        {
+          "slug": "oakridge-clinic",
+          "name": "Oakridge Physical Therapy",
+          "chat_import": {
+            "status": 200,
+            "rows": 4
+          },
+          "shared_systems": [
+            {
+              "id": "sys-node-a74f6a017a6c-shared-clinic-equipment-calibration-master-xlsx",
+              "name": "Equipment Calibration Master",
+              "node_id": "node-a74f6a017a6c",
+              "node_name": "oakridge-clinic-pc",
+              "owners": [
+                "Lee Chen"
+              ],
+              "path": "shared/Clinic/Equipment_Calibration_Master.xlsx",
+              "reported_ms": 1796823524133,
+              "row_hint": "10 rows (DeviceID, Room, LastCalibrated, NextDue, Owner)",
+              "update_rhythm": "daily"
+            }
+          ],
+          "map_seconds": 52.1,
+          "workflow_count": 6,
+          "digital_score": 12,
+          "summary_line": "Digital score: 12% (2 automated, 1 assisted, 5 manual workflows \u00b7 360 min/wk)",
+          "expected_score": {
+            "total_workflows": 8,
+            "counts": {
+              "manual": 5,
+              "assisted": 1,
+              "automated": 2
+            },
+            "workflow_shares": {
+              "manual": 62.5,
+              "assisted": 12.5,
+              "automated": 25.0
+            },
+            "total_minutes_per_week": 360.0,
+            "minutes_per_week": {
+              "manual": 305.0,
+              "assisted": 25.0,
+              "automated": 30.0
+            },
+            "minute_shares": {
+              "manual": 84.7,
+              "assisted": 6.9,
+              "automated": 8.3
+            },
+            "score_by_workflows": 31,
+            "score_by_minutes": 12
+          },
+          "workflows_block": {
+            "assisted": 1,
+            "automated": 2,
+            "manual": 5,
+            "shares": {
+              "assisted": 12.5,
+              "automated": 25.0,
+              "manual": 62.5
+            },
+            "total": 8
+          },
+          "minutes_block": {
+            "assisted": 25.0,
+            "automated": 30.0,
+            "manual": 305.0,
+            "shares": {
+              "assisted": 6.9,
+              "automated": 8.3,
+              "manual": 84.7
+            },
+            "total": 360.0
+          },
+          "by_role_count": 2,
+          "by_person_count": 2,
+          "checks": {
+            "chat_imported": true,
+            "shared_drive_scanned": true,
+            "map_card_created": true,
+            "map_approved": true,
+            "chat_only_workflows_mapped_with_evidence": true,
+            "scan_chat_ok": true,
+            "phone_chat_ok": true,
+            "interview_prompted_on_first_signin": true,
+            "interview_saved": true,
+            "scan_saved_as_told_manual": true,
+            "phone_saved_as_told_manual": true,
+            "interview_saved_in_workflows": true,
+            "mixed_states_created": true,
+            "readiness_endpoints_ok": true,
+            "no_team_agents_or_signal_rules": true,
+            "digital_score_workflow_counts_exact": true,
+            "digital_score_minutes_per_week_exact": true,
+            "digital_score_by_role_and_person": true
+          },
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

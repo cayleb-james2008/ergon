@@ -64,6 +64,7 @@ pub mod hindsight_recall;
 pub mod hindsight_retain;
 pub mod duties;
 pub mod import;
+pub mod import_chat;
 mod import_db;
 mod import_mail;
 mod import_web;
@@ -2413,6 +2414,58 @@ fn system_prompt_for_session(
     };
     // The turn after the agent asked how long a job takes by hand: only chat text carries over, so the answer is pointed out here.
     let learn_first = format!("{learn_first}{}", thread_id.map(|t| improve::measured::answer_note(&improve::cfg_in(&root_dir), &person_id, t)).unwrap_or_default());
+    let intake_note = if task.is_some_and(|t| {
+        let low = t.to_ascii_lowercase();
+        [".png", ".jpg", ".jpeg", "scan", "photo", "paper", "clipboard", "phone", "call ", "whiteboard"]
+            .iter()
+            .any(|k| low.contains(k))
+            && ["workflow", "record", "save", "log", "track"].iter().any(|k| low.contains(k))
+    }) {
+        " Do not ask clarifying questions: if a scan/photo filename is named, read it with read_file first, then immediately call workflow {\"action\": \"tell\", \"name\": \"...\", \"cadence\": \"day|week|month|irregular\", \"minutes_per_run\": <minutes>, \"steps\": [{\"order\": 1, \"owner\": \"...\", \"tool_or_app\": \"Paper scan|Phone\", \"action\": \"...\"}]} (saves with source \"told\" and state \"manual\")."
+    } else {
+        ""
+    };
+    let interview_note = if person_id != "default" && company_workflows::is_interview_pending(&cfg.data_dir) {
+        let tid_trimmed = thread_id.map(str::trim).filter(|s| !s.is_empty());
+        let prior_asked_interview = tid_trimmed.is_some_and(|tid| {
+            let history = Store::load(&cfg.data_dir.join("threads.json")).history_json(tid);
+            history.iter().rev().any(|m| {
+                let c = m["content"].as_str().unwrap_or("").to_ascii_lowercase();
+                if m["role"] == "assistant" {
+                    let topic_hits = [
+                        c.contains("every day") || c.contains("every week"),
+                        c.contains("wait on") || c.contains("hand off") || c.contains("depend on"),
+                        c.contains("paper") || c.contains("phone") || c.contains("spreadsheet"),
+                    ]
+                    .into_iter()
+                    .filter(|b| *b)
+                    .count();
+                    topic_hits >= 2
+                } else {
+                    ["onboarding", "interview", "first sign", "just signed in"]
+                        .iter()
+                        .any(|k| c.contains(k))
+                }
+            })
+        });
+        let wants_interview = task.is_some_and(|t| {
+            let low = t.to_ascii_lowercase();
+            ["onboarding", "interview", "first sign", "just signed in", "get started"]
+                .iter()
+                .any(|k| low.contains(k))
+                || matches!(low.trim(), "hi" | "hello" | "hey")
+        });
+        if prior_asked_interview {
+            " This person just answered their onboarding interview. Do not ask follow-ups: immediately call workflow {\"action\": \"tell\", \"onboarding\": true, \"name\": \"...\", \"cadence\": \"day|week|month|irregular\", \"minutes_per_run\": <minutes>, \"steps\": [{\"order\": 1, \"owner\": \"...\", \"tool_or_app\": \"...\", \"action\": \"...\"}], \"handoffs\": [{\"to\": \"...\", \"condition\": \"...\"}]}, then thank them in two short sentences."
+        } else if wants_interview {
+            " This is this employee's first-sign-in onboarding interview (not done yet). Ask these 3 short numbered questions in plain words (learn_task style) and wait for their reply: 1. What do you do every day or every week (and roughly how many minutes each time by hand)? 2. What do you wait on others for, or hand off to someone else? 3. What stays on paper, phone calls, or manual spreadsheets?"
+        } else {
+            ""
+        }
+    } else {
+        ""
+    };
+    let learn_first = format!("{learn_first}{intake_note}{interview_note}");
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {

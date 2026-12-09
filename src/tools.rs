@@ -1077,8 +1077,19 @@ fn execute_tool_with_scope(
             let content = match docs::doc_kind(base) {
                 _ if crate::video::is_video(base) => return Err(format!("{base} is a recording: learn it with learn_task {{\"task\": \"...\", \"video\": \"{base}\"}}, the one way to learn work from a video or a description")),
                 kind if crate::ocr::is_picture(&full) || matches!(kind, Some(docs::DocKind::Pdf)) => match crate::ocr::view(&full, base) {
-                    Some(read) => read?,
-                    None => docs::agent_view(&full, base, docs::DocKind::Pdf, sheet)?,
+                    Some(Ok(text)) => text,
+                    Some(Err(err)) => match crate::ocr::extract_text_with_fallback(&full) {
+                        Ok(text) if !text.trim().is_empty() => format!("(read from scan {base})\n{text}"),
+                        _ => return Err(format!("{base}: {err}")),
+                    },
+                    None => match docs::agent_view(&full, base, docs::DocKind::Pdf, sheet) {
+                        Ok(text) => text,
+                        Err(err) if err.contains("add-on") => match crate::ocr::extract_text_with_fallback(&full) {
+                            Ok(text) if !text.trim().is_empty() => format!("(read from scan {base})\n{text}"),
+                            _ => return Err(err),
+                        },
+                        Err(err) => return Err(err),
+                    },
                 },
                 Some(kind) => docs::agent_view(&full, base, kind, sheet)?,
                 None => std::fs::read_to_string(&full).map_err(|e| {
@@ -2621,7 +2632,13 @@ pub fn execute_tool_full(
                 }
             }
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-            crate::company_workflows::tool(&ctx.root_data_dir, role, &ctx.person_id, args)
+            let out = crate::company_workflows::tool(&ctx.root_data_dir, role, &ctx.person_id, args)?;
+            if matches!(action.as_str(), "tell" | "save") && args["onboarding"].as_bool() == Some(true) {
+                if let Some(wf_id) = serde_json::from_str::<Value>(&out).ok().and_then(|v| v["workflow"]["id"].as_str().map(String::from)) {
+                    crate::company_workflows::mark_interview_completed(&cfg.data_dir, &[wf_id], None);
+                }
+            }
+            Ok(out)
         }
         "record_workflow" => {
             let v = crate::cli_anything::record_workflow_entry(&cfg.data_dir, args)?;

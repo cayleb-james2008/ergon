@@ -1677,6 +1677,7 @@ pub(super) fn try_route_runs_and_chat(
                     "harness_summary": harness_summary,
                     "playbook_recommendations": playbook_recommendations,
                     "context_digest": context_digest,
+                    "onboarding_interview": crate::company_workflows::get_interview_status(&runtime.cfg.data_dir, person),
                     "tickets": tickets,
                     "nodes": nodes,
                 }),

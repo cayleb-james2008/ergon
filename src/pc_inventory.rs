@@ -269,7 +269,275 @@ pub fn scan() -> Value {
     s["scanned_ms"] = json!(now_millis());
     s["host"] = json!(host);
     s["disks"] = json!(disks);
+    s["shared_systems"] = json!(scan_shared_drives());
     s
+}
+
+const SYSTEM_EXTS: &[&str] = &[
+    "xlsx", "xlsm", "xls", "csv", "tsv", "ods", "accdb", "mdb", "sqlite", "db", "docx", "pdf",
+];
+const SYSTEM_NAME_HINTS: &[&str] = &[
+    "master", "tracker", "log", "roster", "schedule", "register", "ledger",
+    "inventory", "list", "orders", "quotes", "clients", "claims", "waitlist",
+    "invoices", "calibration", "detention", "schedule", "payroll", "dispatch",
+];
+
+fn format_share_path(base: &Path, file: &Path) -> String {
+    let rel = file
+        .strip_prefix(base)
+        .unwrap_or(file)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let base_s = base.to_string_lossy().replace('\\', "/");
+    if base_s.len() >= 2 && base_s.as_bytes()[1] == b':' {
+        let drive = base_s.trim_end_matches('/');
+        format!("{drive}/{}", rel.trim_start_matches('/'))
+    } else if base_s.starts_with("/mnt/") || base_s.starts_with("/media/") {
+        format!("{}/{}", base_s.trim_end_matches('/'), rel.trim_start_matches('/'))
+    } else {
+        format!("shared/{}", rel.trim_start_matches('/'))
+    }
+}
+
+fn friendly_system_name(stem: &str) -> String {
+    stem.replace(['_', '-'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn infer_rhythm(name: &str, mtime: Option<std::time::SystemTime>) -> String {
+    let low = name.to_ascii_lowercase();
+    for (kw, r) in [
+        ("daily", "daily"),
+        ("day", "daily"),
+        ("weekly", "weekly"),
+        ("week", "weekly"),
+        ("monthly", "monthly"),
+        ("month", "monthly"),
+        ("quarter", "quarterly"),
+    ] {
+        if low.contains(kw) {
+            return r.to_string();
+        }
+    }
+    if let Some(Ok(elapsed)) = mtime.map(|t| t.elapsed()) {
+        let days = elapsed.as_secs() / 86_400;
+        if days <= 2 {
+            return "daily".to_string();
+        }
+        if days <= 10 {
+            return "weekly".to_string();
+        }
+        if days <= 45 {
+            return "monthly".to_string();
+        }
+    }
+    "active".to_string()
+}
+
+fn owners_from_rows(headers: &[String], rows: &[Vec<String>]) -> Vec<String> {
+    let owner_col = headers.iter().position(|h| {
+        let l = h.trim().to_ascii_lowercase();
+        matches!(l.as_str(), "owner" | "owners" | "assigned" | "lead" | "created_by" | "createdby" | "staff")
+    });
+    let Some(idx) = owner_col else { return Vec::new() };
+    let mut out = Vec::new();
+    for r in rows.iter().take(25) {
+        let val = r.get(idx).map(|s| s.trim()).unwrap_or("");
+        if !val.is_empty() && val.len() <= 60 && !out.iter().any(|x: &String| x.eq_ignore_ascii_case(val)) {
+            out.push(val.to_string());
+            if out.len() >= 5 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn inspect_system_candidate(base: &Path, file: &Path) -> Option<Value> {
+    let ext = file.extension()?.to_str()?.to_ascii_lowercase();
+    if !SYSTEM_EXTS.contains(&ext.as_str()) {
+        return None;
+    }
+    let stem = file.file_stem()?.to_str()?.trim();
+    if stem.is_empty() || stem.starts_with('.') || stem.starts_with("~$") {
+        return None;
+    }
+    let meta = std::fs::metadata(file).ok()?;
+    if !meta.is_file() || meta.len() > 25 * 1024 * 1024 {
+        return None;
+    }
+    let name = friendly_system_name(stem);
+    let low_name = name.to_ascii_lowercase();
+    let name_hinted = SYSTEM_NAME_HINTS.iter().any(|h| low_name.contains(h));
+
+    let mut owners: Vec<String> = Vec::new();
+    let mut row_hint = String::new();
+    let mut qualifies = matches!(ext.as_str(), "accdb" | "mdb" | "sqlite" | "db") || name_hinted;
+
+    if matches!(ext.as_str(), "csv" | "tsv") {
+        if let Ok(raw) = std::fs::read(file) {
+            let text = String::from_utf8_lossy(&raw[..raw.len().min(512 * 1024)]);
+            let delim = if ext == "tsv" { '\t' } else { ',' };
+            let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+            if let Some(head_line) = lines.next() {
+                let headers: Vec<String> = head_line.split(delim).map(|s| s.trim().trim_matches('"').to_string()).collect();
+                let mut sample_rows = Vec::new();
+                let mut total_rows = 0usize;
+                for l in lines {
+                    total_rows += 1;
+                    if sample_rows.len() < 25 {
+                        sample_rows.push(l.split(delim).map(|s| s.trim().trim_matches('"').to_string()).collect());
+                    }
+                }
+                if total_rows >= 2 && headers.len() >= 2 {
+                    qualifies = true;
+                }
+                owners = owners_from_rows(&headers, &sample_rows);
+                let cols_preview: Vec<&str> = headers.iter().take(5).map(String::as_str).collect();
+                row_hint = if cols_preview.is_empty() {
+                    format!("{total_rows} rows")
+                } else {
+                    format!("{total_rows} rows ({})", cols_preview.join(", "))
+                };
+            }
+        }
+    } else if matches!(ext.as_str(), "xlsx" | "xlsm") {
+        if let Ok(bytes) = std::fs::read(file) {
+            if let Ok(sheets) = crate::docs::xlsx_sheets(&bytes) {
+                if let Some(first) = sheets.first() {
+                    let headers = first.rows.first().cloned().unwrap_or_default();
+                    let data_rows: Vec<Vec<String>> = first.rows.iter().skip(1).cloned().collect();
+                    let total_rows = data_rows.len();
+                    if total_rows >= 2 && headers.len() >= 2 {
+                        qualifies = true;
+                    }
+                    owners = owners_from_rows(&headers, &data_rows);
+                    let cols_preview: Vec<&str> = headers.iter().take(5).map(String::as_str).collect();
+                    row_hint = if cols_preview.is_empty() {
+                        format!("{total_rows} rows")
+                    } else {
+                        format!("{total_rows} rows ({})", cols_preview.join(", "))
+                    };
+                }
+            }
+        }
+    } else if qualifies {
+        row_hint = format!("{ext} record ({} KB)", (meta.len() / 1024).max(1));
+    }
+
+    if !qualifies {
+        return None;
+    }
+    if row_hint.is_empty() {
+        row_hint = format!("{ext} system of record");
+    }
+    let update_rhythm = infer_rhythm(&name, meta.modified().ok());
+    Some(json!({
+        "name": name,
+        "path": format_share_path(base, file),
+        "owners": owners,
+        "update_rhythm": update_rhythm,
+        "row_hint": row_hint,
+    }))
+}
+
+/// Scan one shared directory (bounded depth 4, max 500 files) for spreadsheets/docs acting as systems of record.
+pub fn scan_shared_dir(base: &Path) -> Vec<Value> {
+    if !base.is_dir() {
+        return Vec::new();
+    }
+    let mut stack = vec![(base.to_path_buf(), 0usize)];
+    let mut seen_files = 0usize;
+    let mut systems = Vec::new();
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 4 || seen_files >= 500 || systems.len() >= 100 {
+            break;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for ent in entries {
+            if seen_files >= 500 || systems.len() >= 100 {
+                break;
+            }
+            let p = ent.path();
+            let fname = ent.file_name().to_string_lossy().to_string();
+            if fname.starts_with('.') || matches!(fname.as_str(), "$RECYCLE.BIN" | "System Volume Information" | "node_modules") {
+                continue;
+            }
+            if p.is_dir() {
+                stack.push((p, depth + 1));
+            } else if p.is_file() {
+                seen_files += 1;
+                if let Some(sys) = inspect_system_candidate(base, &p) {
+                    systems.push(sys);
+                }
+            }
+        }
+    }
+    systems
+}
+
+fn discover_shared_drive_roots() -> Vec<PathBuf> {
+    if let Some(raw) = std::env::var_os("ERGON_SHARED_DRIVES") {
+        let roots: Vec<PathBuf> = std::env::split_paths(&raw).filter(|p| p.is_dir()).take(8).collect();
+        if !roots.is_empty() {
+            return roots;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(mounts) = std::fs::read_to_string("/proc/mounts") {
+            let mut roots = Vec::new();
+            for line in mounts.lines() {
+                let mut parts = line.split_whitespace();
+                let (_dev, mnt, fstype) = match (parts.next(), parts.next(), parts.next()) {
+                    (Some(d), Some(m), Some(f)) => (d, m, f),
+                    _ => continue,
+                };
+                if matches!(fstype, "cifs" | "smb3" | "nfs" | "nfs4" | "fuse.sshfs" | "9p" | "davfs")
+                    && !mnt.starts_with("/proc")
+                    && !mnt.starts_with("/sys")
+                {
+                    let p = PathBuf::from(mnt);
+                    if p.is_dir() {
+                        roots.push(p);
+                    }
+                }
+            }
+            return roots.into_iter().take(8).collect();
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(out) = powershell("(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=4').DeviceID", 15) {
+            return out
+                .lines()
+                .map(|l| l.trim())
+                .filter(|l| !l.is_empty())
+                .map(|d| PathBuf::from(format!("{d}\\")))
+                .filter(|p| p.is_dir())
+                .take(8)
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+/// Scan shared network drives visible to this PC for spreadsheets/documents acting as systems of record.
+pub fn scan_shared_drives() -> Vec<Value> {
+    let mut out = Vec::new();
+    for root in discover_shared_drive_roots() {
+        for sys in scan_shared_dir(&root) {
+            out.push(sys);
+            if out.len() >= 100 {
+                return out;
+            }
+        }
+    }
+    out
 }
 
 fn valid_item(id: &str) -> bool {
@@ -402,6 +670,18 @@ pub fn spawn_reporter(stop: Arc<AtomicBool>, tx: Sender<Value>) -> Reporter {
 // On the box: keep the reports, judge them, patch
 // ---------------------------------------------------------------------------
 
+pub fn shared_systems_path(root: &Path) -> PathBuf {
+    crate::company_db::company_dir(root).join("shared_systems.json")
+}
+
+pub fn load_shared_systems(root: &Path) -> Vec<Value> {
+    std::fs::read_to_string(shared_systems_path(root))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["systems"].as_array().cloned())
+        .unwrap_or_default()
+}
+
 fn path(root: &Path) -> PathBuf {
     crate::company_db::company_dir(root).join("pc_inventory.json")
 }
@@ -425,6 +705,52 @@ fn text(v: &Value, cap: usize) -> String {
     v.as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(cap).collect()
 }
 
+fn clean_shared_systems(raw: &Value) -> Vec<Value> {
+    raw["shared_systems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(100)
+        .filter_map(|s| {
+            let name = text(&s["name"], 120);
+            let spath = text(&s["path"], 240);
+            if name.is_empty() || spath.is_empty() {
+                return None;
+            }
+            if crate::harness_memory::contains_secret_pattern(&name)
+                || crate::harness_memory::contains_secret_pattern(&spath)
+            {
+                return None;
+            }
+            let owners: Vec<String> = s["owners"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(8)
+                .map(|o| text(o, 80))
+                .filter(|o| !o.is_empty())
+                .collect();
+            let rhythm = {
+                let r = text(&s["update_rhythm"], 40);
+                if r.is_empty() { "active".to_string() } else { r }
+            };
+            let row_hint = if let Some(n) = s["row_hint"].as_u64() {
+                format!("{n} rows")
+            } else {
+                let h = text(&s["row_hint"], 140);
+                if h.is_empty() { "spreadsheet".to_string() } else { h }
+            };
+            Some(json!({
+                "name": name,
+                "path": spath,
+                "owners": owners,
+                "update_rhythm": rhythm,
+                "row_hint": row_hint,
+            }))
+        })
+        .collect()
+}
+
 /// A PC is not trusted to say anything the box will later repeat in full: names and sizes are capped.
 fn clean(raw: &Value) -> Value {
     let list = |k: &str, cap: usize, f: &dyn Fn(&Value) -> Value| -> Vec<Value> { raw[k].as_array().into_iter().flatten().take(cap).map(f).collect() };
@@ -443,6 +769,7 @@ fn clean(raw: &Value) -> Value {
         "updates": updates,
         "updates_note": raw["updates_note"].as_str().map(|n| text(&json!(n), 200)),
         "certs": list("certs", 50, &|c| json!({"name": text(&c["name"], 100), "expires_ms": c["expires_ms"].as_u64().unwrap_or(0)})),
+        "shared_systems": clean_shared_systems(raw),
     })
 }
 
@@ -454,10 +781,74 @@ fn security_count(scan: &Value) -> usize {
     scan["updates"].as_array().into_iter().flatten().filter(|u| u["security"] == true).count()
 }
 
+/// Persist discovered shared-drive systems of record into `<root_data_dir>/company/shared_systems.json` (`0600`).
+pub fn record_shared_systems(
+    root: &Path,
+    node_id: &str,
+    node_name: &str,
+    owner_person_id: &str,
+    systems: &[Value],
+) {
+    let p = shared_systems_path(root);
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let now = now_millis();
+    lock_file!(p);
+    let mut existing = load_shared_systems(root);
+    existing.retain(|e| e["node_id"].as_str() != Some(node_id));
+    for s in systems {
+        let name = text(&s["name"], 120);
+        let spath = text(&s["path"], 240);
+        if name.is_empty() || spath.is_empty() {
+            continue;
+        }
+        let mut owners: Vec<String> = s["owners"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|o| text(o, 80))
+            .filter(|o| !o.is_empty())
+            .collect();
+        if owners.is_empty() && !owner_person_id.is_empty() && owner_person_id != "default" {
+            owners.push(owner_person_id.to_string());
+        }
+        let id = format!(
+            "sys-{}-{}",
+            crate::slugify(node_id),
+            crate::slugify(&spath)
+        );
+        existing.push(json!({
+            "id": id,
+            "name": name,
+            "path": spath,
+            "owners": owners,
+            "update_rhythm": text(&s["update_rhythm"], 40),
+            "row_hint": text(&s["row_hint"], 140),
+            "node_id": node_id,
+            "node_name": node_name,
+            "reported_ms": now,
+        }));
+    }
+    let body = json!({
+        "version": 1,
+        "updated_ms": now,
+        "systems": existing,
+    });
+    if let Ok(bytes) = serde_json::to_vec_pretty(&body) {
+        let _ = atomic_write_bytes_with_mode(&p, &bytes, Some(0o600));
+    }
+}
+
 /// A PC's report arrived. Keeps it, and settles any job waiting for a fresh look at this PC.
 pub fn on_report(root: &Path, node: &DesktopNode, raw: &Value) {
     let scan = clean(raw);
     let now = now_millis();
+    if let Some(systems) = scan["shared_systems"].as_array() {
+        if !systems.is_empty() || raw.get("shared_systems").is_some() {
+            record_shared_systems(root, &node.id, &node.name, &node.owner_person_id, systems);
+        }
+    }
     edit(root, |st| {
         let pc = &mut st["pcs"][node.id.as_str()];
         let mut history = pc["history"].as_array().cloned().unwrap_or_default();

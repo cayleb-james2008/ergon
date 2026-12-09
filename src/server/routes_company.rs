@@ -854,6 +854,59 @@ pub(super) fn try_route_company_work(
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
+        ("GET", "/api/company/shared-systems") => {
+            let systems = crate::pc_inventory::load_shared_systems(&root_cfg.data_dir);
+            respond_json(stream, 200, &json!({ "ok": true, "systems": systems }))
+        }
+        ("GET", "/api/onboarding/interview") => {
+            respond_json(
+                stream,
+                200,
+                &crate::company_workflows::get_interview_status(&runtime.cfg.data_dir, person),
+            )
+        }
+        ("POST", "/api/onboarding/interview") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            match crate::company_workflows::submit_interview(
+                &root_cfg.data_dir,
+                &runtime.cfg.data_dir,
+                caller_role,
+                person,
+                &parsed,
+            ) {
+                Ok(res) => respond_json(stream, 200, &res),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("POST", "/api/company/workflows/intake") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            match crate::company_workflows::intake_paper_or_phone(
+                &root_cfg.data_dir,
+                &runtime.cfg,
+                caller_role,
+                person,
+                &parsed,
+            ) {
+                Ok(wf) => respond_json(stream, 201, &json!({ "ok": true, "workflow": wf.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
         ("GET", "/api/company/workflows") => {
             let caller_role = if auth_enforced {
                 principal.map(|p| p.role).unwrap_or(auth::Role::Member)

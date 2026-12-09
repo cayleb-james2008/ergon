@@ -5085,9 +5085,35 @@ export type TeamChampion = {
   created_ms?: number;
 };
 
+export type DigitalScoreBreakdown = {
+  digital_score: number;
+  digital_score_by_workflows?: number;
+  digital_score_by_minutes?: number;
+  workflows: {
+    total: number;
+    manual: number;
+    assisted: number;
+    automated: number;
+    shares: { manual: number; assisted: number; automated: number };
+  };
+  minutes_per_week: {
+    total: number;
+    manual: number;
+    assisted: number;
+    automated: number;
+    shares: { manual: number; assisted: number; automated: number };
+  };
+};
+
 export type ManagementReadinessPayload = {
   ok?: boolean;
   overall_score: number;
+  digital_score?: number;
+  summary_line?: string;
+  workflows?: DigitalScoreBreakdown["workflows"];
+  minutes_per_week?: DigitalScoreBreakdown["minutes_per_week"];
+  by_role?: Array<DigitalScoreBreakdown & { role: string }>;
+  by_person?: Array<DigitalScoreBreakdown & { person_id: string; name: string; role: string }>;
   dimensions: ReadinessDimension[];
   champions: TeamChampion[];
 };
@@ -5099,7 +5125,13 @@ export async function getManagementReadiness(): Promise<Res<ManagementReadinessP
     ok: true,
     data: {
       ok: r.data.ok,
-      overall_score: Number(r.data.overall_score ?? 0),
+      overall_score: Number(r.data.overall_score ?? r.data.digital_score ?? 0),
+      digital_score: typeof r.data.digital_score === "number" ? r.data.digital_score : Number(r.data.overall_score ?? 0),
+      summary_line: typeof r.data.summary_line === "string" ? r.data.summary_line : undefined,
+      workflows: r.data.workflows,
+      minutes_per_week: r.data.minutes_per_week,
+      by_role: Array.isArray(r.data.by_role) ? r.data.by_role : [],
+      by_person: Array.isArray(r.data.by_person) ? r.data.by_person : [],
       dimensions: Array.isArray(r.data.dimensions) ? r.data.dimensions : [],
       champions: Array.isArray(r.data.champions) ? r.data.champions : [],
     },

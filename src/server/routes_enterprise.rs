@@ -583,7 +583,7 @@ pub(super) fn try_route_enterprise(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
-        ("GET", "/api/management/readiness") => {
+        ("GET", "/api/management/readiness" | "/api/enterprise/readiness") => {
             if !is_admin_caller(state, req, person, principal, auth_enforced) {
                 return Some(respond_err(
                     stream,

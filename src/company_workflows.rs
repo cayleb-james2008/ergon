@@ -926,6 +926,11 @@ pub fn tool(
                 .map_err(|(_, m)| m)?;
             Ok(json!({ "ok": true, "workflow": wf.to_json() }).to_string())
         }
+        "tell" => {
+            let wf = tell_workflow(root_data_dir, role, person_id, args)
+                .map_err(|(_, m)| m)?;
+            Ok(json!({ "ok": true, "workflow": wf.to_json() }).to_string())
+        }
         "update" => {
             let id = args["id"]
                 .as_str()
@@ -950,9 +955,427 @@ pub fn tool(
             Ok(json!({ "ok": true, "workflow": wf.to_json() }).to_string())
         }
         other => Err(format!(
-            "unknown workflow action '{other}': expected list, get, save, update, or link_tool"
+            "unknown workflow action '{other}': expected list, get, save, tell, update, or link_tool"
         )),
     }
+}
+
+/// Save a paper, phone, or employee-told workflow (`source: "told"`, `state: "manual"`).
+/// Available to every signed-in employee for company or own-role workflows.
+pub fn tell_workflow(
+    root_data_dir: &Path,
+    role: Role,
+    person_id: &str,
+    args: &Value,
+) -> Result<CompanyWorkflow, (u16, String)> {
+    let mut normalized = args.clone();
+    if !normalized.is_object() {
+        normalized = json!({});
+    }
+    let scope = normalized["scope"].as_str().unwrap_or("company").trim().to_ascii_lowercase();
+    if !role.can_manage_clients() {
+        let own_role = format!("role:{}", role.as_str());
+        if !scope.is_empty() && scope != "company" && scope != own_role {
+            return Err((
+                403,
+                format!(
+                    "forbidden: role '{}' can only record company or {} workflows",
+                    role.as_str(),
+                    own_role
+                ),
+            ));
+        }
+    }
+    normalized["source"] = json!("told");
+    if normalized["state"].is_null() || !role.can_manage_clients() {
+        normalized["state"] = json!("manual");
+    }
+    if normalized["upsert"].is_null() {
+        normalized["upsert"] = json!(true);
+    }
+    save_workflow_inner(root_data_dir, person_id, &normalized)
+}
+
+fn parse_minutes_from_text(text: &str) -> Option<f64> {
+    let low = text.to_ascii_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    for pair in words.windows(2) {
+        if matches!(pair[1], "min" | "mins" | "minute" | "minutes") {
+            if let Ok(n) = pair[0].parse::<f64>() {
+                if (1.0..=1440.0).contains(&n) {
+                    return Some(n);
+                }
+            }
+        }
+        if matches!(pair[1], "hr" | "hrs" | "hour" | "hours") {
+            if let Ok(n) = pair[0].parse::<f64>() {
+                let mins = n * 60.0;
+                if (1.0..=1440.0).contains(&mins) {
+                    return Some(mins);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn infer_cadence_from_text(text: &str) -> &'static str {
+    let low = text.to_ascii_lowercase();
+    if ["every day", "everyday", "daily", "each morning", "each day", "weekday"]
+        .iter()
+        .any(|k| low.contains(k))
+    {
+        "day"
+    } else if ["every week", "weekly", "each week", "every monday", "every tuesday", "every wednesday", "every thursday", "every friday"]
+        .iter()
+        .any(|k| low.contains(k))
+    {
+        "week"
+    } else if ["every month", "monthly", "each month"].iter().any(|k| low.contains(k)) {
+        "month"
+    } else {
+        "irregular"
+    }
+}
+
+/// Intake a paper/scan photo (via `ocr.rs`) or phone-told step into `company/workflows.json`
+/// with `source: "told"` and `state: "manual"`.
+pub fn intake_paper_or_phone(
+    root_data_dir: &Path,
+    person_cfg: &crate::Config,
+    role: Role,
+    person: &crate::Person,
+    args: &Value,
+) -> Result<CompanyWorkflow, (u16, String)> {
+    let file_rel = args["file"]
+        .as_str()
+        .or_else(|| args["path"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let ocr_text = match file_rel {
+        Some(rel) => {
+            let full = crate::tools::sandbox_path(&person_cfg.workspace_dir, rel)
+                .map_err(|e| (400, e))?;
+            if !full.is_file() {
+                return Err((404, format!("scan file '{rel}' not found in workspace")));
+            }
+            match crate::ocr::extract_text_with_fallback(&full) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    if args["note"].as_str().or_else(|| args["description"].as_str()).is_some() {
+                        None
+                    } else {
+                        return Err((400, format!("could not read scan '{rel}': {e}")));
+                    }
+                }
+            }
+        }
+        None => None,
+    };
+
+    let note = args["note"]
+        .as_str()
+        .or_else(|| args["description"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let combined = [ocr_text.as_deref(), note].into_iter().flatten().collect::<Vec<_>>().join("\n");
+    let lines: Vec<String> = combined
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+
+    let name = args["name"]
+        .as_str()
+        .or_else(|| args["title"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| lines.first().cloned())
+        .or_else(|| file_rel.map(|f| f.rsplit('/').next().unwrap_or(f).to_string()))
+        .ok_or((400, "workflow name, note, or scan file is required".to_string()))?;
+
+    let owner_label = if person.name.trim().is_empty() {
+        person.id.clone()
+    } else {
+        person.name.clone()
+    };
+
+    let steps = if args["steps"].is_array() && !args["steps"].as_array().unwrap().is_empty() {
+        args["steps"].clone()
+    } else {
+        let mut parsed_steps: Vec<Value> = Vec::new();
+        for l in &lines {
+            let low = l.to_ascii_lowercase();
+            if low.starts_with("owner:") || low.starts_with("time by hand:") {
+                continue;
+            }
+            if parsed_steps.is_empty() && l == &name && lines.len() > 1 {
+                continue;
+            }
+            let tool = if file_rel.is_some() && low.contains("paper") {
+                "Paper scan"
+            } else if low.contains("phone") || low.contains("call") {
+                "Phone"
+            } else {
+                "Manual"
+            };
+            parsed_steps.push(json!({
+                "order": parsed_steps.len() + 1,
+                "owner": owner_label,
+                "tool_or_app": tool,
+                "action": l,
+                "evidence_ids": file_rel.map(|f| vec![f.to_string()]).unwrap_or_default(),
+            }));
+        }
+        if parsed_steps.is_empty() {
+            parsed_steps.push(json!({
+                "order": 1,
+                "owner": owner_label,
+                "tool_or_app": if file_rel.is_some() { "Paper scan" } else { "Phone" },
+                "action": name,
+                "evidence_ids": file_rel.map(|f| vec![f.to_string()]).unwrap_or_default(),
+            }));
+        }
+        Value::Array(parsed_steps)
+    };
+
+    let cadence = args["cadence"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| infer_cadence_from_text(&combined));
+    let minutes = normalize_minutes(&args["minutes_per_run"])?
+        .or_else(|| parse_minutes_from_text(&combined));
+
+    let mut payload = json!({
+        "name": name,
+        "cadence": cadence,
+        "steps": steps,
+        "handoffs": args["handoffs"],
+        "systems": args["systems"],
+        "source": "told",
+        "state": "manual",
+        "scope": args["scope"].as_str().unwrap_or("company"),
+        "upsert": true,
+    });
+    if let Some(m) = minutes {
+        payload["minutes_per_run"] = json!(m);
+    }
+    tell_workflow(root_data_dir, role, &person.id, &payload)
+}
+
+// ---------- First-sign-in employee onboarding interview ----------
+
+pub fn interview_path(person_data_dir: &Path) -> PathBuf {
+    person_data_dir.join("first_sign_in_interview.json")
+}
+
+/// Short onboarding questions reusing `learn_task` cadence and by-hand time framing.
+pub fn interview_questions() -> Vec<Value> {
+    vec![
+        json!({
+            "id": "daily_work",
+            "question": "What do you do every day or every week, and roughly how many minutes does it take by hand?",
+            "reuses": "learn_task",
+        }),
+        json!({
+            "id": "waits_on",
+            "question": "What do you wait on others for, or hand off to someone else?",
+            "reuses": "learn_task",
+        }),
+        json!({
+            "id": "paper_or_phone",
+            "question": "What stays on paper, phone calls, or manual spreadsheets?",
+            "reuses": "learn_task",
+        }),
+    ]
+}
+
+pub fn load_interview_record(person_data_dir: &Path) -> Value {
+    std::fs::read_to_string(interview_path(person_data_dir))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or_else(|| json!({ "status": "pending" }))
+}
+
+pub fn is_interview_pending(person_data_dir: &Path) -> bool {
+    load_interview_record(person_data_dir)["status"]
+        .as_str()
+        .unwrap_or("pending")
+        == "pending"
+}
+
+pub fn mark_interview_completed(person_data_dir: &Path, workflow_ids: &[String], answers: Option<&Value>) {
+    if let Some(parent) = interview_path(person_data_dir).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut rec = load_interview_record(person_data_dir);
+    rec["status"] = json!("completed");
+    rec["completed_ms"] = json!(now_millis());
+    if let Some(ans) = answers {
+        rec["answers"] = ans.clone();
+    }
+    let mut ids: Vec<String> = rec["workflow_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(String::from)
+        .collect();
+    for id in workflow_ids {
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    rec["workflow_ids"] = json!(ids);
+    if let Ok(bytes) = serde_json::to_vec_pretty(&rec) {
+        let _ = atomic_write_bytes_with_mode(&interview_path(person_data_dir), &bytes, Some(0o600));
+    }
+}
+
+pub fn get_interview_status(person_data_dir: &Path, person: &crate::Person) -> Value {
+    let rec = load_interview_record(person_data_dir);
+    let status = rec["status"].as_str().unwrap_or("pending");
+    json!({
+        "ok": true,
+        "needed": status == "pending",
+        "status": status,
+        "person_id": person.id,
+        "person_name": person.name,
+        "role": person.role,
+        "questions": interview_questions(),
+        "workflow_ids": rec["workflow_ids"].as_array().cloned().unwrap_or_default(),
+        "completed_ms": rec["completed_ms"],
+    })
+}
+
+pub fn submit_interview(
+    root_data_dir: &Path,
+    person_data_dir: &Path,
+    role: Role,
+    person: &crate::Person,
+    payload: &Value,
+) -> Result<Value, (u16, String)> {
+    let ans = if payload["answers"].is_object() {
+        &payload["answers"]
+    } else {
+        payload
+    };
+    let owner_label = if person.name.trim().is_empty() {
+        person.id.clone()
+    } else {
+        person.name.clone()
+    };
+    let mut saved: Vec<CompanyWorkflow> = Vec::new();
+
+    if let Some(arr) = payload["workflows"].as_array() {
+        for item in arr {
+            let wf = tell_workflow(root_data_dir, role, &person.id, item)?;
+            saved.push(wf);
+        }
+    } else {
+        let daily = ans["daily_work"]
+            .as_str()
+            .or_else(|| ans["what_you_do"].as_str())
+            .unwrap_or("")
+            .trim();
+        let waits_on = ans["waits_on"]
+            .as_str()
+            .or_else(|| ans["handoffs"].as_str())
+            .unwrap_or("")
+            .trim();
+        let paper = ans["paper_or_phone"]
+            .as_str()
+            .or_else(|| ans["paper"].as_str())
+            .unwrap_or("")
+            .trim();
+
+        if daily.is_empty() && paper.is_empty() {
+            return Err((
+                400,
+                "please answer what you do every day or what stays on paper/phone".to_string(),
+            ));
+        }
+
+        let explicit_mins = match normalize_minutes(&ans["minutes_per_run"])? {
+            Some(m) => Some(m),
+            None => normalize_minutes(&payload["minutes_per_run"])?,
+        };
+        let explicit_cadence = ans["cadence"]
+            .as_str()
+            .or_else(|| payload["cadence"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let handoffs = if waits_on.is_empty() {
+            json!([])
+        } else {
+            json!([{ "to": waits_on, "condition": "waiting on / handoff from onboarding interview" }])
+        };
+
+        if !daily.is_empty() {
+            let cad = explicit_cadence.unwrap_or_else(|| infer_cadence_from_text(daily));
+            let mins = explicit_mins.or_else(|| parse_minutes_from_text(daily));
+            let mut body = json!({
+                "name": truncate(daily, 90),
+                "cadence": cad,
+                "steps": [{
+                    "order": 1,
+                    "owner": owner_label,
+                    "tool_or_app": "Daily work",
+                    "action": daily,
+                }],
+                "handoffs": handoffs,
+                "source": "told",
+                "state": "manual",
+                "scope": "company",
+                "upsert": true,
+            });
+            if let Some(m) = mins {
+                body["minutes_per_run"] = json!(m);
+            }
+            saved.push(tell_workflow(root_data_dir, role, &person.id, &body)?);
+        }
+
+        if !paper.is_empty() {
+            let cad = explicit_cadence.unwrap_or_else(|| infer_cadence_from_text(paper));
+            let mins = parse_minutes_from_text(paper).or(if daily.is_empty() { explicit_mins } else { None });
+            let tool = if paper.to_ascii_lowercase().contains("phone") || paper.to_ascii_lowercase().contains("call") {
+                "Phone"
+            } else {
+                "Paper"
+            };
+            let mut body = json!({
+                "name": truncate(paper, 90),
+                "cadence": cad,
+                "steps": [{
+                    "order": 1,
+                    "owner": owner_label,
+                    "tool_or_app": tool,
+                    "action": paper,
+                }],
+                "handoffs": if daily.is_empty() { handoffs } else { json!([]) },
+                "source": "told",
+                "state": "manual",
+                "scope": "company",
+                "upsert": true,
+            });
+            if let Some(m) = mins {
+                body["minutes_per_run"] = json!(m);
+            }
+            saved.push(tell_workflow(root_data_dir, role, &person.id, &body)?);
+        }
+    }
+
+    let ids: Vec<String> = saved.iter().map(|w| w.id.clone()).collect();
+    mark_interview_completed(person_data_dir, &ids, Some(ans));
+    Ok(json!({
+        "ok": true,
+        "status": "completed",
+        "count": saved.len(),
+        "workflows": saved.iter().map(CompanyWorkflow::to_json).collect::<Vec<_>>(),
+    }))
 }
 
 /// Build the `company/workflows.json` payload for `company_map::draft`, replacing earlier

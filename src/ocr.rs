@@ -39,6 +39,83 @@ pub fn ocr_pdf_pages(path: &Path) -> Result<Vec<String>, String> {
     Ok(scan(path, &[])?.iter().map(|p| plain(p)).collect())
 }
 
+fn tesseract_image(path: &Path) -> Result<String, String> {
+    let mut cmd = Command::new("tesseract");
+    cmd.arg(path).arg("stdout").arg("--psm").arg("6");
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("tesseract unavailable: {e}"))?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(s) if s.success() => {
+                let out = child
+                    .wait_with_output()
+                    .map_err(|e| e.to_string())?;
+                return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+            }
+            Some(s) => return Err(format!("tesseract failed ({s})")),
+            None if start.elapsed() > Duration::from_secs(30) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("tesseract timed out".into());
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// Extract text from a photo/scan or PDF, using the installed document-reading add-on first
+/// and falling back to PDF text layer or local `tesseract` when available.
+pub fn extract_text_with_fallback(path: &Path) -> Result<String, String> {
+    if is_picture(path) {
+        if installed() {
+            return Ok(ocr_pdf_pages(path)?.join("\n\n"));
+        }
+        return tesseract_image(path);
+    }
+    let pages = typed_pages(path)?;
+    if installed() {
+        return Ok(fill(path, pages)?.join("\n\n"));
+    }
+    let non_empty: Vec<String> = pages
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if !non_empty.is_empty() {
+        return Ok(non_empty.join("\n\n"));
+    }
+    static FALLBACK_SEQ: AtomicU32 = AtomicU32::new(0);
+    let tmp = std::env::temp_dir().join(format!(
+        "ergon-tess-{}-{}",
+        std::process::id(),
+        FALLBACK_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let out = (|| -> Result<String, String> {
+        let images = rasterize(path, &tmp, &[])?;
+        let mut texts = Vec::new();
+        for img in images {
+            let txt = tesseract_image(&img)?;
+            if !txt.is_empty() {
+                texts.push(txt);
+            }
+        }
+        if texts.is_empty() {
+            Err(NOT_INSTALLED.into())
+        } else {
+            Ok(texts.join("\n\n"))
+        }
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    out
+}
+
 /// Each page's text: the PDF's own text where it has one, the add-on's reading
 /// where it does not. Blank pages stay blank when the add-on is not installed.
 pub fn document_pages(path: &Path) -> Result<Vec<String>, String> {

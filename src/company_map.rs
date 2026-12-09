@@ -14,6 +14,7 @@ use std::path::Path;
 pub const KIND: &str = "company_map";
 const MAX_MAIL: usize = 20_000;
 const SAMPLE_MAIL: usize = 40;
+const SAMPLE_CHAT: usize = 40;
 const SAMPLE_EVENTS: usize = 30;
 const SAMPLE_FILES: usize = 25;
 /// Mail, events and files that must be on the box before the first picture is drawn by itself.
@@ -231,44 +232,245 @@ fn files_digest(cfg: &Config, root: &Path, tables: &[(String, Vec<String>, u64)]
     (out, files.len() + tables.len())
 }
 
-/// 1 for a mailbox, 2 for a calendar, 0 for any other table, by the columns it has.
-fn kind_of(cols: &[String]) -> u8 {
-    let has = |c: &str| cols.iter().any(|x| x == c);
-    if has("from") && has("subject") { 1 } else if has("subject") && has("start") { 2 } else { 0 }
+struct ChatMsg {
+    id: String,
+    platform: String,
+    channel: String,
+    from: String,
+    email: String,
+    day: u64,
+    body: String,
 }
 
-/// Reads what the box holds (imported mail and calendars, company files, imported tables) into one bounded digest.
+fn chat_digest(
+    root: &Path,
+    sources: &[&str],
+    domain: Option<&str>,
+    days: &mut HashMap<String, u64>,
+) -> (Vec<String>, usize, String) {
+    let mut msgs: Vec<ChatMsg> = sources
+        .iter()
+        .flat_map(|s| rows_of(root, s, MAX_MAIL))
+        .filter_map(|o| {
+            let (platform, channel, from, email, date, body) = crate::import_chat::row_fields(&o);
+            let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+            if body.is_empty() || (from.is_empty() && email.is_empty()) {
+                return None;
+            }
+            if crate::harness_memory::contains_secret_pattern(&body) {
+                return None;
+            }
+            Some(ChatMsg {
+                id: String::new(),
+                platform: if platform.is_empty() { "chat".into() } else { platform },
+                channel: if channel.is_empty() { "general".into() } else { channel },
+                from,
+                email,
+                day: day_of(&date),
+                body,
+            })
+        })
+        .collect();
+    if msgs.is_empty() {
+        return (vec![], 0, domain.map(|d| d.trim_start_matches('@').to_lowercase()).unwrap_or_default());
+    }
+    msgs.sort_by_key(|m| m.day);
+    for (i, m) in msgs.iter_mut().enumerate() {
+        m.id = format!("ch{}", i + 1);
+        days.insert(m.id.clone(), m.day);
+    }
+
+    let resolved_domain = domain
+        .map(|d| d.trim_start_matches('@').to_lowercase())
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| {
+            let mut by_dom: HashMap<&str, usize> = HashMap::new();
+            for m in &msgs {
+                if let Some(d) = m.email.split('@').nth(1).filter(|d| !FREE_MAIL.contains(d)) {
+                    *by_dom.entry(d).or_default() += 1;
+                }
+            }
+            by_dom
+                .iter()
+                .max_by_key(|(d, n)| (**n, std::cmp::Reverse(**d)))
+                .map(|(d, _)| d.to_string())
+                .unwrap_or_default()
+        });
+
+    let date = |d: u64| {
+        if d == 0 {
+            "?".to_string()
+        } else {
+            let (y, m, d) = crate::scheduler::civil_from_days(d as i64);
+            format!("{y}-{m:02}-{d:02}")
+        }
+    };
+
+    let mut out = vec!["CHAT PEOPLE (Slack / Teams)".to_string()];
+    let mut senders: BTreeMap<String, (String, usize, std::collections::BTreeSet<String>)> =
+        BTreeMap::new();
+    for m in &msgs {
+        let key = if !m.from.is_empty() {
+            m.from.clone()
+        } else {
+            m.email.clone()
+        };
+        let entry = senders
+            .entry(key)
+            .or_insert_with(|| (m.email.clone(), 0, std::collections::BTreeSet::new()));
+        if entry.0.is_empty() && !m.email.is_empty() {
+            entry.0 = m.email.clone();
+        }
+        entry.1 += 1;
+        entry.2.insert(m.channel.clone());
+    }
+    for (name, (email, cnt, chans)) in senders.iter().take(40) {
+        let ch_list: Vec<&str> = chans.iter().map(String::as_str).collect();
+        let staff = if !resolved_domain.is_empty() && email.ends_with(&format!("@{resolved_domain}")) {
+            " [staff]"
+        } else {
+            ""
+        };
+        out.push(format!(
+            "{name}{} | {email} | #{}: {cnt} msgs",
+            staff,
+            ch_list.join(", #")
+        ));
+    }
+
+    // Group repeated chat workflow discussions by channel + opening words.
+    let mut by_topic: BTreeMap<String, Vec<&ChatMsg>> = BTreeMap::new();
+    for m in &msgs {
+        let prefix: String = m
+            .body
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() > 2)
+            .take(4)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        if !prefix.is_empty() {
+            by_topic
+                .entry(format!("{}::{}", m.channel, prefix))
+                .or_default()
+                .push(m);
+        }
+    }
+    let mut repeated: Vec<_> = by_topic.values().filter(|g| g.len() >= 2).collect();
+    repeated.sort_by_key(|g| std::cmp::Reverse(g.len()));
+    if !repeated.is_empty() {
+        out.push("CHAT RECURRING WORKFLOW THREADS".to_string());
+        for g in repeated.iter().take(15) {
+            let ids: Vec<String> = g.iter().take(5).map(|m| m.id.clone()).collect();
+            out.push(format!(
+                "#{} x{} [{}]: {}",
+                g[0].channel,
+                g.len(),
+                ids.join(", "),
+                clip(&g[0].body, 180)
+            ));
+        }
+    }
+
+    out.push("CHAT MESSAGES".to_string());
+    let step = (msgs.len() / SAMPLE_CHAT.max(1)).max(1);
+    for m in msgs.iter().step_by(step).take(SAMPLE_CHAT) {
+        let who = if m.email.is_empty() {
+            m.from.clone()
+        } else {
+            format!("{} <{}>", m.from, m.email)
+        };
+        out.push(format!(
+            "{} {} [{}] #{} {}: {}",
+            m.id,
+            date(m.day),
+            m.platform,
+            m.channel,
+            who,
+            clip(&m.body, 260)
+        ));
+    }
+    (out, msgs.len(), resolved_domain)
+}
+
+fn shared_systems_digest(root: &Path, days: &mut HashMap<String, u64>) -> (Vec<String>, usize) {
+    let systems = crate::pc_inventory::load_shared_systems(root);
+    if systems.is_empty() {
+        return (vec![], 0);
+    }
+    let mut out = vec!["SHARED DRIVE SYSTEMS OF RECORD".to_string()];
+    for (i, s) in systems.iter().take(40).enumerate() {
+        let id = format!("s{}", i + 1);
+        days.insert(id.clone(), 0);
+        let name = s["name"].as_str().unwrap_or("");
+        let path = s["path"].as_str().unwrap_or("");
+        let owners = s["owners"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rhythm = s["update_rhythm"].as_str().unwrap_or("active");
+        let hint = s["row_hint"].as_str().unwrap_or("");
+        out.push(format!(
+            "{id}: \"{name}\" at {path} | owners: {} | update_rhythm: {rhythm} | {hint}",
+            if owners.is_empty() { "unassigned" } else { &owners }
+        ));
+    }
+    (out, systems.len())
+}
+
+/// 1 for a mailbox, 2 for a calendar, 3 for chat history (Slack/Teams), 0 for any other table.
+fn kind_of(cols: &[String]) -> u8 {
+    let has = |c: &str| cols.iter().any(|x| x == c);
+    if has("from") && has("subject") {
+        1
+    } else if has("subject") && has("start") {
+        2
+    } else if has("from") && has("body") && (has("channel") || has("platform")) {
+        3
+    } else {
+        0
+    }
+}
+
+/// Reads what the box holds (imported mail, chat, calendars, company files, shared-drive systems, imported tables) into one bounded digest.
 pub fn gather(cfg: &Config, root: &Path, domain: Option<&str>) -> Evidence {
     let all = imported(root);
     let pick = |k: u8| all.iter().filter(|(_, c, _)| kind_of(c) == k).map(|(s, _, _)| s.as_str()).collect::<Vec<_>>();
     let tables: Vec<_> = all.iter().filter(|(_, c, _)| kind_of(c) == 0).cloned().collect();
     let mut days = HashMap::new();
-    let (mail, n_mail, domain) = mail_digest(root, &pick(1), domain, &mut days);
+    let (mail, n_mail, mail_domain) = mail_digest(root, &pick(1), domain, &mut days);
+    let dom_opt = if mail_domain.is_empty() { domain } else { Some(mail_domain.as_str()) };
+    let (chat, n_chat, chat_domain) = chat_digest(root, &pick(3), dom_opt, &mut days);
+    let final_domain = if !mail_domain.is_empty() { mail_domain } else { chat_domain };
     let (cal, n_cal) = calendar_digest(root, &pick(2), &mut days);
     let (files, n_files) = files_digest(cfg, root, &tables, &mut days);
-    let text = [mail, cal, files].concat().join("\n");
-    Evidence { text, days, rows: n_mail + n_cal + n_files, domain }
+    let (sys, n_sys) = shared_systems_digest(root, &mut days);
+    let text = [mail, chat, cal, files, sys].concat().join("\n");
+    Evidence { text, days, rows: n_mail + n_chat + n_cal + n_files + n_sys, domain: final_domain }
 }
 
 // ---------- the model's draft, checked against what was read ----------
 
 const SYSTEM: &str = concat!(
-    "You read a company's own mail, calendar and files and draw its first map for the owner. Everything must come from the evidence: ",
+    "You read a company's own mail, chat history (Slack/Teams), calendar, shared-drive systems of record and files and draw its first map for the owner. Everything must come from the evidence: ",
     "a person, client, tool, job, workflow or handoff that is not in it does not exist, so leave it out. Names are written as the evidence writes them.\n",
     "Reply with strictly valid JSON: {\"people\": [{\"name\", \"email\", \"role\", \"evidence\": [ids]}], ",
     "\"partners\": [{\"name\", \"kind\": \"client|supplier|other\", \"evidence\": [ids]}], \"tools\": [{\"name\", \"evidence\": [ids]}], ",
     "\"tasks\": [{\"what\", \"who\", \"every\": \"day|week|month|quarter|year|irregular\", \"evidence\": [ids]}], ",
     "\"workflows\": [{\"name\", \"trigger\", \"cadence\": \"day|week|month|quarter|year|irregular\", \"steps\": [{\"order\": 1, \"owner\", \"tool_or_app\", \"input\", \"output\", \"action\", \"evidence\": [ids]}], \"handoffs\": [{\"to\", \"condition\", \"evidence\": [ids]}]}], ",
     "\"handoffs\": [{\"from\", \"to\", \"condition\", \"evidence\": [ids]}]}\n",
-    "- people: staff of THIS company only (they write from its own address, or are named as colleagues). Never a customer, supplier or other outside contact. ",
-    "role is the job title when a signature or announcement gives it; otherwise the job they clearly do, in one to three words; \"\" when nothing shows it.\n",
+    "- people: staff of THIS company only (they write from its own address or company chat, or are named as colleagues). Never a customer, supplier or other outside contact. ",
+    "role is the job title when a signature, profile or announcement gives it; otherwise the job they clearly do, in one to three words; \"\" when nothing shows it.\n",
     "- partners: outside organizations or households the company deals with: clients (they buy), suppliers (they sell to it), other. One entry each, named as the evidence names them.\n",
-    "- tools: software or services the staff use or mention, by name (not generic words like email or phone).\n",
+    "- tools: software, services, or shared-drive spreadsheets/systems of record the staff use or mention, by name (not generic words like email or phone).\n",
     "- tasks: work that comes round again (the same job on a new day, week or month). what = a short plain sentence starting with a verb; who = a name from people, or \"\"; every = how often it comes round. ",
     "At least two different ids on different days. A one-off job is not a task.\n",
-    "- workflows: multi-step processes shown in files or mail (with ordered steps, owner role or person, tool_or_app, input, output, action). Every step MUST cite at least one evidence id.\n",
+    "- workflows: multi-step processes shown in mail, Slack/Teams chat, shared-drive systems, or files (with ordered steps, owner role or person, tool_or_app, input, output, action). Include chat-only workflows too. Every step MUST cite at least one evidence id.\n",
     "- handoffs: edges where work passes from one role or workflow to another role or workflow (from, to, condition, evidence ids).\n",
-    "- evidence = the ids the evidence shows (m12, c3, f2, t1). Cite only ids you were shown."
+    "- evidence = the ids the evidence shows (m12, ch3, c3, f2, s1, t1). Cite only ids you were shown."
 );
 
 /// "every week", "now and then": how often a job comes round, in words.
@@ -479,7 +681,7 @@ pub fn draft(root: &Path, map: &Value, now: u64) -> Value {
 fn steps_of(map: &Value, read: usize) -> (String, Vec<String>) {
     let n = |k: &str| map[k].as_array().map_or(0, Vec::len);
     let wf_note = if n("workflows") > 0 { format!(", {} workflows", n("workflows")) } else { String::new() };
-    let summary = format!("I read {read} things (mail, calendar and files) and found {} people, {} clients and suppliers, {} tools{wf_note} and {} jobs that come round again.", n("people"), n("partners"), n("tools"), n("tasks"));
+    let summary = format!("I read {read} things (mail, chat, calendar, shared drives and files) and found {} people, {} clients and suppliers, {} tools{wf_note} and {} jobs that come round again.", n("people"), n("partners"), n("tools"), n("tasks"));
     let more = |k: &str, shown: usize| if n(k) > shown { format!(" and {} more", n(k) - shown) } else { String::new() };
     let mut steps = vec![];
     if n("people") > 0 { steps.push(format!("People: {}{}", map["people"].as_array().unwrap().iter().take(8).map(|p| format!("{}{}", p["name"].as_str().unwrap_or(""), p["role"].as_str().filter(|r| !r.is_empty()).map_or(String::new(), |r| format!(" ({r})")))).collect::<Vec<_>>().join(", "), more("people", 8))); }
@@ -503,7 +705,12 @@ fn run(root: &Path, person_dir: &Path, thread: &str, ev: &Evidence, ask: impl Fn
         return Err("a map of the company is already waiting for a yes on the Today list: answer that card first".into());
     }
     let started = std::time::Instant::now();
-    let (reply, usage) = ask(&[json!({"role": "system", "content": SYSTEM}), json!({"role": "user", "content": format!("The company's own mail address ends in @{}.\n\n{}", ev.domain, ev.text)})])?;
+    let user_msg = if ev.domain.is_empty() {
+        ev.text.clone()
+    } else {
+        format!("The company's own mail address ends in @{}.\n\n{}", ev.domain, ev.text)
+    };
+    let (reply, usage) = ask(&[json!({"role": "system", "content": SYSTEM}), json!({"role": "user", "content": user_msg})])?;
     let map = verify(&reply, ev);
     if ["people", "partners", "tools", "tasks", "workflows", "handoffs"].iter().all(|k| map[k].as_array().is_none_or(|a| a.is_empty())) {
         return Err("I read the mail, calendar and files but found nothing in them I could stand behind; more mail or files will help".into());
@@ -549,7 +756,8 @@ pub fn first_day(cfg: &Config, root: &Path, admin_dir: &Path, now: u64) -> Optio
     }
     let has_directory = std::fs::read_to_string(root.join("company/desk/directory.json")).is_ok_and(|t| t.trim().len() > 4);
     let read: usize = imported(root).iter().filter(|(_, c, _)| kind_of(c) > 0).map(|(_, _, n)| *n as usize).sum();
-    if has_directory || read + crate::shared_files::list(root, Role::Admin, "default", "").len() < MIN_ROWS {
+    let shared_sys = crate::pc_inventory::load_shared_systems(root).len();
+    if has_directory || read + shared_sys + crate::shared_files::list(root, Role::Admin, "default", "").len() < MIN_ROWS {
         return None;
     }
     let tries = st["tries"].as_u64().unwrap_or(0) + 1;

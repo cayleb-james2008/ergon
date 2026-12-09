@@ -276,6 +276,7 @@ export function ManageApp({
   const [savingAgent, setSavingAgent] = useState(false);
 
   const [readiness, setReadiness] = useState<ManagementReadinessPayload | null>(null);
+  const [showDigitalDrilldown, setShowDigitalDrilldown] = useState(false);
   const [champName, setChampName] = useState("");
   const [champRole, setChampRole] = useState("");
   const [champFocus, setChampFocus] = useState("");
@@ -485,6 +486,77 @@ export function ManageApp({
   );
 
   const runningSwarms = managementSwarms.filter((sw) => sw.status === "running").length;
+  const digitalScore = Math.round(readiness?.digital_score ?? readiness?.overall_score ?? 0);
+  const digitalSummary =
+    readiness?.summary_line ||
+    (readiness?.workflows?.total
+      ? `Digital score: ${digitalScore}% (${readiness.workflows.automated} automated, ${readiness.workflows.assisted} assisted, ${readiness.workflows.manual} manual · ${readiness.minutes_per_week?.total ?? 0} min/wk)`
+      : `Digital score: ${digitalScore}% (no company workflows mapped yet)`);
+  const byRoleScores = readiness?.by_role ?? [];
+  const byPersonScores = readiness?.by_person ?? [];
+
+  const renderDigitalDrilldown = () => (
+    <div className="mt-3 flex flex-col gap-3 border-t border-hairline pt-3 text-xs">
+      {readiness?.workflows && (
+        <div className="flex flex-wrap gap-4 text-ink-2">
+          <span>
+            <strong className="font-medium text-ink">Workflows:</strong>{" "}
+            {readiness.workflows.shares.automated}% automated ({readiness.workflows.automated}),{" "}
+            {readiness.workflows.shares.assisted}% assisted ({readiness.workflows.assisted}),{" "}
+            {readiness.workflows.shares.manual}% manual ({readiness.workflows.manual})
+          </span>
+          {readiness.minutes_per_week && (
+            <span>
+              <strong className="font-medium text-ink">Time/wk:</strong>{" "}
+              {readiness.minutes_per_week.shares.automated}% automated ({readiness.minutes_per_week.automated}m),{" "}
+              {readiness.minutes_per_week.shares.assisted}% assisted ({readiness.minutes_per_week.assisted}m),{" "}
+              {readiness.minutes_per_week.shares.manual}% manual ({readiness.minutes_per_week.manual}m)
+            </span>
+          )}
+        </div>
+      )}
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+        <div className="min-w-0 rounded-md border border-hairline bg-board p-3">
+          <div className="mb-1.5 font-medium text-ink">By role</div>
+          {byRoleScores.length === 0 ? (
+            <p className="text-ink-2">No role breakdown yet.</p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {byRoleScores.map((r) => (
+                <li key={r.role} className="flex items-center justify-between gap-2 text-ink-2">
+                  <span className="truncate font-medium text-ink">{scrubUserText(r.role)}</span>
+                  <span className="shrink-0 font-mono tabular-nums">
+                    {r.digital_score}% · {r.workflows.automated}/{r.workflows.assisted}/{r.workflows.manual} · {r.minutes_per_week.total}m
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="min-w-0 rounded-md border border-hairline bg-board p-3">
+          <div className="mb-1.5 font-medium text-ink">By person</div>
+          {byPersonScores.length === 0 ? (
+            <p className="text-ink-2">No person breakdown yet.</p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {byPersonScores.map((p) => (
+                <li key={p.person_id} className="flex items-center justify-between gap-2 text-ink-2">
+                  <span className="truncate font-medium text-ink">
+                    {scrubUserText(p.name)}
+                    {p.role ? ` (${scrubUserText(p.role)})` : ""}
+                  </span>
+                  <span className="shrink-0 font-mono tabular-nums">
+                    {p.digital_score}% · {p.workflows.automated}/{p.workflows.assisted}/{p.workflows.manual} · {p.minutes_per_week.total}m
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
   const renderCompany = () => (
     <div className="mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-8">
       <header>
@@ -494,6 +566,25 @@ export function ManageApp({
           {needsCount ? `${needsCount} ${needsCount === 1 ? "thing needs" : "things need"} you.` : "Nothing needs you right now."}
         </p>
       </header>
+
+      <section aria-label="Digital score" className="rounded-xl border border-hairline bg-surface px-4 py-3 shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Gauge className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
+            <span className="truncate text-sm font-medium text-ink">{digitalSummary}</span>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={showDigitalDrilldown}
+            onClick={() => setShowDigitalDrilldown((v) => !v)}
+          >
+            {showDigitalDrilldown ? "Hide breakdown" : "By role & person"}
+          </Button>
+        </div>
+        {showDigitalDrilldown && renderDigitalDrilldown()}
+      </section>
 
       <WorkFlow
         stages={[
@@ -2237,17 +2328,20 @@ export function ManageApp({
   const renderReadinessEvals = () => {
     const dims = readiness?.dimensions ?? [];
     const champions = readiness?.champions ?? [];
-    const overallScore = Math.round(readiness?.overall_score ?? 0);
+    const overallScore = Math.round(readiness?.digital_score ?? readiness?.overall_score ?? 0);
 
     return (
       <div className="flex min-w-0 flex-col gap-5">
-        {/* 6-Dimension Readiness Scorecard & Champions */}
+        {/* Digital Score & Champions */}
         <div className="grid min-w-0 gap-4 lg:grid-cols-3">
           <div className="flex min-w-0 flex-col gap-4 rounded-lg border border-hairline bg-surface p-4 shadow-card lg:col-span-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Gauge className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                <h2 className="text-ui font-medium text-ink">Readiness</h2>
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-2">
+                  <Gauge className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                  <h2 className="text-ui font-medium text-ink">Readiness</h2>
+                </div>
+                <p className="text-xs text-ink-2">{digitalSummary}</p>
               </div>
               <ProgressCircle value={overallScore} radius={22} strokeWidth={5} variant="success">
                 <span className="font-mono text-xs font-medium text-ink tabular-nums">
@@ -2258,16 +2352,19 @@ export function ManageApp({
 
             {dims.length === 0 ? (
               <p className="rounded-md bg-board px-3 py-6 text-center text-xs text-ink-2">
-                Readiness scorecard will populate as context, verification checks, and playbooks grow.
+                Digital score will populate as company workflows are mapped, told, or automated.
               </p>
             ) : (
-              <BarList
-                data={dims.map((d) => ({
-                  name: d.label,
-                  value: Math.round(d.score),
-                }))}
-                valueFormatter={(v) => `${v}%`}
-              />
+              <>
+                <BarList
+                  data={dims.map((d) => ({
+                    name: d.label,
+                    value: Math.round(d.score),
+                  }))}
+                  valueFormatter={(v) => `${v}%`}
+                />
+                {renderDigitalDrilldown()}
+              </>
             )}
           </div>
 

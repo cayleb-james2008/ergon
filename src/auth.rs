@@ -420,6 +420,9 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         ("GET", p) if p == "/api/company/workflows" || p.starts_with("/api/company/workflows/") => {
             RouteAccess::AuthenticatedSelf
         }
+        ("POST", "/api/company/workflows/intake") => RouteAccess::AuthenticatedSelf,
+        ("GET", "/api/company/shared-systems") => RouteAccess::AuthenticatedSelf,
+        ("GET" | "POST", "/api/onboarding/interview") => RouteAccess::AuthenticatedSelf,
         ("POST" | "DELETE" | "PATCH", p)
             if p == "/api/company/workflows" || p.starts_with("/api/company/workflows/") =>
         {
@@ -484,6 +487,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             RouteAccess::AuthenticatedSelf
         }
         ("GET" | "POST", p) if p.starts_with("/api/management/") => RouteAccess::RequireAdmin,
+        ("GET", "/api/enterprise/readiness") => RouteAccess::RequireAdmin,
         // One voice engine serves everyone, and installing it downloads up to 2 GB.
         (
             "POST",

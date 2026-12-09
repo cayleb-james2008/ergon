@@ -226,8 +226,11 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
     let ext = rel.split('#').next().unwrap_or("").rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let full = || -> Result<PathBuf, String> { sandbox_path(&cfg.workspace_dir, &tables::validate_workspace_rel_path(rel)?) };
     match ext.as_str() {
+        "csv" if sheet.is_some_and(|s| s.eq_ignore_ascii_case("chat")) => crate::import_chat::open_chat(&full()?),
         "csv" => open_csv(&full()?, b','),
+        "tsv" if sheet.is_some_and(|s| s.eq_ignore_ascii_case("chat")) => crate::import_chat::open_chat(&full()?),
         "tsv" => open_csv(&full()?, b'\t'),
+        "jsonl" | "ndjson" if sheet.is_some_and(|s| s.eq_ignore_ascii_case("chat")) => crate::import_chat::open_chat(&full()?),
         "jsonl" | "ndjson" => open_jsonl(&full()?),
         "mbox" => open_mbox(&full()?),
         "eml" => { let raw = std::fs::read_to_string(full()?).map_err(|e| e.to_string())?; Ok(mail_table(Box::new(std::iter::once(Ok(mail_row(&raw)))))) }
@@ -246,6 +249,9 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
         }
         "pdf" | "png" | "jpg" | "jpeg" => document(rel, crate::ocr::document_pages(&full()?)?),
         "xlsx" | "xlsm" | "json" => {
+            if ext == "json" && (sheet.is_some_and(|s| s.eq_ignore_ascii_case("chat")) || crate::import_chat::looks_like_chat_json(&full()?)) {
+                return crate::import_chat::open_chat(&full()?);
+            }
             let t = tables::load_table(cfg, rel, sheet)?;
             Ok(Table { columns: t.columns, rows: Box::new(t.rows.into_iter().map(Ok)) })
         }
@@ -444,7 +450,10 @@ fn import_one(cfg: &Config, root: &Path, role: Role, author: &str, args: &Value)
     let origin = args["origin"].as_str().unwrap_or("");
     match args["file"].as_str().map(str::trim).filter(|f| !f.is_empty()) {
         Some(f) => {
-            let table = open_file(cfg, f, args["sheet"].as_str())?;
+            let sheet = args["sheet"].as_str().or_else(|| {
+                (source == "chat" || source.starts_with("chat-") || source.starts_with("chat_")).then_some("chat")
+            });
+            let table = open_file(cfg, f, sheet)?;
             let key = args["key"].as_str().map(str::trim).filter(|k| !k.is_empty());
             let mut out = finish(root, role, author, &source, origin, table, key)?;
             if let Some(mut m) = meta(root, &source) {
@@ -539,6 +548,11 @@ pub fn forget_source(root: &Path, source: &str) -> Result<bool, String> {
 fn check(root: &Path, def: &Value) -> Result<(), String> {
     match def["kind"].as_str().unwrap_or("") {
         "file" => open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None).map(drop),
+        "chat" => {
+            let rel = def["file"].as_str().unwrap_or("");
+            let full = sandbox_path(&root_config(root).workspace_dir, &tables::validate_workspace_rel_path(rel)?)?;
+            crate::import_chat::open_chat(&full).map(drop)
+        }
         "outlook" | "outlook_calendar" => import_mail::check(root, def),
         "rest" | "googlesheet" => import_web::check(root, def),
         _ => import_db::tables(root, def).map(drop),
@@ -568,6 +582,11 @@ fn pull(root: &Path, role: Role, author: &str, source: &str, def: &Value) -> Res
         ("outlook", _) => finish(root, role, author, source, &origin, import_mail::outlook(root, def)?, key.or(Some("id"))),
         ("outlook_calendar", _) => finish(root, role, author, source, &origin, import_mail::calendar(root, def)?, key.or(Some("id"))),
         ("file", _) => finish(root, role, author, source, &origin, open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None)?, key),
+        ("chat", _) => {
+            let rel = def["file"].as_str().unwrap_or("");
+            let full = sandbox_path(&root_config(root).workspace_dir, &tables::validate_workspace_rel_path(rel)?)?;
+            finish(root, role, author, source, &origin, crate::import_chat::open_chat(&full)?, key)
+        }
         (_, Some(_)) => finish(root, role, author, source, &origin, import_db::fetch(root, def, None)?, key),
         _ => {
             let (mut done, mut failed) = (Vec::new(), Vec::new());
@@ -632,7 +651,7 @@ pub fn list(root: &Path) -> Vec<Value> {
 pub fn save_and_run(root: &Path, admin: &str, body: &Value) -> Result<Value, String> {
     let name = clean_source(body["name"].as_str().unwrap_or(""))?;
     let kind = body["kind"].as_str().unwrap_or("file");
-    if !["file", "outlook", "outlook_calendar", "googlesheet", "rest", "sqlite", "access", "postgres", "mysql", "sqlserver"].contains(&kind) { return Err(format!("unknown source kind '{kind}'")); }
+    if !["file", "chat", "outlook", "outlook_calendar", "googlesheet", "rest", "sqlite", "access", "postgres", "mysql", "sqlserver"].contains(&kind) { return Err(format!("unknown source kind '{kind}'")); }
     let mut def = json!({ "kind": kind, "every_hours": body["every_hours"].as_u64().unwrap_or(0).min(24 * 90) });
     if let Some(n) = body["since_days"].as_u64() { def["since_days"] = json!(n); }
     if matches!(kind, "outlook" | "outlook_calendar" | "googlesheet") { def["person"] = json!(admin); } // only the signed-in person's own mailbox, never someone else's
