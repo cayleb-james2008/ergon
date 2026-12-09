@@ -1,0 +1,37 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "checks": [
+    {
+      "name": "denied_request_escalates_and_approves",
+      "ok": true,
+      "seconds": 11.0,
+      "carol_cards": 1,
+      "bob_cards": 0,
+      "dave_cards": 0,
+      "alice_cards": 0,
+      "carol_today_events": 1,
+      "pre_leaked": false,
+      "approved_ok": true,
+      "reply": "I couldn't read the clients table: your role doesn't have access to client records, so the lookup for Acme Solar Corp was refused.\n\nIt's been escalated to Carol Manager as an approval card on their phone and Today view, so they can grant access or look it up for you. I didn't retry the query.\n\nIf yo"
+    },
+    {
+      "name": "denied_request_escalates_and_denies",
+      "ok": true,
+      "seconds": 5.1,
+      "carol_cards": 1,
+      "denied_ok": true,
+      "reply": "I couldn't read the clients table: your role doesn't have access to client records, so I can't look up Beta Logistics LLC there.\n\nThe request has been escalated to Carol Manager as an approval card on their phone and Today view. If they approve access, ask me again and I'll pull the record."
+    },
+    {
+      "name": "team_handoff_and_cross_team_isolation",
+      "ok": true,
+      "seconds": 18.9,
+      "bob_sees_office_ops": false,
+      "handoff_routed_to_lead": true,
+      "reply": "Field Ops replied with the token FIELD_OPS_ACK_55, so the handoff is confirmed. Carol Manager answered it and noted the workspace was empty with nothing attached, so no records, files or decisions were touched."
+    }
+  ],
+  "ok": true,
+  "max_concurrent_llm_calls": 1,
+  "total_llm_calls": 9
+}

@@ -411,6 +411,8 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         ("PUT" | "POST", "/api/workspace/policy") => RouteAccess::RequireWorkspacePolicyManage,
 
         // Shared Company Memory, Company DB, Tool Builder, Proactive Offers & Push Notifications
+        ("GET", "/api/company/org") => RouteAccess::AuthenticatedSelf,
+        ("PUT" | "POST", "/api/company/org") => RouteAccess::RequireAdmin,
         ("GET", "/api/company/memory") => RouteAccess::AuthenticatedSelf,
         ("POST" | "DELETE" | "PATCH", p)
             if p == "/api/company/memory" || p.starts_with("/api/company/memory/") =>
@@ -575,38 +577,68 @@ pub fn check_peer_privilege_escalation(
 }
 
 pub fn access_denied_reason(access: RouteAccess, role: Role) -> String {
+    access_denied_reason_for(access, role.as_str())
+}
+
+pub fn access_denied_reason_for(access: RouteAccess, role_name: &str) -> String {
     match access {
         RouteAccess::RequireAdmin => {
             format!(
-                "forbidden: admin role is required for this endpoint (current role: {})",
-                role.as_str()
+                "forbidden: admin role is required for this endpoint (current role: {role_name})"
             )
         }
         RouteAccess::RequireClientManage => {
             format!(
-                "forbidden: client and engagement management requires admin, pm, ae, or office role (current role: {})",
-                role.as_str()
+                "forbidden: client and engagement management requires admin, pm, ae, or office role (current role: {role_name})"
             )
         }
         RouteAccess::RequireInvoiceView => {
             format!(
-                "forbidden: viewing invoices requires admin, pm, ae, or office role (current role: {})",
-                role.as_str()
+                "forbidden: viewing invoices requires admin, pm, ae, or office role (current role: {role_name})"
             )
         }
         RouteAccess::RequireInvoiceManage => {
             format!(
-                "forbidden: generating or modifying invoices requires admin, ae, or office role (current role: {})",
-                role.as_str()
+                "forbidden: generating or modifying invoices requires admin, ae, or office role (current role: {role_name})"
             )
         }
         RouteAccess::RequireWorkspacePolicyManage => {
             format!(
-                "forbidden: changing workspace policy requires admin, pm, ae, or office role (current role: {})",
-                role.as_str()
+                "forbidden: changing workspace policy requires admin, pm, ae, or office role (current role: {role_name})"
             )
         }
         _ => "forbidden".to_string(),
+    }
+}
+
+pub fn role_has_permission(root_data_dir: &Path, role_name: &str, perm: &str) -> bool {
+    crate::company_org::role_has_permission(root_data_dir, role_name, perm)
+}
+
+pub fn person_has_permission(root_data_dir: &Path, person_id: &str, perm: &str) -> bool {
+    let role_name = resolve_person_role_name(root_data_dir, person_id);
+    role_has_permission(root_data_dir, &role_name, perm)
+}
+
+pub fn principal_satisfies(root_data_dir: &Path, p: &AuthPrincipal, access: RouteAccess) -> bool {
+    let role_name = p.effective_role_name();
+    match access {
+        RouteAccess::Public | RouteAccess::PublicSetupOnly | RouteAccess::AuthenticatedSelf => true,
+        RouteAccess::RequireClientManage => {
+            role_has_permission(root_data_dir, role_name, crate::company_org::PERM_MANAGE_CLIENTS)
+        }
+        RouteAccess::RequireInvoiceView => {
+            role_has_permission(root_data_dir, role_name, crate::company_org::PERM_VIEW_INVOICES)
+        }
+        RouteAccess::RequireInvoiceManage => {
+            role_has_permission(root_data_dir, role_name, crate::company_org::PERM_MANAGE_INVOICES)
+        }
+        RouteAccess::RequireWorkspacePolicyManage => {
+            role_has_permission(root_data_dir, role_name, crate::company_org::PERM_MANAGE_WORKSPACE_POLICY)
+        }
+        RouteAccess::RequireAdmin => {
+            role_has_permission(root_data_dir, role_name, crate::company_org::PERM_ADMIN)
+        }
     }
 }
 
@@ -621,6 +653,7 @@ pub struct AuthPrincipal {
     pub display_name: String,
     pub email: Option<String>,
     pub role: Role,
+    pub role_name: String,
     /// Home person_id belonging to this user.
     pub home_person_id: String,
     /// Effective active person_id for this request (always == home_person_id for non-admins).
@@ -632,6 +665,14 @@ pub struct AuthPrincipal {
 }
 
 impl AuthPrincipal {
+    pub fn effective_role_name(&self) -> &str {
+        if self.role_name.is_empty() {
+            self.role.as_str()
+        } else {
+            &self.role_name
+        }
+    }
+
     pub fn has_scope(&self, required: &str) -> bool {
         match &self.api_key_scopes {
             None => true,
@@ -645,7 +686,7 @@ impl AuthPrincipal {
             "username": self.username,
             "display_name": self.display_name,
             "email": self.email,
-            "role": self.role.as_str(),
+            "role": self.effective_role_name(),
             "person_id": self.home_person_id,
             "active_person_id": self.active_person_id,
             "auth_method": self.auth_method,
@@ -670,6 +711,7 @@ pub struct AuthUser {
     pub email: Option<String>,
     pub display_name: String,
     pub role: Role,
+    pub role_name: String,
     pub person_id: String,
     pub password_hash: Option<String>,
     pub oidc_sub: Option<String>,
@@ -680,13 +722,21 @@ pub struct AuthUser {
 }
 
 impl AuthUser {
+    pub fn effective_role_name(&self) -> &str {
+        if self.role_name.is_empty() {
+            self.role.as_str()
+        } else {
+            &self.role_name
+        }
+    }
+
     pub fn to_public_json(&self) -> Value {
         json!({
             "id": self.id,
             "username": self.username,
             "email": self.email,
             "display_name": self.display_name,
-            "role": self.role.as_str(),
+            "role": self.effective_role_name(),
             "person_id": self.person_id,
             "has_password": self.password_hash.is_some(),
             "oidc_linked": self.oidc_sub.is_some(),
@@ -703,7 +753,7 @@ impl AuthUser {
             "username": self.username,
             "email": self.email,
             "display_name": self.display_name,
-            "role": self.role.as_str(),
+            "role": self.effective_role_name(),
             "person_id": self.person_id,
             "password_hash": self.password_hash,
             "oidc_sub": self.oidc_sub,
@@ -721,7 +771,9 @@ impl AuthUser {
         if id.is_empty() || !crate::valid_person_id(&person_id) {
             return None;
         }
-        let role = Role::parse_lenient(v["role"].as_str().unwrap_or("member"));
+        let raw_role = v["role"].as_str().unwrap_or("member").trim().to_ascii_lowercase();
+        let role = Role::parse_lenient(&raw_role);
+        let role_name = if raw_role.is_empty() { "member".to_string() } else { raw_role };
         let display_name = v["display_name"]
             .as_str()
             .map(str::trim)
@@ -748,6 +800,7 @@ impl AuthUser {
             email,
             display_name,
             role,
+            role_name,
             person_id,
             password_hash,
             oidc_sub,
@@ -1228,8 +1281,29 @@ pub fn resolve_person_role(root_data_dir: &Path, person_id: &str) -> Role {
     if let Some(r) = person_id.strip_prefix("joint:").and_then(|s| s.split(':').next()).and_then(Role::parse_strict) {
         return r;
     }
+    let role_name = resolve_person_role_name(root_data_dir, person_id);
+    if crate::company_org::role_has_permission(root_data_dir, &role_name, crate::company_org::PERM_ADMIN) {
+        return Role::Admin;
+    }
+    Role::parse_strict(&role_name).unwrap_or(Role::Member)
+}
+
+pub fn resolve_person_role_name(root_data_dir: &Path, person_id: &str) -> String {
+    if let Some(r) = person_id.strip_prefix("joint:").and_then(|s| s.split(':').next()).and_then(Role::parse_strict) {
+        return r.as_str().to_string();
+    }
     let users = AuthStore::load_users_file(&AuthStore::users_path(root_data_dir));
-    role_from_users(&users, env_truthy("ERGON_AUTH_REQUIRED"), person_id)
+    if users.is_empty() {
+        if env_truthy("ERGON_AUTH_REQUIRED") {
+            return "member".to_string();
+        }
+        return "admin".to_string();
+    }
+    users
+        .iter()
+        .find(|u| !u.disabled && u.person_id == person_id)
+        .map(|u| u.effective_role_name().to_string())
+        .unwrap_or_else(|| "member".to_string())
 }
 
 /// A server several people sign in to, or the company hub itself. A program
@@ -1591,20 +1665,20 @@ impl AuthStore {
         people: &RwLock<PeopleState>,
         root_cfg: &Config,
         display_name: &str,
-        role: Role,
+        role_name: &str,
         preferred_person_id: Option<&str>,
     ) -> String {
         let mut ps = people.write().unwrap();
         if let Some(pid) = preferred_person_id {
             if let Some(existing) = ps.people.iter_mut().find(|p| p.id == pid) {
                 existing.name = display_name.to_string();
-                existing.role = role.as_str().to_string();
+                existing.role = role_name.to_string();
                 let id = existing.id.clone();
                 ps.save(root_cfg);
                 return id;
             }
         }
-        let created = ps.add(display_name, role.as_str());
+        let created = ps.add(display_name, role_name);
         ps.save(root_cfg);
         created.id
     }
@@ -1633,7 +1707,7 @@ impl AuthStore {
         let clean_email = email
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty());
-        let person_id = Self::ensure_person_for_user(people, root_cfg, &name, Role::Admin, None);
+        let person_id = Self::ensure_person_for_user(people, root_cfg, &name, "admin", None);
         let now = now_millis();
         let rand_id = base64url_encode_nopad(&secure_random_bytes(9)?);
         let user = AuthUser {
@@ -1642,6 +1716,7 @@ impl AuthStore {
             email: clean_email,
             display_name: name,
             role: Role::Admin,
+            role_name: "admin".to_string(),
             person_id,
             password_hash: Some(pw_hash),
             oidc_sub: None,
@@ -1697,12 +1772,27 @@ impl AuthStore {
         root_cfg: &Config,
     ) -> Result<AuthUser, (u16, String)> {
         let norm_user = normalize_username(username).map_err(|e| (400, e))?;
-        let role = Role::parse_strict(role_str).ok_or_else(|| {
-            (
+        let norm_role = role_str.trim().to_ascii_lowercase();
+        if !crate::company_org::is_valid_role(&self.root_data_dir, &norm_role) {
+            return Err((
                 400,
-                format!("role must be one of: {}", Role::ALL.join(", ")),
-            )
-        })?;
+                format!(
+                    "role must be one of: {} (or defined in company/org.json)",
+                    Role::ALL.join(", ")
+                ),
+            ));
+        }
+        let role = Role::parse_strict(&norm_role).unwrap_or_else(|| {
+            if crate::company_org::role_has_permission(
+                &self.root_data_dir,
+                &norm_role,
+                crate::company_org::PERM_ADMIN,
+            ) {
+                Role::Admin
+            } else {
+                Role::Member
+            }
+        });
         let clean_email = email
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty());
@@ -1725,7 +1815,7 @@ impl AuthStore {
                 return Err((409, format!("email '{em}' is already in use")));
             }
         }
-        let person_id = Self::ensure_person_for_user(people, root_cfg, &name, role, None);
+        let person_id = Self::ensure_person_for_user(people, root_cfg, &name, &norm_role, None);
         let now = now_millis();
         let rand_id = base64url_encode_nopad(&secure_random_bytes(9).map_err(|e| (500, e))?);
         let user = AuthUser {
@@ -1734,6 +1824,7 @@ impl AuthStore {
             email: clean_email,
             display_name: name,
             role,
+            role_name: norm_role,
             person_id,
             password_hash: pw_hash,
             oidc_sub: None,
@@ -1809,12 +1900,28 @@ impl AuthStore {
         };
 
         let next_role = if let Some(r_str) = patch["role"].as_str() {
-            Some(Role::parse_strict(r_str).ok_or_else(|| {
-                (
+            let norm = r_str.trim().to_ascii_lowercase();
+            if !crate::company_org::is_valid_role(&self.root_data_dir, &norm) {
+                return Err((
                     400,
-                    format!("role must be one of: {}", Role::ALL.join(", ")),
-                )
-            })?)
+                    format!(
+                        "role must be one of: {} (or defined in company/org.json)",
+                        Role::ALL.join(", ")
+                    ),
+                ));
+            }
+            let r = Role::parse_strict(&norm).unwrap_or_else(|| {
+                if crate::company_org::role_has_permission(
+                    &self.root_data_dir,
+                    &norm,
+                    crate::company_org::PERM_ADMIN,
+                ) {
+                    Role::Admin
+                } else {
+                    Role::Member
+                }
+            });
+            Some((r, norm))
         } else {
             None
         };
@@ -1827,7 +1934,7 @@ impl AuthStore {
         let cur = &inner.users[idx];
         let would_lose_admin = cur.role.is_admin()
             && !cur.disabled
-            && (next_role.is_some_and(|r| !r.is_admin()) || next_disabled == Some(true));
+            && (next_role.as_ref().is_some_and(|(r, _)| !r.is_admin()) || next_disabled == Some(true));
         if would_lose_admin && active_admins <= 1 {
             return Err((
                 400,
@@ -1869,9 +1976,10 @@ impl AuthStore {
                 let em = em_raw.trim().to_ascii_lowercase();
                 u.email = if em.is_empty() { None } else { Some(em) };
             }
-            if let Some(r) = next_role {
-                if u.role != r {
+            if let Some((r, r_name)) = next_role {
+                if u.role != r || u.effective_role_name() != r_name {
                     u.role = r;
+                    u.role_name = r_name;
                     revoke_sessions = true;
                 }
             }
@@ -1906,7 +2014,7 @@ impl AuthStore {
             people,
             root_cfg,
             &updated.display_name,
-            updated.role,
+            updated.effective_role_name(),
             Some(&person_id),
         );
         Ok(updated)
@@ -2265,8 +2373,15 @@ impl AuthStore {
         if user.disabled {
             return None;
         }
+        let is_user_admin = user.role.is_admin()
+            || crate::company_org::role_has_permission(
+                &self.root_data_dir,
+                user.effective_role_name(),
+                crate::company_org::PERM_ADMIN,
+            );
+        let effective_role = if is_user_admin { Role::Admin } else { user.role };
         // Non-admins are ALWAYS strictly pinned to their own home person_id.
-        let active_person_id = if user.role.is_admin() {
+        let active_person_id = if is_user_admin {
             sess.active_person_id.clone()
         } else {
             user.person_id.clone()
@@ -2276,7 +2391,8 @@ impl AuthStore {
             username: user.username.clone(),
             display_name: user.display_name.clone(),
             email: user.email.clone(),
-            role: user.role,
+            role: effective_role,
+            role_name: user.effective_role_name().to_string(),
             home_person_id: user.person_id.clone(),
             active_person_id,
             auth_method: sess.auth_method.clone(),
@@ -2701,7 +2817,7 @@ impl AuthStore {
             candidate = format!("{base}-{suffix}");
             suffix += 1;
         }
-        let person_id = Self::ensure_person_for_user(people, root_cfg, display_name, mapped_role, None);
+        let person_id = Self::ensure_person_for_user(people, root_cfg, display_name, mapped_role.as_str(), None);
         let rand_id = base64url_encode_nopad(&secure_random_bytes(9).map_err(|e| (500, e))?);
         let user = AuthUser {
             id: format!("usr_{rand_id}"),
@@ -2709,6 +2825,7 @@ impl AuthStore {
             email: email.map(String::from),
             display_name: display_name.to_string(),
             role: mapped_role,
+            role_name: mapped_role.as_str().to_string(),
             person_id,
             password_hash: None,
             oidc_sub: Some(sub.to_string()),
@@ -3039,7 +3156,16 @@ pub fn authenticate_api_key(
             username: u.username.clone(),
             display_name: u.display_name.clone(),
             email: u.email.clone(),
-            role: u.role,
+            role: if crate::company_org::role_has_permission(
+                root_data_dir,
+                u.effective_role_name(),
+                crate::company_org::PERM_ADMIN,
+            ) {
+                Role::Admin
+            } else {
+                u.role
+            },
+            role_name: u.effective_role_name().to_string(),
             home_person_id: u.person_id.clone(),
             active_person_id: u.person_id.clone(),
             auth_method: format!("api_key:{}", matched.id),
@@ -3064,6 +3190,7 @@ pub fn authenticate_api_key(
         display_name: person_name,
         email: None,
         role: matched.role,
+        role_name: matched.role.as_str().to_string(),
         home_person_id: matched.person_id.clone(),
         active_person_id: matched.person_id,
         auth_method: format!("api_key:{}", matched.id),

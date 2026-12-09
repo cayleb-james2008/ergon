@@ -1903,13 +1903,14 @@ pub fn handle_inbound_mcp_with_auth(
 
             let content_res: Result<(String, &'static str), (u16, i64, String)> = match uri {
                 "ergon://company/memory" => {
-                    let allowed = company_db::allowed_client_ids_for_memory(
+                    let role_name = auth::resolve_person_role_name(root_data_dir, person_id);
+                    let allowed = company_db::allowed_client_ids_for_memory_for_person(
                         root_data_dir,
                         person_id,
-                        ctx.role,
+                        &role_name,
                     );
                     let entries: Vec<Value> =
-                        company_db::list_company_memory_for(root_data_dir, ctx.role, &allowed)
+                        company_db::list_company_memory_for_person(root_data_dir, person_id, &role_name, &allowed)
                             .into_iter()
                             .map(|e| e.to_json())
                             .collect();
@@ -2203,13 +2204,14 @@ pub fn handle_inbound_mcp_with_auth(
                         .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty());
-                    let allowed = company_db::allowed_client_ids_for_memory(
+                    let role_name = auth::resolve_person_role_name(root_data_dir, person_id);
+                    let allowed = company_db::allowed_client_ids_for_memory_for_person(
                         root_data_dir,
                         person_id,
-                        ctx.role,
+                        &role_name,
                     );
                     let entries: Vec<Value> =
-                        company_db::list_company_memory_for(root_data_dir, ctx.role, &allowed)
+                        company_db::list_company_memory_for_person(root_data_dir, person_id, &role_name, &allowed)
                             .into_iter()
                             .filter(|e| scope_filter.is_none_or(|s| e.scope == s))
                             .filter(|e| cat_filter.is_none_or(|c| e.category == c))

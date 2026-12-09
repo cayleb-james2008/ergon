@@ -202,6 +202,8 @@ pub(super) fn try_route_company_work(
                         .unwrap_or((decision, outcome));
                     let (decision, outcome) = settle_it_change(state, runtime, person, &decision, action == "approve")
                         .unwrap_or((decision, outcome));
+                    let (decision, outcome) = settle_org_escalation_decision(state, runtime, person, &decision, action == "approve")
+                        .unwrap_or((decision, outcome));
                     let (decision, outcome) = crate::harness_steward::settle_overlay_decision(&runtime.cfg.data_dir, &decision, action == "approve")
                         .unwrap_or((decision, outcome));
                     let (decision, outcome) = if decision["kind"].as_str() == Some("mcp_tool_call") {
@@ -742,38 +744,80 @@ pub(super) fn try_route_company_work(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
-        ("GET", "/api/company/memory") => {
-            let caller_role = if auth_enforced {
-                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
-            } else {
-                auth::Role::Admin
+        // Company Org Structure (`company/org.json`): teams, reporting lines, role-to-permission map.
+        ("GET", "/api/company/org") => {
+            let org = crate::company_org::load_org(&root_cfg.data_dir);
+            respond_json(stream, 200, &org.to_json())
+        }
+        ("PUT" | "POST", "/api/company/org") => {
+            if auth_enforced
+                && !principal.is_some_and(|p| {
+                    auth::role_has_permission(
+                        &root_cfg.data_dir,
+                        p.effective_role_name(),
+                        crate::company_org::PERM_ADMIN,
+                    )
+                })
+            {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: only admins can update company org structure",
+                ));
+            }
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
-            let allowed = company_db::allowed_client_ids_for_memory(
+            match crate::company_org::update_org(&root_cfg.data_dir, &parsed) {
+                Ok(org) => respond_json(stream, 200, &org.to_json()),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("GET", "/api/company/memory") => {
+            let caller_role_name = if auth_enforced {
+                principal
+                    .map(|p| p.effective_role_name().to_string())
+                    .unwrap_or_else(|| "member".to_string())
+            } else {
+                "admin".to_string()
+            };
+            let allowed = company_db::allowed_client_ids_for_memory_for_person(
                 &root_cfg.data_dir,
                 &person.id,
-                caller_role,
+                &caller_role_name,
             );
+            let caller_role = auth::Role::parse_strict(&caller_role_name).unwrap_or(auth::Role::Member);
             // A note with a question open about it says so; what the nightly check took out can be put back.
             let flags = crate::memory_keeper::flags(&root_cfg.data_dir);
-            let entries: Vec<Value> =
-                company_db::list_company_memory_for(&root_cfg.data_dir, caller_role, &allowed)
-                    .into_iter()
-                    .map(|e| {
-                        let mut j = e.to_json();
-                        if let Some(f) = flags.get(&e.id) {
-                            j["flag"] = json!(f);
-                        }
-                        j
-                    })
-                    .collect();
+            let entries: Vec<Value> = company_db::list_company_memory_for_person(
+                &root_cfg.data_dir,
+                &person.id,
+                &caller_role_name,
+                &allowed,
+            )
+            .into_iter()
+            .map(|e| {
+                let mut j = e.to_json();
+                if let Some(f) = flags.get(&e.id) {
+                    j["flag"] = json!(f);
+                }
+                j
+            })
+            .collect();
+            let can_write = auth::role_has_permission(
+                &root_cfg.data_dir,
+                &caller_role_name,
+                crate::company_org::PERM_WRITE_COMPANY_MEMORY,
+            );
             respond_json(
                 stream,
                 200,
                 &json!({
                     "entries": entries,
                     "tidied": crate::memory_keeper::tidied(&root_cfg.data_dir, caller_role, &allowed),
-                    "role": caller_role.as_str(),
-                    "can_write": caller_role.can_manage_clients(),
+                    "role": caller_role_name,
+                    "can_write": can_write,
                 }),
             )
         }
@@ -794,17 +838,19 @@ pub(super) fn try_route_company_work(
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
-            let caller_role = if auth_enforced {
-                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            let caller_role_name = if auth_enforced {
+                principal
+                    .map(|p| p.effective_role_name().to_string())
+                    .unwrap_or_else(|| "member".to_string())
             } else {
-                auth::Role::Admin
+                "admin".to_string()
             };
             let category = parsed["category"].as_str().unwrap_or("fact");
             let scope = parsed["scope"].as_str().unwrap_or("company");
             let content = parsed["content"].as_str().unwrap_or("");
-            match company_db::add_company_memory_from(
+            match company_db::add_company_memory_for_person(
                 &root_cfg.data_dir,
-                caller_role,
+                &caller_role_name,
                 &person.id,
                 category,
                 scope,
@@ -819,12 +865,14 @@ pub(super) fn try_route_company_work(
             let id = percent_decode(path.trim_start_matches("/api/company/memory/"))
                 .trim()
                 .to_string();
-            let caller_role = if auth_enforced {
-                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            let caller_role_name = if auth_enforced {
+                principal
+                    .map(|p| p.effective_role_name().to_string())
+                    .unwrap_or_else(|| "member".to_string())
             } else {
-                auth::Role::Admin
+                "admin".to_string()
             };
-            match company_db::delete_company_memory(&root_cfg.data_dir, caller_role, &id) {
+            match company_db::delete_company_memory_for_person(&root_cfg.data_dir, &caller_role_name, &id) {
                 Ok(true) => respond_json(stream, 200, &json!({ "deleted": true, "id": id })),
                 Ok(false) => respond_err(stream, 404, "company memory entry not found"),
                 Err((status, msg)) => respond_err(stream, status, &msg),
@@ -836,14 +884,16 @@ pub(super) fn try_route_company_work(
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
-            let caller_role = if auth_enforced {
-                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            let caller_role_name = if auth_enforced {
+                principal
+                    .map(|p| p.effective_role_name().to_string())
+                    .unwrap_or_else(|| "member".to_string())
             } else {
-                auth::Role::Admin
+                "admin".to_string()
             };
-            match company_db::update_company_memory(
+            match company_db::update_company_memory_for_person(
                 &root_cfg.data_dir,
-                caller_role,
+                &caller_role_name,
                 &id,
                 parsed["category"].as_str(),
                 parsed["scope"].as_str(),
@@ -908,28 +958,34 @@ pub(super) fn try_route_company_work(
             }
         }
         ("GET", "/api/company/workflows") => {
-            let caller_role = if auth_enforced {
-                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            let caller_role_name = if auth_enforced {
+                principal
+                    .map(|p| p.effective_role_name().to_string())
+                    .unwrap_or_else(|| "member".to_string())
             } else {
-                auth::Role::Admin
+                "admin".to_string()
             };
-            let allowed = company_db::allowed_client_ids_for_memory(
+            let allowed = company_db::allowed_client_ids_for_memory_for_person(
                 &root_cfg.data_dir,
                 &person.id,
-                caller_role,
+                &caller_role_name,
             );
-            let workflows: Vec<Value> =
-                crate::company_workflows::list_workflows_for(&root_cfg.data_dir, caller_role, &allowed)
-                    .into_iter()
-                    .map(|w| w.to_json())
-                    .collect();
+            let workflows: Vec<Value> = crate::company_workflows::list_workflows_for_person(
+                &root_cfg.data_dir,
+                &person.id,
+                &caller_role_name,
+                &allowed,
+            )
+            .into_iter()
+            .map(|w| w.to_json())
+            .collect();
             respond_json(
                 stream,
                 200,
                 &json!({
                     "workflows": workflows,
-                    "role": caller_role.as_str(),
-                    "can_write": caller_role.can_manage_clients(),
+                    "role": caller_role_name,
+                    "can_write": auth::role_has_permission(&root_cfg.data_dir, &caller_role_name, crate::company_org::PERM_MANAGE_WORKFLOWS),
                 }),
             )
         }
@@ -1056,20 +1112,22 @@ pub(super) fn try_route_company_work(
             let limit = query_param(&req.query, "limit")
                 .and_then(|s| s.trim().parse::<usize>().ok())
                 .unwrap_or(50);
-            let caller_role = if auth_enforced {
-                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            let caller_role_name = if auth_enforced {
+                principal
+                    .map(|p| p.effective_role_name().to_string())
+                    .unwrap_or_else(|| "member".to_string())
             } else {
-                auth::Role::Admin
+                "admin".to_string()
             };
             let people = state.people.read().unwrap().clone();
             let lib = state.library.lock().unwrap().clone();
-            match company_db::query_company_db(
+            match company_db::query_company_db_for_person(
                 &root_cfg.data_dir,
                 root_cfg,
                 &people,
                 &lib,
                 &person.id,
-                caller_role,
+                &caller_role_name,
                 &table,
                 q.as_deref(),
                 limit,
@@ -1089,20 +1147,22 @@ pub(super) fn try_route_company_work(
                 .or_else(|| parsed["q"].as_str())
                 .filter(|s| !s.trim().is_empty());
             let limit = parsed["limit"].as_u64().unwrap_or(50) as usize;
-            let caller_role = if auth_enforced {
-                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            let caller_role_name = if auth_enforced {
+                principal
+                    .map(|p| p.effective_role_name().to_string())
+                    .unwrap_or_else(|| "member".to_string())
             } else {
-                auth::Role::Admin
+                "admin".to_string()
             };
             let people = state.people.read().unwrap().clone();
             let lib = state.library.lock().unwrap().clone();
-            match company_db::query_company_db(
+            match company_db::query_company_db_for_person(
                 &root_cfg.data_dir,
                 root_cfg,
                 &people,
                 &lib,
                 &person.id,
-                caller_role,
+                &caller_role_name,
                 table,
                 q,
                 limit,

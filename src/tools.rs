@@ -1960,13 +1960,22 @@ fn library_tool_tried_as_app(cfg: &Config, ctx: &ToolCtx, name: &str, args: &Val
 /// library skills by item id.
 /// Company memory this person may read, kept where `matches` accepts its lowercased text.
 fn company_entries(ctx: &ToolCtx, matches: impl Fn(&str) -> bool) -> Vec<Value> {
-    let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-    let allowed = company_db::allowed_client_ids_for_memory(&ctx.root_data_dir, &ctx.person_id, role);
-    company_db::list_company_memory_for(&ctx.root_data_dir, role, &allowed)
-        .into_iter()
-        .filter(|e| matches(&format!("{} {} {}", e.category, e.scope, e.content).to_ascii_lowercase()))
-        .map(|e| e.to_json())
-        .collect()
+    let role_name = auth::resolve_person_role_name(&ctx.root_data_dir, &ctx.person_id);
+    let allowed = company_db::allowed_client_ids_for_memory_for_person(
+        &ctx.root_data_dir,
+        &ctx.person_id,
+        &role_name,
+    );
+    company_db::list_company_memory_for_person(
+        &ctx.root_data_dir,
+        &ctx.person_id,
+        &role_name,
+        &allowed,
+    )
+    .into_iter()
+    .filter(|e| matches(&format!("{} {} {}", e.category, e.scope, e.content).to_ascii_lowercase()))
+    .map(|e| e.to_json())
+    .collect()
 }
 
 pub fn execute_tool_full(
@@ -2182,15 +2191,20 @@ pub fn execute_tool_full(
             Ok(format!("goal is now {}", g.status))
         }
         "read_company_memory" => {
+            let role_name = auth::resolve_person_role_name(&ctx.root_data_dir, &ctx.person_id);
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             if args["tidied"].as_bool() == Some(true) {
                 // Notes the nightly check took out, with the way back, which is not in the tool line (the prompt has no room).
-                let allowed = company_db::allowed_client_ids_for_memory(&ctx.root_data_dir, &ctx.person_id, role);
+                let allowed = company_db::allowed_client_ids_for_memory_for_person(
+                    &ctx.root_data_dir,
+                    &ctx.person_id,
+                    &role_name,
+                );
                 return Ok(serde_json::json!({"tidied": crate::memory_keeper::tidied(&ctx.root_data_dir, role, &allowed), "put_back": "write_company_memory with {\"restore\": \"<id>\"} puts one back"}).to_string());
             }
             let query = args["query"].as_str().map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
             let entries = company_entries(ctx, |text| text.contains(&query));
-            Ok(serde_json::json!({ "role": role.as_str(), "count": entries.len(), "entries": entries }).to_string())
+            Ok(serde_json::json!({ "role": role_name, "count": entries.len(), "entries": entries }).to_string())
         }
         "write_company_memory" => {
             if let Some(id) = args["restore"].as_str() {
@@ -2204,10 +2218,10 @@ pub fn execute_tool_full(
                 .as_str()
                 .ok_or("write_company_memory needs args.content")?;
             crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, content)?;
-            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-            let entry = company_db::add_company_memory_from(
+            let role_name = auth::resolve_person_role_name(&ctx.root_data_dir, &ctx.person_id);
+            let entry = company_db::add_company_memory_for_person(
                 &ctx.root_data_dir,
-                role,
+                &role_name,
                 &ctx.person_id,
                 category,
                 scope,
@@ -2290,7 +2304,7 @@ pub fn execute_tool_full(
             let table = args["table"].as_str().unwrap_or("summary");
             let query = args["query"].as_str();
             let limit = args["limit"].as_u64().unwrap_or(50) as usize;
-            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            let role_name = auth::resolve_person_role_name(&ctx.root_data_dir, &ctx.person_id);
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2301,13 +2315,13 @@ pub fn execute_tool_full(
             };
             let people = PeopleState::load(&root_cfg);
             let lib = ctx.library.lock().unwrap().clone();
-            let result = company_db::query_company_db(
+            let result = company_db::query_company_db_for_person(
                 &ctx.root_data_dir,
                 &root_cfg,
                 &people,
                 &lib,
                 &ctx.person_id,
-                role,
+                &role_name,
                 table,
                 query,
                 limit,
@@ -2526,6 +2540,29 @@ pub fn execute_tool_full(
                 .as_str()
                 .ok_or("flag_decision needs args.summary")?;
             let thread_id = args["_thread"].as_str().unwrap_or("");
+            let escalate = args["escalate"].as_bool() == Some(true)
+                || args["to"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("manager"));
+            if escalate {
+                let (target_id, id) = records::route_approval_to_manager(
+                    &ctx.root_data_dir,
+                    &ctx.person_id,
+                    "question",
+                    summary,
+                    None,
+                    thread_id,
+                    serde_json::Value::Null,
+                );
+                if target_id != ctx.person_id {
+                    return Ok(format!(
+                        "escalated as decision {id} to your manager ({target_id}) on their phone/Today — they will see it and settle it there. Continue with the rest of the task."
+                    ));
+                }
+                return Ok(format!(
+                    "raised as decision {id} in your person's decisions inbox — they will see it and settle it there. Continue with the rest of the task."
+                ));
+            }
             let id = records::add_decision(&cfg.data_dir, "question", summary, None, thread_id);
             Ok(format!(
                 "raised as decision {id} in your person's decisions inbox — they will see it and settle it there. Continue with the rest of the task."
@@ -2915,8 +2952,11 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "experiment": exp.to_json() })
                 }
                 "suggest_ideas" => {
-                    let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-                    if !role.can_manage_clients() {
+                    if !auth::person_has_permission(
+                        &ctx.root_data_dir,
+                        &ctx.person_id,
+                        crate::company_org::PERM_MANAGE_CLIENTS,
+                    ) {
                         return Err("forbidden: only managers can look at the company's numbers".to_string());
                     }
                     let owner = crate::growth_ideas::Owner { id: &ctx.person_id, dir: &cfg.data_dir, events: None };

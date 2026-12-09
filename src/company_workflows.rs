@@ -7,7 +7,8 @@
 
 use crate::auth::Role;
 use crate::company_db::{
-    allowed_client_ids_for_memory, can_read_scope, contains_secret_or_host_path, normalize_scope,
+    allowed_client_ids_for_memory, can_read_scope, can_read_scope_with_org,
+    contains_secret_or_host_path, normalize_scope,
 };
 use crate::library::LibraryItem;
 use crate::records::{now_millis, valid_entity_id};
@@ -468,6 +469,26 @@ pub fn list_workflows_for(
     load_workflows(root_data_dir)
         .into_iter()
         .filter(|w| can_read_workflow(w, role, allowed_client_ids))
+        .collect()
+}
+
+pub fn list_workflows_for_person(
+    root_data_dir: &Path,
+    person_id: &str,
+    role_name: &str,
+    allowed_client_ids: &[String],
+) -> Vec<CompanyWorkflow> {
+    load_workflows(root_data_dir)
+        .into_iter()
+        .filter(|w| {
+            can_read_scope_with_org(
+                Some(root_data_dir),
+                Some(person_id),
+                &w.scope,
+                role_name,
+                allowed_client_ids,
+            )
+        })
         .collect()
 }
 

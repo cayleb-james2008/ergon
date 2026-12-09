@@ -489,12 +489,12 @@ fn resolve_workflow_step_owner(root_data_dir: &Path, spec: &str) -> Result<Strin
     Ok(owner.to_string())
 }
 
-/// Resolve `to` (`person id`, `name`, `email`, `role:<role>`, or `workflow:<id>#<step>`)
+/// Resolve `to` (`person id`, `name`, `email`, `role:<role>`, `team:<name>`, or `workflow:<id>#<step>`)
 /// to a concrete `Person` in the company roster. Rejects self-handoff.
 pub fn resolve_target(root_cfg: &Config, from_person_id: &str, to: &str) -> Result<Person, String> {
     let trimmed = to.trim();
     if trimmed.is_empty() {
-        return Err("hand_off needs args.to (person id/name, role:<role>, or workflow:<id>#<step>)".to_string());
+        return Err("hand_off needs args.to (person id/name, role:<role>, team:<name>, or workflow:<id>#<step>)".to_string());
     }
     let resolved_spec = if trimmed.to_ascii_lowercase().starts_with("workflow:")
         || (trimmed.contains('#') && !trimmed.contains(' '))
@@ -517,6 +517,23 @@ pub fn resolve_target(root_cfg: &Config, from_person_id: &str, to: &str) -> Resu
             .ok_or_else(|| format!("no employee matches role '{role_name}'"))?
             .person
             .clone()
+    } else if let Some(team_name) = resolved_spec
+        .get(..5)
+        .filter(|p| p.eq_ignore_ascii_case("team:"))
+        .map(|_| &resolved_spec[5..])
+    {
+        let available_ids: Vec<String> = roster.iter().map(|m| m.person.id.clone()).collect();
+        let target_id = crate::company_org::resolve_team_target(
+            &root_cfg.data_dir,
+            team_name,
+            from_person_id,
+            &available_ids,
+        )?;
+        roster
+            .iter()
+            .find(|m| m.person.id == target_id)
+            .map(|m| m.person.clone())
+            .ok_or_else(|| format!("resolved team target '{target_id}' is not in roster"))?
     } else {
         let low = resolved_spec.to_ascii_lowercase();
         // Also support "Dana Whitfield (role:Estimator)" style strings by extracting exact id/name first.
@@ -925,7 +942,7 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or("hand_off needs args.to (person id/name, role:<role>, or workflow:<id>#<step>)")?;
+        .ok_or("hand_off needs args.to (person id/name, role:<role>, team:<name>, or workflow:<id>#<step>)")?;
     let task = args["task"]
         .as_str()
         .map(str::trim)

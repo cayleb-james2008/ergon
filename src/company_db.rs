@@ -82,7 +82,7 @@ impl CompanyMemoryEntry {
             return None;
         }
         let category = normalize_category(v["category"].as_str()?).ok()?;
-        let scope = normalize_scope(v["scope"].as_str()?).ok()?;
+        let scope = normalize_scope_in(None, v["scope"].as_str()?, true).ok()?;
         let raw_content = v["content"].as_str()?;
         if raw_content.contains('\0') {
             return None;
@@ -128,15 +128,41 @@ fn normalize_category(raw: &str) -> Result<String, (u16, String)> {
 }
 
 pub(crate) fn normalize_scope(raw: &str) -> Result<String, (u16, String)> {
+    normalize_scope_in(None, raw, false)
+}
+
+pub(crate) fn normalize_scope_in(
+    root_data_dir: Option<&Path>,
+    raw: &str,
+    permissive_from_disk: bool,
+) -> Result<String, (u16, String)> {
     let s = raw.trim().to_ascii_lowercase();
     if s == "company" || s == "managers" {
         return Ok(s);
     }
     if let Some(role_name) = s.strip_prefix("role:") {
-        let Some(r) = Role::parse_strict(role_name) else {
+        let valid = Role::parse_strict(role_name).is_some()
+            || root_data_dir.is_some_and(|dir| crate::company_org::is_valid_role(dir, role_name))
+            || (permissive_from_disk && valid_entity_id(role_name));
+        if !valid {
             return Err((400, format!("invalid role in scope: '{role_name}'")));
-        };
-        return Ok(format!("role:{}", r.as_str()));
+        }
+        return Ok(format!("role:{role_name}"));
+    }
+    if let Some(team_name) = s.strip_prefix("team:") {
+        if let Some(dir) = root_data_dir {
+            if let Some(team) = crate::company_org::load_org(dir).find_team(team_name) {
+                return Ok(format!("team:{}", team.id));
+            }
+        }
+        if !valid_entity_id(team_name) {
+            return Err((
+                400,
+                "invalid team id in scope: must be 1..=64 lowercase alphanumeric, '-', or '_'"
+                    .to_string(),
+            ));
+        }
+        return Ok(format!("team:{team_name}"));
     }
     if let Some(client_id) = s.strip_prefix("client:") {
         if !valid_entity_id(client_id) {
@@ -150,7 +176,7 @@ pub(crate) fn normalize_scope(raw: &str) -> Result<String, (u16, String)> {
     }
     Err((
         400,
-        "invalid scope: expected 'company', 'managers', 'role:<role>', or 'client:<client_id>'".to_string(),
+        "invalid scope: expected 'company', 'managers', 'team:<team>', 'role:<role>', or 'client:<client_id>'".to_string(),
     ))
 }
 
@@ -264,19 +290,48 @@ pub(crate) fn can_read_scope(
     role: Role,
     allowed_client_ids: &[String],
 ) -> bool {
+    can_read_scope_with_org(None, None, scope, role.as_str(), allowed_client_ids)
+}
+
+pub(crate) fn can_read_scope_with_org(
+    root_data_dir: Option<&Path>,
+    person_id: Option<&str>,
+    scope: &str,
+    role_name: &str,
+    allowed_client_ids: &[String],
+) -> bool {
     if scope == "company" {
         return true;
     }
-    // The roles that may read imported company data (admin, pm, ae, office).
+    let (is_admin, can_manage_clients) = match root_data_dir {
+        Some(dir) => (
+            crate::company_org::role_has_permission(dir, role_name, crate::company_org::PERM_ADMIN),
+            crate::company_org::role_has_permission(
+                dir,
+                role_name,
+                crate::company_org::PERM_MANAGE_CLIENTS,
+            ),
+        ),
+        None => {
+            let r = Role::parse_strict(role_name).unwrap_or(Role::Member);
+            (r.is_admin(), r.can_manage_clients())
+        }
+    };
     if scope == "managers" {
-        return role.can_manage_clients();
+        return can_manage_clients;
     }
     if let Some(r) = scope.strip_prefix("role:") {
-        return role.is_admin() || role.as_str() == r;
+        return is_admin || role_name.eq_ignore_ascii_case(r);
+    }
+    if let Some(team_ref) = scope.strip_prefix("team:") {
+        let (Some(dir), Some(pid)) = (root_data_dir, person_id) else {
+            return false;
+        };
+        return crate::company_org::is_team_member(dir, pid, team_ref);
     }
     if let Some(cid) = scope.strip_prefix("client:") {
-        return role.can_manage_clients()
-            && (role.is_admin()
+        return can_manage_clients
+            && (is_admin
                 || allowed_client_ids.is_empty()
                 || allowed_client_ids.iter().any(|c| c == cid));
     }
@@ -292,6 +347,22 @@ pub fn can_read_entry(
     can_read_scope(&entry.scope, role, allowed_client_ids)
 }
 
+pub fn can_read_entry_for_person(
+    root_data_dir: &Path,
+    person_id: &str,
+    entry: &CompanyMemoryEntry,
+    role_name: &str,
+    allowed_client_ids: &[String],
+) -> bool {
+    can_read_scope_with_org(
+        Some(root_data_dir),
+        Some(person_id),
+        &entry.scope,
+        role_name,
+        allowed_client_ids,
+    )
+}
+
 /// List all company memory entries visible to `role` and `allowed_client_ids`.
 pub fn list_company_memory_for(
     root_data_dir: &Path,
@@ -300,7 +371,21 @@ pub fn list_company_memory_for(
 ) -> Vec<CompanyMemoryEntry> {
     load_company_memory(root_data_dir)
         .into_iter()
-        .filter(|e| can_read_entry(e, role, allowed_client_ids))
+        .filter(|e| can_read_scope_with_org(Some(root_data_dir), None, &e.scope, role.as_str(), allowed_client_ids))
+        .collect()
+}
+
+pub fn list_company_memory_for_person(
+    root_data_dir: &Path,
+    person_id: &str,
+    role_name: &str,
+    allowed_client_ids: &[String],
+) -> Vec<CompanyMemoryEntry> {
+    load_company_memory(root_data_dir)
+        .into_iter()
+        .filter(|e| {
+            can_read_entry_for_person(root_data_dir, person_id, e, role_name, allowed_client_ids)
+        })
         .collect()
 }
 
@@ -326,13 +411,40 @@ pub fn add_company_memory_from(
     content: &str,
     source: &str,
 ) -> Result<CompanyMemoryEntry, (u16, String)> {
-    if !role.can_manage_clients() {
+    add_company_memory_for_person(
+        root_data_dir,
+        role.as_str(),
+        author_person_id,
+        category,
+        scope,
+        content,
+        source,
+    )
+}
+
+pub fn add_company_memory_for_person(
+    root_data_dir: &Path,
+    role_name: &str,
+    author_person_id: &str,
+    category: &str,
+    scope: &str,
+    content: &str,
+    source: &str,
+) -> Result<CompanyMemoryEntry, (u16, String)> {
+    let is_admin = crate::company_org::role_has_permission(
+        root_data_dir,
+        role_name,
+        crate::company_org::PERM_ADMIN,
+    );
+    let can_write = crate::company_org::role_has_permission(
+        root_data_dir,
+        role_name,
+        crate::company_org::PERM_WRITE_COMPANY_MEMORY,
+    );
+    if !can_write {
         return Err((
             403,
-            format!(
-                "forbidden: role '{}' cannot add company memory",
-                role.as_str()
-            ),
+            format!("forbidden: role '{role_name}' cannot add company memory"),
         ));
     }
     let author = author_person_id.trim();
@@ -340,7 +452,15 @@ pub fn add_company_memory_from(
         return Err((400, "invalid author_person_id".to_string()));
     }
     let category = normalize_category(category)?;
-    let scope = normalize_scope(scope)?;
+    let scope = normalize_scope_in(Some(root_data_dir), scope, false)?;
+    if let Some(team_id) = scope.strip_prefix("team:") {
+        if !is_admin && !crate::company_org::is_team_member(root_data_dir, author, team_id) {
+            return Err((
+                403,
+                format!("forbidden: only members of team '{team_id}' can write team:{team_id} memory"),
+            ));
+        }
+    }
     let content = validate_memory_content(content)?;
 
     with_company_lock(root_data_dir, || {
@@ -379,11 +499,31 @@ pub fn update_company_memory(
     scope: Option<&str>,
     content: Option<&str>,
 ) -> Result<Option<CompanyMemoryEntry>, (u16, String)> {
-    if !role.can_manage_clients() {
-        return Err((403, format!("forbidden: role '{}' cannot edit company memory", role.as_str())));
+    update_company_memory_for_person(root_data_dir, role.as_str(), id, category, scope, content)
+}
+
+pub fn update_company_memory_for_person(
+    root_data_dir: &Path,
+    role_name: &str,
+    id: &str,
+    category: Option<&str>,
+    scope: Option<&str>,
+    content: Option<&str>,
+) -> Result<Option<CompanyMemoryEntry>, (u16, String)> {
+    if !crate::company_org::role_has_permission(
+        root_data_dir,
+        role_name,
+        crate::company_org::PERM_WRITE_COMPANY_MEMORY,
+    ) {
+        return Err((
+            403,
+            format!("forbidden: role '{role_name}' cannot edit company memory"),
+        ));
     }
     let category = category.map(normalize_category).transpose()?;
-    let scope = scope.map(normalize_scope).transpose()?;
+    let scope = scope
+        .map(|s| normalize_scope_in(Some(root_data_dir), s, false))
+        .transpose()?;
     let content = content.map(validate_memory_content).transpose()?;
     with_company_lock(root_data_dir, || {
         let mut entries = load_company_memory_unlocked(root_data_dir, true);
@@ -406,13 +546,22 @@ pub fn delete_company_memory(
     role: Role,
     id: &str,
 ) -> Result<bool, (u16, String)> {
-    if !role.can_manage_clients() {
+    delete_company_memory_for_person(root_data_dir, role.as_str(), id)
+}
+
+pub fn delete_company_memory_for_person(
+    root_data_dir: &Path,
+    role_name: &str,
+    id: &str,
+) -> Result<bool, (u16, String)> {
+    if !crate::company_org::role_has_permission(
+        root_data_dir,
+        role_name,
+        crate::company_org::PERM_WRITE_COMPANY_MEMORY,
+    ) {
         return Err((
             403,
-            format!(
-                "forbidden: role '{}' cannot delete company memory",
-                role.as_str()
-            ),
+            format!("forbidden: role '{role_name}' cannot delete company memory"),
         ));
     }
     let id = id.trim();
@@ -452,6 +601,21 @@ pub fn render_company_memory_for_prompt(
     allowed_client_ids: &[String],
 ) -> String {
     let entries = list_company_memory_for(root_data_dir, role, allowed_client_ids);
+    format_prompt_memory(&entries)
+}
+
+pub fn render_company_memory_for_prompt_for_person(
+    root_data_dir: &Path,
+    person_id: &str,
+    role_name: &str,
+    allowed_client_ids: &[String],
+) -> String {
+    let entries =
+        list_company_memory_for_person(root_data_dir, person_id, role_name, allowed_client_ids);
+    format_prompt_memory(&entries)
+}
+
+fn format_prompt_memory(entries: &[CompanyMemoryEntry]) -> String {
     if entries.is_empty() {
         return String::new();
     }
@@ -519,9 +683,9 @@ fn target_people_dirs(
     root_cfg: &Config,
     people: &PeopleState,
     principal_person_id: &str,
-    role: Role,
+    is_admin: bool,
 ) -> Vec<(String, PathBuf)> {
-    if role.is_admin() {
+    if is_admin {
         let mut out = Vec::new();
         for p in &people.people {
             if let Some(dir) = person_data_dir(root_cfg, &p.id) {
@@ -539,14 +703,14 @@ fn target_people_dirs(
 fn visible_clients_and_engagements(
     store: &ClientsStore,
     principal_person_id: &str,
-    role: Role,
+    is_admin: bool,
 ) -> (Vec<Value>, Vec<Value>, Vec<String>) {
     let mut client_rows = Vec::new();
     let mut visible_client_ids = Vec::new();
     let mut engagement_rows = Vec::new();
 
     for client in &store.clients {
-        let is_visible = role.is_admin()
+        let is_visible = is_admin
             || client.owner_person_id.is_none()
             || client.owner_person_id.as_deref() == Some(principal_person_id)
             || store
@@ -558,7 +722,7 @@ fn visible_clients_and_engagements(
         }
         visible_client_ids.push(client.id.clone());
 
-        let client_owned_or_unowned = role.is_admin()
+        let client_owned_or_unowned = is_admin
             || client.owner_person_id.is_none()
             || client.owner_person_id.as_deref() == Some(principal_person_id);
 
@@ -586,17 +750,35 @@ pub fn allowed_client_ids_for_memory(
     principal_person_id: &str,
     role: Role,
 ) -> Vec<String> {
-    if !role.can_manage_clients() {
+    allowed_client_ids_for_memory_for_person(root_data_dir, principal_person_id, role.as_str())
+}
+
+pub fn allowed_client_ids_for_memory_for_person(
+    root_data_dir: &Path,
+    principal_person_id: &str,
+    role_name: &str,
+) -> Vec<String> {
+    let is_admin = crate::company_org::role_has_permission(
+        root_data_dir,
+        role_name,
+        crate::company_org::PERM_ADMIN,
+    );
+    let can_manage = crate::company_org::role_has_permission(
+        root_data_dir,
+        role_name,
+        crate::company_org::PERM_MANAGE_CLIENTS,
+    );
+    if !can_manage {
         return Vec::new();
     }
-    if role.is_admin() {
+    if is_admin {
         return Vec::new();
     }
     let store = load_clients_store(root_data_dir);
     if store.clients.is_empty() {
         return Vec::new();
     }
-    let (_, _, visible_ids) = visible_clients_and_engagements(&store, principal_person_id, role);
+    let (_, _, visible_ids) = visible_clients_and_engagements(&store, principal_person_id, is_admin);
     if visible_ids.is_empty() {
         // Non-empty clients store where the caller owns/touches none: ensure
         // `can_read_entry` does not treat empty `allowed_client_ids` as wildcard.
@@ -606,34 +788,36 @@ pub fn allowed_client_ids_for_memory(
     }
 }
 
-fn role_summary_rows() -> Vec<Value> {
-    Role::ALL
+fn role_summary_rows(root_data_dir: &Path) -> Vec<Value> {
+    let org = crate::company_org::load_org(root_data_dir);
+    org.permissions
         .iter()
-        .filter_map(|name| Role::parse_strict(name))
-        .map(|r| {
-            let desc = match r {
-                Role::Admin => {
+        .map(|(name, perms)| {
+            let desc = match name.as_str() {
+                "admin" => {
                     "Full workspace administration, user management, and cross-team visibility."
                 }
-                Role::Pm => {
+                "pm" => {
                     "Manage clients, engagements, workspace policies, and shared company memory."
                 }
-                Role::Ae => "Manage clients, engagements, invoices, and shared company memory.",
-                Role::Office => {
+                "ae" => "Manage clients, engagements, invoices, and shared company memory.",
+                "office" => {
                     "Operations, finance, invoices, client management, and shared company memory."
                 }
-                Role::Installer => {
+                "installer" => {
                     "Field delivery role scoped to own workspace and company/role memory."
                 }
-                Role::Member => "Standard member scoped to own workspace and company/role memory.",
+                "member" => "Standard member scoped to own workspace and company/role memory.",
+                _ => "Custom company role defined in company/org.json.",
             };
             json!({
-                "role": r.as_str(),
-                "is_admin": r.is_admin(),
-                "can_manage_clients": r.can_manage_clients(),
-                "can_view_invoices": r.can_view_invoices(),
-                "can_manage_invoices": r.can_manage_invoices(),
-                "can_manage_workspace_policy": r.can_manage_workspace_policy(),
+                "role": name,
+                "permissions": perms,
+                "is_admin": org.role_has_permission(name, crate::company_org::PERM_ADMIN),
+                "can_manage_clients": org.role_has_permission(name, crate::company_org::PERM_MANAGE_CLIENTS),
+                "can_view_invoices": org.role_has_permission(name, crate::company_org::PERM_VIEW_INVOICES),
+                "can_manage_invoices": org.role_has_permission(name, crate::company_org::PERM_MANAGE_INVOICES),
+                "can_manage_workspace_policy": org.role_has_permission(name, crate::company_org::PERM_MANAGE_WORKSPACE_POLICY),
                 "description": desc,
             })
         })
@@ -644,10 +828,10 @@ fn collect_work_rows(
     root_cfg: &Config,
     people: &PeopleState,
     principal_person_id: &str,
-    role: Role,
+    is_admin: bool,
 ) -> Vec<Value> {
     let mut rows = Vec::new();
-    for (pid, dir) in target_people_dirs(root_cfg, people, principal_person_id, role) {
+    for (pid, dir) in target_people_dirs(root_cfg, people, principal_person_id, is_admin) {
         for entry in load_work(&dir) {
             let mut obj = json!({
                 "person_id": pid,
@@ -679,10 +863,10 @@ fn collect_receipt_rows(
     root_cfg: &Config,
     people: &PeopleState,
     principal_person_id: &str,
-    role: Role,
+    is_admin: bool,
 ) -> Vec<Value> {
     let mut rows = Vec::new();
-    for (pid, dir) in target_people_dirs(root_cfg, people, principal_person_id, role) {
+    for (pid, dir) in target_people_dirs(root_cfg, people, principal_person_id, is_admin) {
         for r in load_chain(&dir) {
             let mut obj = json!({
                 "person_id": pid,
@@ -812,6 +996,42 @@ pub fn query_company_db(
     query: Option<&str>,
     limit: usize,
 ) -> Result<Value, (u16, String)> {
+    query_company_db_for_person(
+        root_data_dir,
+        root_cfg,
+        people,
+        library,
+        principal_person_id,
+        role.as_str(),
+        table,
+        query,
+        limit,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn query_company_db_for_person(
+    root_data_dir: &Path,
+    root_cfg: &Config,
+    people: &PeopleState,
+    library: &Library,
+    principal_person_id: &str,
+    role_name: &str,
+    table: &str,
+    query: Option<&str>,
+    limit: usize,
+) -> Result<Value, (u16, String)> {
+    let org = crate::company_org::load_org(root_data_dir);
+    let is_admin = org.role_has_permission(role_name, crate::company_org::PERM_ADMIN);
+    let can_manage_clients =
+        org.role_has_permission(role_name, crate::company_org::PERM_MANAGE_CLIENTS);
+    let legacy_role = if is_admin {
+        Role::Admin
+    } else if can_manage_clients {
+        Role::parse_strict(role_name).unwrap_or(Role::Pm)
+    } else {
+        Role::parse_strict(role_name).unwrap_or(Role::Member)
+    };
     let table_norm = table.trim().to_ascii_lowercase();
     let limit = if limit == 0 {
         DEFAULT_QUERY_LIMIT
@@ -826,7 +1046,7 @@ pub fn query_company_db(
     match table_norm.as_str() {
         "people" => {
             // Whether an account is turned off is for administrators only: it is how "who was shut down?" gets its answer.
-            let off: Vec<String> = if role.is_admin() {
+            let off: Vec<String> = if is_admin {
                 crate::auth::AuthStore::load(root_data_dir).list_users().iter().filter(|u| u.disabled).map(|u| u.person_id.clone()).collect()
             } else {
                 Vec::new()
@@ -840,11 +1060,53 @@ pub fn query_company_db(
             Ok(json!({ "table": "people", "total": total, "limit": limit, "rows": rows }))
         }
         "roles" => {
-            let (total, rows) = filter_and_cap(role_summary_rows(), q, limit);
+            let (total, rows) = filter_and_cap(role_summary_rows(root_data_dir), q, limit);
             Ok(json!({ "table": "roles", "total": total, "limit": limit, "rows": rows }))
         }
+        "org" => {
+            let mut rows: Vec<Value> = org
+                .teams
+                .iter()
+                .map(|t| {
+                    json!({
+                        "kind": "team",
+                        "id": t.id,
+                        "name": t.name,
+                        "lead_id": t.lead_id,
+                        "members": t.members,
+                    })
+                })
+                .collect();
+            for p in &people.people {
+                rows.push(json!({
+                    "kind": "person",
+                    "person_id": p.id,
+                    "name": p.name,
+                    "role": p.role,
+                    "manager_id": org.manager_of(&p.id),
+                    "teams": org.teams_for(&p.id),
+                }));
+            }
+            for (rname, perms) in &org.permissions {
+                rows.push(json!({
+                    "kind": "role",
+                    "role": rname,
+                    "permissions": perms,
+                }));
+            }
+            let (total, rows) = filter_and_cap(rows, q, limit);
+            Ok(json!({
+                "table": "org",
+                "total": total,
+                "limit": limit,
+                "rows": rows,
+                "teams": org.teams.iter().map(|t| t.to_json()).collect::<Vec<_>>(),
+                "reporting": org.reporting,
+                "permissions": org.permissions,
+            }))
+        }
         "clients" => {
-            if !role.can_manage_clients() {
+            if !can_manage_clients {
                 return Err((
                     403,
                     "forbidden: role cannot access client records".to_string(),
@@ -852,7 +1114,7 @@ pub fn query_company_db(
             }
             let store = load_clients_store(root_data_dir);
             let (client_rows, engagement_rows, _) =
-                visible_clients_and_engagements(&store, principal_person_id, role);
+                visible_clients_and_engagements(&store, principal_person_id, is_admin);
             let (total, rows) = filter_and_cap(client_rows, q, limit);
             let (_, capped_engagements) = filter_and_cap(engagement_rows, q, limit);
             Ok(json!({
@@ -864,12 +1126,12 @@ pub fn query_company_db(
             }))
         }
         "work" => {
-            let rows = collect_work_rows(root_cfg, people, principal_person_id, role);
+            let rows = collect_work_rows(root_cfg, people, principal_person_id, is_admin);
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "work", "total": total, "limit": limit, "rows": rows }))
         }
         "receipts" => {
-            let rows = collect_receipt_rows(root_cfg, people, principal_person_id, role);
+            let rows = collect_receipt_rows(root_cfg, people, principal_person_id, is_admin);
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "receipts", "total": total, "limit": limit, "rows": rows }))
         }
@@ -884,31 +1146,43 @@ pub fn query_company_db(
             Ok(json!({ "table": "outcomes", "total": total, "limit": limit, "rows": rows }))
         }
         "memory" => {
-            let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
-            let entries = list_company_memory_for(root_data_dir, role, &allowed_clients);
+            let allowed_clients =
+                allowed_client_ids_for_memory_for_person(root_data_dir, principal_person_id, role_name);
+            let entries = list_company_memory_for_person(
+                root_data_dir,
+                principal_person_id,
+                role_name,
+                &allowed_clients,
+            );
             let rows: Vec<Value> = entries.iter().map(CompanyMemoryEntry::to_json).collect();
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "memory", "total": total, "limit": limit, "rows": rows }))
         }
         "workflows" => {
-            let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
-            let workflows = crate::company_workflows::list_workflows_for(root_data_dir, role, &allowed_clients);
+            let allowed_clients =
+                allowed_client_ids_for_memory_for_person(root_data_dir, principal_person_id, role_name);
+            let workflows = crate::company_workflows::list_workflows_for_person(
+                root_data_dir,
+                principal_person_id,
+                role_name,
+                &allowed_clients,
+            );
             let rows: Vec<Value> = workflows.iter().map(crate::company_workflows::CompanyWorkflow::to_json).collect();
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "workflows", "total": total, "limit": limit, "rows": rows }))
         }
         "imports" | "imported" => {
-            let (total, rows) = crate::import::query(root_data_dir, role, &table_norm, q, limit)?;
+            let (total, rows) = crate::import::query(root_data_dir, legacy_role, &table_norm, q, limit)?;
             Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
         }
         // What people keep in company apps (job boards, trackers, forms): the rows each person may see, tagged with their app.
         "apps" => {
-            let (total, rows) = crate::appkit::query(root_data_dir, principal_person_id, role, q, limit);
+            let (total, rows) = crate::appkit::query(root_data_dir, principal_person_id, legacy_role, q, limit);
             Ok(json!({ "table": "apps", "total": total, "limit": limit, "rows": rows }))
         }
         // What every company PC reported, and why each is behind: for the IT desk's agent, administrators only.
         "pcs" => {
-            if !role.is_admin() {
+            if !is_admin {
                 return Err((403, "forbidden: only an administrator can see what is on the company's PCs".to_string()));
             }
             let (names, now): (Vec<(String, String)>, u64) = (people.people.iter().map(|p| (p.id.clone(), p.name.clone())).collect(), crate::records::now_millis());
@@ -921,7 +1195,7 @@ pub fn query_company_db(
         // The office desk: the same mail and quote cases this person sees on screen.
         "mail" | "waiting" => {
             let mut rows = crate::desk::mail::view_for(root_cfg, principal_person_id, false);
-            if role.is_admin() || role == Role::Pm || principal_person_id == crate::desk::estimator_id(root_cfg) {
+            if is_admin || legacy_role == Role::Pm || principal_person_id == crate::desk::estimator_id(root_cfg) {
                 if let Ok(est) = crate::desk::estimator_cfg(root_cfg) {
                     if let Value::Array(cases) = crate::desk::estimating::list(root_cfg, &est)["cases"].take() {
                         rows.extend(cases);
@@ -948,7 +1222,7 @@ pub fn query_company_db(
                 // What needs an answer today in one look: mail not yet answered, and the jobs on hold.
                 rows.retain(|r| !matches!(r["status"].as_str(), Some("reply_sent" | "reply_denied" | "change_filed" | "change_denied")));
                 // What people told customers they would do, and have not yet done.
-                rows.extend(crate::duties::promises::open_rows(root_cfg, principal_person_id, role.is_admin()));
+                rows.extend(crate::duties::promises::open_rows(root_cfg, principal_person_id, is_admin));
                 if let Ok(board) = crate::desk::board::run(root_cfg, principal_person_id, &json!({"action": "find", "status": "hold"})) {
                     for j in board["matches"].as_array().into_iter().flatten() {
                         rows.push(json!({"kind": "job on hold", "line": j["line"], "title": j["title"], "details": j["details"]}));
@@ -969,18 +1243,31 @@ pub fn query_company_db(
             Ok(json!({ "table": "prices", "total": total, "limit": limit, "rows": rows, "rules": book["rules"], "note": "Dollar amounts. Quote from these; if an item is missing, say so and ask." }))
         }
         "summary" => {
-            let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
-            let memory_count = list_company_memory_for(root_data_dir, role, &allowed_clients).len();
-            let workflows_count = crate::company_workflows::list_workflows_for(root_data_dir, role, &allowed_clients).len();
-            let work_count = collect_work_rows(root_cfg, people, principal_person_id, role).len();
+            let allowed_clients =
+                allowed_client_ids_for_memory_for_person(root_data_dir, principal_person_id, role_name);
+            let memory_count = list_company_memory_for_person(
+                root_data_dir,
+                principal_person_id,
+                role_name,
+                &allowed_clients,
+            )
+            .len();
+            let workflows_count = crate::company_workflows::list_workflows_for_person(
+                root_data_dir,
+                principal_person_id,
+                role_name,
+                &allowed_clients,
+            )
+            .len();
+            let work_count = collect_work_rows(root_cfg, people, principal_person_id, is_admin).len();
             let receipts_count =
-                collect_receipt_rows(root_cfg, people, principal_person_id, role).len();
+                collect_receipt_rows(root_cfg, people, principal_person_id, is_admin).len();
             let tools_count = collect_tool_rows(library).len();
             let outcomes_count = collect_outcome_rows(root_data_dir).len();
 
-            let (clients_count, engagements_count) = if role.can_manage_clients() {
+            let (clients_count, engagements_count) = if can_manage_clients {
                 let store = load_clients_store(root_data_dir);
-                let (c, e, _) = visible_clients_and_engagements(&store, principal_person_id, role);
+                let (c, e, _) = visible_clients_and_engagements(&store, principal_person_id, is_admin);
                 (json!(c.len()), json!(e.len()))
             } else {
                 (Value::Null, Value::Null)
@@ -988,11 +1275,12 @@ pub fn query_company_db(
 
             Ok(json!({
                 "table": "summary",
-                "role": role.as_str(),
+                "role": role_name,
                 "person_id": principal_person_id,
                 "counts": {
                     "people": people.people.len(),
-                    "roles": Role::ALL.len(),
+                    "roles": org.permissions.len(),
+                    "teams": org.teams.len(),
                     "clients": clients_count,
                     "engagements": engagements_count,
                     "work": work_count,
@@ -1001,14 +1289,14 @@ pub fn query_company_db(
                     "outcomes": outcomes_count,
                     "memory": memory_count,
                     "workflows": workflows_count,
-                    "imported_rows": if role.can_manage_clients() { json!(crate::import::count(root_data_dir)) } else { Value::Null },
+                    "imported_rows": if can_manage_clients { json!(crate::import::count(root_data_dir)) } else { Value::Null },
                 }
             }))
         }
         _ => Err((
             400,
             format!(
-                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, workflows, mail, apps, imports, imported, pcs, or summary"
+                "unknown table '{table}': expected people, roles, org, clients, work, receipts, tools, outcomes, memory, workflows, mail, apps, imports, imported, pcs, or summary"
             ),
         )),
     }

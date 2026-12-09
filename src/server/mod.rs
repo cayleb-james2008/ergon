@@ -1208,6 +1208,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
                     display_name: "Admin Break-Glass".to_string(),
                     email: None,
                     role: auth::Role::Admin,
+                    role_name: "admin".to_string(),
                     home_person_id: active.id.clone(),
                     active_person_id: active.id,
                     auth_method: "gate_token".to_string(),
@@ -1332,12 +1333,12 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
                                 "forbidden: API key lacks required scope 'mcp'",
                             );
                         }
-                    } else if !p.role.satisfies(other) {
+                    } else if !auth::principal_satisfies(&state.cfg.data_dir, p, other) {
                         KEEP_ALIVE_CONN.set(false);
                         return respond_err(
                             reader.get_mut(),
                             403,
-                            &auth::access_denied_reason(other, p.role),
+                            &auth::access_denied_reason_for(other, p.effective_role_name()),
                         );
                     }
                 }

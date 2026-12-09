@@ -36,6 +36,7 @@ pub mod baseline;
 pub mod cli_anything;
 pub mod company_db;
 pub mod company_map;
+pub mod company_org;
 pub mod company_workflows;
 pub mod connections;
 pub mod connectors;
@@ -2310,10 +2311,18 @@ fn system_prompt_for_session(
         );
     }
     let caller_role = auth::resolve_person_role(&root_dir, &person_id);
-    let allowed_clients =
-        company_db::allowed_client_ids_for_memory(&root_dir, &person_id, caller_role);
-    let company_mem =
-        company_db::render_company_memory_for_prompt(&root_dir, caller_role, &allowed_clients);
+    let caller_role_name = auth::resolve_person_role_name(&root_dir, &person_id);
+    let allowed_clients = company_db::allowed_client_ids_for_memory_for_person(
+        &root_dir,
+        &person_id,
+        &caller_role_name,
+    );
+    let company_mem = company_db::render_company_memory_for_prompt_for_person(
+        &root_dir,
+        &person_id,
+        &caller_role_name,
+        &allowed_clients,
+    );
     let company_memory_block = if company_mem.trim().is_empty() {
         String::new()
     } else {
@@ -4561,7 +4570,40 @@ fn run_loop(
                                 if dynamic_skills.contains(&tool) {
                                     ledger.failed_artifacts.push((tool.clone(), args.clone()));
                                 }
-                                (format!("error: {e}"), false)
+                                let lower_e = e.to_ascii_lowercase();
+                                let escalated = if lower_e.contains("forbidden:") || lower_e.starts_with("forbidden") {
+                                    records::escalate_to_manager(
+                                        &ctx.root_data_dir,
+                                        &ctx.person_id,
+                                        thread_id,
+                                        &tool,
+                                        &args,
+                                        &e,
+                                    )
+                                } else {
+                                    None
+                                };
+                                if let Some((mgr_id, mgr_name, did)) = escalated {
+                                    let mgr_dir = records::person_data_dir(&ctx.root_data_dir, &mgr_id);
+                                    proactive_offers::emit_notification(
+                                        &mgr_dir,
+                                        live.as_ref().map(|l| l.events),
+                                        &mgr_id,
+                                        "approval_parked",
+                                        "Team request needs your approval",
+                                        &truncate(&format!("{} requested {tool}", ctx.person_id), 200),
+                                        "decision",
+                                        &did,
+                                    );
+                                    (
+                                        format!(
+                                            "error: {e}\nEscalated to your manager {mgr_name} ({mgr_id}) as approval card {did} on their /phone and Today. Tell the employee plainly that their role cannot do this directly and it has been escalated to {mgr_name} for approval; do not retry the denied tool."
+                                        ),
+                                        false,
+                                    )
+                                } else {
+                                    (format!("error: {e}"), false)
+                                }
                             }
                         }
                     }

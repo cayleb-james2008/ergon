@@ -94,6 +94,9 @@ fn settle_decision_for_card_action(
     let (decision, outcome) = settle_it_change(state, runtime, person, &decision, approve)
         .unwrap_or((decision, outcome));
     let (decision, outcome) =
+        settle_org_escalation_decision(state, runtime, person, &decision, approve)
+            .unwrap_or((decision, outcome));
+    let (decision, outcome) =
         crate::harness_steward::settle_overlay_decision(&runtime.cfg.data_dir, &decision, approve)
             .unwrap_or((decision, outcome));
     let (decision, outcome) = if decision["kind"].as_str() == Some("mcp_tool_call") {

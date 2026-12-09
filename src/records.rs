@@ -466,6 +466,235 @@ pub fn find_pending_delete(person_data_dir: &Path, rel: &str) -> Option<String> 
     })
 }
 
+pub const ORG_ESCALATION_KIND: &str = "org_escalation";
+
+pub fn person_data_dir(root_data_dir: &Path, person_id: &str) -> PathBuf {
+    if person_id == "default" || person_id.trim().is_empty() {
+        root_data_dir.to_path_buf()
+    } else {
+        root_data_dir.join("people").join(person_id)
+    }
+}
+
+fn clean_escalation_args(args: &Value) -> Value {
+    let mut cleaned = args.clone();
+    crate::tools::strip_server_keys(&mut cleaned);
+    cleaned
+}
+
+/// Escalate a permission-denied employee request to `manager_of(requester_id)`.
+/// Returns `Some((manager_id, manager_name, decision_id))` if a manager exists.
+pub fn escalate_to_manager(
+    root_data_dir: &Path,
+    requester_id: &str,
+    requester_thread_id: &str,
+    denied_tool: &str,
+    denied_args: &Value,
+    denied_reason: &str,
+) -> Option<(String, String, String)> {
+    let manager_id = crate::company_org::manager_of(root_data_dir, requester_id)?;
+    let root_cfg = Config {
+        data_dir: root_data_dir.to_path_buf(),
+        workspace_dir: root_data_dir.join("workspace"),
+        memory_path: root_data_dir.join("memory.md"),
+        model_base_url: String::new(),
+        model_id: String::new(),
+        api_key: None,
+    };
+    let people = crate::PeopleState::load(&root_cfg);
+    let mgr_person = people.people.iter().find(|p| p.id == manager_id);
+    let mgr_dir = person_data_dir(root_data_dir, &manager_id);
+    if mgr_person.is_none() && !mgr_dir.exists() {
+        return None;
+    }
+    let _ = std::fs::create_dir_all(&mgr_dir);
+    let manager_name = mgr_person
+        .map(|p| p.name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| manager_id.clone());
+    let requester_name = people
+        .people
+        .iter()
+        .find(|p| p.id == requester_id)
+        .map(|p| p.name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| requester_id.to_string());
+
+    let clean_args = clean_escalation_args(denied_args);
+    if let Some(existing) = load_decisions(&mgr_dir).into_iter().find(|d| {
+        d["status"].as_str() == Some("pending")
+            && d["kind"].as_str() == Some(ORG_ESCALATION_KIND)
+            && d["requester_id"].as_str() == Some(requester_id)
+            && d["requester_thread_id"].as_str() == Some(requester_thread_id)
+            && d["denied_tool"].as_str() == Some(denied_tool)
+            && d["denied_args"] == clean_args
+    }) {
+        if let Some(id) = existing["id"].as_str() {
+            return Some((manager_id, manager_name, id.to_string()));
+        }
+    }
+
+    let summary = crate::truncate(
+        &format!("{requester_name} requested {denied_tool} — needs manager approval"),
+        220,
+    );
+    let args_preview = crate::truncate(&clean_args.to_string(), 160);
+    let steps = json!([
+        {"id": "who", "text": format!("Requested by {requester_name} ({requester_id})"), "later": false},
+        {"id": "what", "text": format!("Action: {denied_tool} {args_preview}"), "later": false},
+        {"id": "why", "text": format!("Blocked for their role: {}", crate::truncate(denied_reason, 180)), "later": false},
+    ]);
+    let extra = json!({
+        "title": "Team request needs your approval",
+        "yes": "Approve request",
+        "no": "Keep denied",
+        "steps": steps,
+        "requester_id": requester_id,
+        "requester_name": requester_name,
+        "requester_thread_id": requester_thread_id,
+        "manager_id": manager_id,
+        "denied_tool": denied_tool,
+        "denied_args": clean_args,
+        "denied_reason": denied_reason,
+    });
+    let id = add_decision_with(&mgr_dir, ORG_ESCALATION_KIND, &summary, None, "", extra);
+    Some((manager_id, manager_name, id))
+}
+
+/// Route an approval decision to `manager_of(requester_id)` when one exists,
+/// falling back to `requester_id`'s own inbox otherwise. Returns `(target_person_id, decision_id)`.
+pub fn route_approval_to_manager(
+    root_data_dir: &Path,
+    requester_id: &str,
+    kind: &str,
+    summary: &str,
+    path: Option<&str>,
+    thread_id: &str,
+    mut extra: Value,
+) -> (String, String) {
+    let target_id = crate::company_org::manager_of(root_data_dir, requester_id)
+        .filter(|mid| person_data_dir(root_data_dir, mid).exists())
+        .unwrap_or_else(|| requester_id.to_string());
+    let target_dir = person_data_dir(root_data_dir, &target_id);
+    let target_thread = if target_id == requester_id { thread_id } else { "" };
+    if target_id != requester_id {
+        if let Some(obj) = extra.as_object_mut() {
+            obj.entry("requester_id".to_string())
+                .or_insert_with(|| json!(requester_id));
+            obj.entry("requester_thread_id".to_string())
+                .or_insert_with(|| json!(thread_id));
+            obj.entry("manager_id".to_string())
+                .or_insert_with(|| json!(target_id));
+        } else {
+            extra = json!({
+                "requester_id": requester_id,
+                "requester_thread_id": thread_id,
+                "manager_id": target_id,
+            });
+        }
+    }
+    let id = add_decision_with(&target_dir, kind, summary, path, target_thread, extra);
+    (target_id, id)
+}
+
+/// Execute or decline a settled `org_escalation` decision under the approving manager's
+/// authority and report the result back to the requesting employee's thread.
+pub fn settle_org_escalation(
+    root_cfg: &Config,
+    library: &std::sync::Arc<std::sync::Mutex<crate::library::Library>>,
+    manager_id: &str,
+    decision: &Value,
+    approve: bool,
+) -> Option<String> {
+    if decision["kind"].as_str() != Some(ORG_ESCALATION_KIND) {
+        return None;
+    }
+    let requester_id = decision["requester_id"].as_str().unwrap_or("").trim();
+    let requester_thread_id = decision["requester_thread_id"].as_str().unwrap_or("").trim();
+    let denied_tool = decision["denied_tool"].as_str().unwrap_or("").trim();
+    let denied_args = &decision["denied_args"];
+    let people = crate::PeopleState::load(root_cfg);
+    let manager_person = people
+        .people
+        .iter()
+        .find(|p| p.id == manager_id)
+        .cloned()
+        .unwrap_or(crate::Person {
+            id: manager_id.to_string(),
+            name: manager_id.to_string(),
+            role: String::new(),
+        });
+    let manager_name = if manager_person.name.trim().is_empty() {
+        manager_id.to_string()
+    } else {
+        manager_person.name.clone()
+    };
+
+    let notify_requester = |msg: &str| {
+        if !requester_id.is_empty() && !requester_thread_id.is_empty() {
+            let req_dir = person_data_dir(&root_cfg.data_dir, requester_id);
+            let threads_path = req_dir.join("threads.json");
+            let mut store = crate::Store::load(&threads_path);
+            store.push(requester_thread_id, "assistant", msg);
+        }
+    };
+
+    if !approve {
+        notify_requester(&format!(
+            "Manager {manager_name} declined your escalated request ({denied_tool}). Nothing was changed."
+        ));
+        return Some(format!("Denied by {manager_name} — request remains blocked."));
+    }
+
+    if denied_tool.is_empty() {
+        notify_requester(&format!("Manager {manager_name} approved your request."));
+        return Some(format!("Approved by {manager_name}."));
+    }
+
+    let mgr_cfg = if manager_id == "default" {
+        root_cfg.clone()
+    } else {
+        root_cfg.person_config(&manager_person)
+    };
+    let _ = mgr_cfg.ensure_dirs();
+    let mgr_ctx = crate::ToolCtx {
+        library: library.clone(),
+        root_data_dir: root_cfg.data_dir.clone(),
+        person_id: manager_id.to_string(),
+    };
+    let mut exec_args = if denied_args.is_object() {
+        denied_args.clone()
+    } else {
+        json!({})
+    };
+    if !requester_thread_id.is_empty() {
+        exec_args["_thread"] = json!(requester_thread_id);
+    }
+    match crate::execute_tool_full(&mgr_cfg, &mgr_ctx, denied_tool, &exec_args) {
+        Ok(res) => {
+            let clean = crate::tripwire::redact(&res);
+            notify_requester(&format!(
+                "Manager {manager_name} approved your request ({denied_tool}): {}",
+                crate::truncate(&clean, 400)
+            ));
+            Some(format!(
+                "Approved by {manager_name} and completed: {}",
+                crate::truncate(&clean, 240)
+            ))
+        }
+        Err(err) => {
+            let clean = crate::tripwire::redact(&err);
+            notify_requester(&format!(
+                "Manager {manager_name} approved your request ({denied_tool}), but it could not be completed: {clean}"
+            ));
+            Some(format!(
+                "Approved by {manager_name}, but could not complete: {}",
+                crate::truncate(&clean, 200)
+            ))
+        }
+    }
+}
+
 pub fn add_decision(
     person_data_dir: &Path,
     kind: &str,
@@ -1141,6 +1370,7 @@ pub fn build_today(cfg: &Config) -> Value {
                 "memory_note" => "a memory note",
                 "publish_skill" => "a library skill",
                 "budget_gate" => "a budget limit",
+                "org_escalation" => "a team escalation",
                 _ => "a decision",
             };
             events.push(json!({

@@ -1393,6 +1393,28 @@ pub(super) fn settle_it_change(
     Some((updated, outcome))
 }
 
+/// Settle a manager escalation decision (`org_escalation`) under the manager's authority
+/// and report the result back to the requesting employee's thread.
+pub(super) fn settle_org_escalation_decision(
+    state: &AppState,
+    runtime: &PersonRuntime,
+    person: &Person,
+    decision: &Value,
+    approve: bool,
+) -> Option<(Value, String)> {
+    let outcome = records::settle_org_escalation(
+        &state.cfg,
+        &state.library,
+        &person.id,
+        decision,
+        approve,
+    )?;
+    let id = decision["id"].as_str()?;
+    let updated =
+        records::set_decision_outcome(&runtime.cfg.data_dir, id, &outcome).unwrap_or_else(|| decision.clone());
+    Some((updated, outcome))
+}
+
 /// Carry out an approved (or declined) tripwire decision and return the
 /// updated decision + outcome. `None` for decisions that are not the
 /// tripwire's (deletes and questions keep their own handling).
