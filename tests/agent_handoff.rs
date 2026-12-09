@@ -641,3 +641,72 @@ fn recipient_side_approval_card_and_sender_delivery() {
     assert!(msgs_joined.contains(&ho.id), "sender thread must receive settled handoff update: {msgs_joined}");
     let _ = records::load_decisions(&env.cfg.data_dir);
 }
+
+#[test]
+fn warm_runtime_store_keeps_handoff_threads_and_delivered_answers() {
+    let (model_url, _) = start_mock_llm();
+    let env = TestEnv::new("warm-store", &model_url);
+    let addr = spawn_server(env.cfg.clone());
+    let (_, users) = setup_company(
+        addr,
+        &[
+            ("joe", "ae", "Joe Marino"),
+            ("dana", "pm", "Dana Whitfield"),
+        ],
+    );
+    let (_, joe_c) = users["joe"].clone();
+    let (dana_id, dana_c) = users["dana"].clone();
+
+    // Warm BOTH Joe's and Dana's in-memory runtime.store BEFORE the handoff.
+    assert_eq!(http_req(addr, "GET", "/api/threads", None, Some(&dana_c)).status, 200);
+    let joe_tid = http_req(addr, "POST", "/api/threads", Some("{}"), Some(&joe_c)).json()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Joe initiates a handoff to Dana that parks a recipient-side decision card.
+    let res = http_req(
+        addr,
+        "POST",
+        "/api/company/handoffs",
+        Some(&json!({"to": dana_id, "task": "[APPROVAL_NEEDED] warm store check", "wants_answer": true, "thread_id": joe_tid}).to_string()),
+        Some(&joe_c),
+    );
+    assert_eq!(res.status, 201, "{}", res.body);
+
+    let ho = agent_handoff::load_handoffs(&env.cfg.data_dir).pop().unwrap();
+    let r_tid = ho.recipient_thread_id.clone().expect("recipient thread id");
+    let did = ho.decision_id.clone().expect("decision id");
+
+    // Dana approves -> pushes settled step note to Dana's warm runtime.store AND delivers to Joe's thread.
+    let ap = http_req(addr, "POST", &format!("/api/decisions/{did}/approve"), Some("{}"), Some(&dana_c));
+    assert_eq!(ap.status, 200, "{}", ap.body);
+
+    // Dana's warm runtime.store must retain the handoff thread AND have the settled step line.
+    let dana_thread = http_req(addr, "GET", &format!("/api/threads/{r_tid}"), None, Some(&dana_c));
+    assert_eq!(dana_thread.status, 200, "Dana's warm store lost handoff thread: {}", dana_thread.body);
+    let dana_msgs = dana_thread.json()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["content"].as_str().map(str::to_string))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(dana_msgs.contains("[APPROVAL_NEEDED]"), "{}", dana_msgs);
+    assert!(dana_msgs.contains("Approved"), "Dana's thread must keep settled step note: {dana_msgs}");
+
+    // Joe creates a brand new thread via POST /api/threads AFTER delivery; must NOT clobber joe_tid's delivered answer!
+    let new_tid = http_req(addr, "POST", "/api/threads", Some("{}"), Some(&joe_c));
+    assert_eq!(new_tid.status, 201, "{}", new_tid.body);
+    assert_ne!(new_tid.json()["id"].as_str().unwrap(), joe_tid);
+
+    let joe_thread = http_req(addr, "GET", &format!("/api/threads/{joe_tid}"), None, Some(&joe_c)).json();
+    let joe_msgs = joe_thread["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joe_msgs.contains(&ho.id), "POST /api/threads clobbered delivered handoff answer: {joe_msgs}");
+}

@@ -1392,10 +1392,7 @@ pub struct Store {
 }
 
 impl Store {
-    /// Load a store from its threads.json (missing/corrupt file = empty
-    /// store). The store saves itself back to the same path on every
-    /// mutation, atomically (tmp file + rename).
-    pub fn load(path: &Path) -> Store {
+    fn load_unlocked(path: &Path) -> Store {
         let mut store = Store {
             threads: Vec::new(),
             save_path: Some(path.to_path_buf()),
@@ -1427,10 +1424,42 @@ impl Store {
         store
     }
 
+    fn save_unlocked(path: &Path, threads: &[Thread]) {
+        let v = json!({
+            "threads": threads.iter().map(thread_to_json).collect::<Vec<_>>(),
+        });
+        let _ = atomic_write_bytes(path, v.to_string().as_bytes());
+        space_events::saved(path);
+    }
+
+    /// Load a store from its threads.json (missing/corrupt file = empty
+    /// store). The store saves itself back to the same path on every
+    /// mutation, atomically (tmp file + rename) under a per-file lock.
+    pub fn load(path: &Path) -> Store {
+        lock_file!(path);
+        Self::load_unlocked(path)
+    }
+
     pub fn reload(&mut self) {
         let Some(path) = self.save_path.clone() else { return };
-        let loaded = Self::load(&path);
+        lock_file!(path);
+        let loaded = Self::load_unlocked(&path);
         self.threads = loaded.threads;
+    }
+
+    fn with_disk_sync<R>(&mut self, save: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        if let Some(path) = self.save_path.clone() {
+            lock_file!(path);
+            let loaded = Self::load_unlocked(&path);
+            self.threads = loaded.threads;
+            let out = f(self);
+            if save {
+                Self::save_unlocked(&path, &self.threads);
+            }
+            out
+        } else {
+            f(self)
+        }
     }
 
     pub fn ensure_main_session(&mut self) {
@@ -1466,23 +1495,22 @@ impl Store {
     }
 
     pub fn set_main_title(&mut self, title: &str) {
-        self.ensure_main_session();
         let trimmed = title.trim();
-        if !trimmed.is_empty() {
-            if let Some(main) = self.threads.iter_mut().find(|t| t.id == "main") {
+        if trimmed.is_empty() {
+            return;
+        }
+        self.with_disk_sync(true, |s| {
+            s.ensure_main_session();
+            if let Some(main) = s.threads.iter_mut().find(|t| t.id == "main") {
                 main.title = trimmed.to_string();
             }
-            self.save();
-        }
+        });
     }
 
     pub fn save(&self) {
         let Some(path) = &self.save_path else { return };
-        let v = json!({
-            "threads": self.threads.iter().map(thread_to_json).collect::<Vec<_>>(),
-        });
-        let _ = atomic_write_bytes(path, v.to_string().as_bytes());
-        space_events::saved(path);
+        lock_file!(path);
+        Self::save_unlocked(path, &self.threads);
     }
 }
 
@@ -1542,7 +1570,7 @@ pub fn new_thread_id() -> String {
 }
 
 impl Store {
-    pub fn create_thread(&mut self) -> String {
+    fn create_thread_unlocked(&mut self) -> String {
         self.ensure_main_session();
         let id = new_thread_id();
         self.threads.push(Thread {
@@ -1556,84 +1584,95 @@ impl Store {
             scope: String::new(),
             messages: Vec::new(),
         });
-        self.save();
         id
     }
 
+    pub fn create_thread(&mut self) -> String {
+        self.with_disk_sync(true, |s| s.create_thread_unlocked())
+    }
+
     pub fn set_thread_status(&mut self, id: &str, status: &str) {
-        if let Some(t) = self.threads.iter_mut().find(|t| t.id == id) {
-            t.status = status.to_string();
-            self.save();
-        }
+        self.with_disk_sync(true, |s| {
+            if let Some(t) = s.threads.iter_mut().find(|t| t.id == id) {
+                t.status = status.to_string();
+            }
+        });
     }
 
     pub fn ensure_thread(&mut self, id: &str) -> String {
         if id == "main" {
-            self.ensure_main_session();
-            return "main".to_string();
+            return self.with_disk_sync(false, |s| {
+                s.ensure_main_session();
+                "main".to_string()
+            });
         }
-        if id.is_empty() || !self.threads.iter().any(|t| t.id == id) {
-            return self.create_thread();
-        }
-        id.to_string()
+        self.with_disk_sync(true, |s| {
+            if id.is_empty() || !s.threads.iter().any(|t| t.id == id) {
+                s.create_thread_unlocked()
+            } else {
+                id.to_string()
+            }
+        })
     }
 
     /// Ensure a thread with the exact `id` exists (used when resuming a
     /// persisted run whose thread ID must stay intact).
     pub fn ensure_thread_preserving_id(&mut self, id: &str, fallback_user_msg: &str) -> String {
-        if id.trim().is_empty() {
-            let tid = self.create_thread();
-            if !fallback_user_msg.trim().is_empty() {
-                self.push(&tid, "user", fallback_user_msg);
+        self.with_disk_sync(true, |s| {
+            if id.trim().is_empty() {
+                let tid = s.create_thread_unlocked();
+                if !fallback_user_msg.trim().is_empty() {
+                    s.push_message_unlocked(&tid, "user", fallback_user_msg, Vec::new(), Vec::new(), None);
+                }
+                return tid;
             }
-            return tid;
-        }
-        if id == "main" {
-            self.ensure_main_session();
-        }
-        if self.threads.iter().any(|t| t.id == id) {
-            return id.to_string();
-        }
-        let title = if fallback_user_msg.trim().is_empty() {
-            "Recovered chat".to_string()
-        } else {
-            truncate(&fallback_user_msg.chars().take(60).collect::<String>(), 60)
-        };
-        let mut messages = Vec::new();
-        if !fallback_user_msg.trim().is_empty() {
-            messages.push(ChatMessage::simple("user", fallback_user_msg));
-        }
-        self.threads.push(Thread {
-            id: id.to_string(),
-            title,
-            kind: if id == "main" { "main" } else { "sub_chat" }.to_string(),
-            parent_session_id: if id == "main" { None } else { Some("main".to_string()) },
-            rank: if id == "main" { Some("commander".to_string()) } else { None },
-            status: "active".to_string(),
-            summary: String::new(),
-            scope: String::new(),
-            messages,
-        });
-        self.save();
-        id.to_string()
+            if id == "main" {
+                s.ensure_main_session();
+            }
+            if s.threads.iter().any(|t| t.id == id) {
+                return id.to_string();
+            }
+            let title = if fallback_user_msg.trim().is_empty() {
+                "Recovered chat".to_string()
+            } else {
+                truncate(&fallback_user_msg.chars().take(60).collect::<String>(), 60)
+            };
+            let mut messages = Vec::new();
+            if !fallback_user_msg.trim().is_empty() {
+                messages.push(ChatMessage::simple("user", fallback_user_msg));
+            }
+            s.threads.push(Thread {
+                id: id.to_string(),
+                title,
+                kind: if id == "main" { "main" } else { "sub_chat" }.to_string(),
+                parent_session_id: if id == "main" { None } else { Some("main".to_string()) },
+                rank: if id == "main" { Some("commander".to_string()) } else { None },
+                status: "active".to_string(),
+                summary: String::new(),
+                scope: String::new(),
+                messages,
+            });
+            id.to_string()
+        })
     }
 
     /// Rewrites the first step message in a thread whose text is exactly
     /// `old` (a parked-delete note) to `new`, and persists it (ER1).
     pub fn settle_note(&mut self, thread_id: &str, old: &str, new: &str) -> bool {
-        let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) else {
-            return false;
-        };
-        let Some(m) = t
-            .messages
-            .iter_mut()
-            .find(|m| m.role == "step" && m.content == old)
-        else {
-            return false;
-        };
-        m.content = new.to_string();
-        self.save();
-        true
+        self.with_disk_sync(true, |s| {
+            let Some(t) = s.threads.iter_mut().find(|t| t.id == thread_id) else {
+                return false;
+            };
+            let Some(m) = t
+                .messages
+                .iter_mut()
+                .find(|m| m.role == "step" && m.content == old)
+            else {
+                return false;
+            };
+            m.content = new.to_string();
+            true
+        })
     }
 
     pub fn push(&mut self, thread_id: &str, role: &str, content: &str) {
@@ -1650,38 +1689,42 @@ impl Store {
     /// "Stopped." goes with the request that was stopped, even when the next one is already in the chat
     /// by the time the run (started at `began_ms`) notices.
     pub fn note_stopped(&mut self, thread_id: &str, began_ms: u64) {
-        self.push(thread_id, "step", "Stopped.");
-        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-            if let Some(next) = t.messages.iter().position(|m| m.role == "user" && m.ts_ms > began_ms) {
-                if let Some(note) = t.messages.pop() {
-                    t.messages.insert(next, note);
-                    self.save();
+        self.with_disk_sync(true, |s| {
+            s.push_message_unlocked(thread_id, "step", "Stopped.", Vec::new(), Vec::new(), None);
+            if let Some(t) = s.threads.iter_mut().find(|t| t.id == thread_id) {
+                if let Some(next) = t.messages.iter().position(|m| m.role == "user" && m.ts_ms > began_ms) {
+                    if let Some(note) = t.messages.pop() {
+                        t.messages.insert(next, note);
+                    }
                 }
             }
-        }
+        });
     }
 
     /// Record words the person typed or said themself.
     pub fn push_typed(&mut self, thread_id: &str, content: &str) {
-        self.push(thread_id, "user", content);
-        if let Some(message) = self
-            .threads
-            .iter_mut()
-            .find(|t| t.id == thread_id)
-            .and_then(|t| t.messages.last_mut())
-        {
-            message.typed = true;
-        }
-        self.save();
+        self.with_disk_sync(true, |s| {
+            s.push_message_unlocked(thread_id, "user", content, Vec::new(), Vec::new(), None);
+            if let Some(message) = s
+                .threads
+                .iter_mut()
+                .find(|t| t.id == thread_id)
+                .and_then(|t| t.messages.last_mut())
+            {
+                message.typed = true;
+            }
+        });
     }
 
     /// Words a person typed in a shared space, kept with who typed them.
     pub fn push_by(&mut self, thread_id: &str, content: &str, person: &str) {
-        self.push_typed(thread_id, content);
-        if let Some(m) = self.threads.iter_mut().find(|t| t.id == thread_id).and_then(|t| t.messages.last_mut()) {
-            m.by = Some(person.to_string());
-        }
-        self.save();
+        self.with_disk_sync(true, |s| {
+            s.push_message_unlocked(thread_id, "user", content, Vec::new(), Vec::new(), None);
+            if let Some(m) = s.threads.iter_mut().find(|t| t.id == thread_id).and_then(|t| t.messages.last_mut()) {
+                m.typed = true;
+                m.by = Some(person.to_string());
+            }
+        });
     }
 
     /// The person's own recent words in a thread. Text a schedule, an app or
@@ -1702,7 +1745,7 @@ impl Store {
         words.join("\n")
     }
 
-    pub fn push_message_with_meta(
+    fn push_message_unlocked(
         &mut self,
         thread_id: &str,
         role: &str,
@@ -1712,7 +1755,6 @@ impl Store {
         swarm_id: Option<String>,
     ) -> String {
         let msg_id = new_message_id();
-        let mut changed = false;
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
             if role == "user" && t.messages.is_empty() && t.id != "main" {
                 t.title = truncate(&content.chars().take(60).collect::<String>(), 60);
@@ -1743,32 +1785,36 @@ impl Store {
             if t.messages.len() > MAX_LIVE_MESSAGES + 100 {
                 archive_old_messages(self.save_path.as_deref(), t);
             }
-            changed = true;
-        }
-        if changed {
-            self.save();
         }
         msg_id
     }
 
+    pub fn push_message_with_meta(
+        &mut self,
+        thread_id: &str,
+        role: &str,
+        content: &str,
+        thoughts: Vec<crate::contracts::ThoughtStep>,
+        ui_cards: Vec<crate::contracts::UiCard>,
+        swarm_id: Option<String>,
+    ) -> String {
+        self.with_disk_sync(true, |s| {
+            s.push_message_unlocked(thread_id, role, content, thoughts, ui_cards, swarm_id)
+        })
+    }
+
     pub fn update_ui_card(&mut self, card: &crate::contracts::UiCard) -> Option<(String, String)> {
-        let mut found: Option<(String, String)> = None;
-        for t in &mut self.threads {
-            for m in &mut t.messages {
-                if let Some(existing) = m.ui_cards.iter_mut().find(|c| c.id() == card.id()) {
-                    *existing = card.clone();
-                    found = Some((t.id.clone(), m.id.clone()));
-                    break;
+        self.with_disk_sync(true, |s| {
+            for t in &mut s.threads {
+                for m in &mut t.messages {
+                    if let Some(existing) = m.ui_cards.iter_mut().find(|c| c.id() == card.id()) {
+                        *existing = card.clone();
+                        return Some((t.id.clone(), m.id.clone()));
+                    }
                 }
             }
-            if found.is_some() {
-                break;
-            }
-        }
-        if found.is_some() {
-            self.save();
-        }
-        found
+            None
+        })
     }
 
     pub fn thread_json(&self, id: &str) -> Option<Value> {

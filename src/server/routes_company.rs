@@ -375,7 +375,8 @@ pub(super) fn try_route_company_work(
                         }
                     }
                     state.search_cache.invalidate(&person.id);
-                    crate::agent_handoff::on_decision_settled(root_cfg, &person.id, &decision, action == "approve", &outcome);
+                    let dec_owner = records::infer_person_id(&runtime.cfg.data_dir);
+                    crate::agent_handoff::on_decision_settled(root_cfg, &dec_owner, &decision, action == "approve", &outcome);
                     super::routes_runs::continue_with_new_tool(state, person, runtime, &decision, &outcome);
                     let approved = action == "approve";
                     let dec_artifact_id = decision["artifact_id"]

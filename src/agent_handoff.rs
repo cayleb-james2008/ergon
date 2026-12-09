@@ -746,48 +746,52 @@ fn find_parent_chain(
         })
 }
 
-fn record_blocked_handoff(
-    root_data_dir: &Path,
-    handoff_id: &str,
-    from_person_id: &str,
-    from_thread_id: &str,
-    to_person_id: &str,
-    to_spec: &str,
-    task: &str,
-    task_sig: &str,
+struct HandoffDraft<'a> {
+    handoff_id: &'a str,
+    from_person_id: &'a str,
+    from_thread_id: &'a str,
+    to_person_id: &'a str,
+    to_spec: &'a str,
+    task: &'a str,
+    task_sig: String,
+    attachments: Vec<HandoffAttachment>,
     wants_answer: bool,
     hop_count: u32,
     chain: Vec<String>,
     root_handoff_id: String,
     parent_handoff_id: Option<String>,
-    reason: &str,
-) {
-    let ts = now_millis();
-    let rec = HandoffRecord {
-        id: handoff_id.to_string(),
+}
+
+fn build_record(d: &HandoffDraft<'_>, now: u64, status: &str, attachments: Vec<HandoffAttachment>, error: Option<String>) -> HandoffRecord {
+    HandoffRecord {
+        id: d.handoff_id.to_string(),
         kind: "agent_handoff".to_string(),
-        ts_ms: ts,
-        updated_ms: ts,
-        from_person_id: from_person_id.to_string(),
-        from_thread_id: from_thread_id.to_string(),
-        to_person_id: to_person_id.to_string(),
-        to_spec: to_spec.to_string(),
-        task: task.to_string(),
-        task_sig: task_sig.to_string(),
-        attachments: Vec::new(),
-        wants_answer,
-        hop_count,
-        chain,
-        root_handoff_id,
-        parent_handoff_id,
-        status: "blocked".to_string(),
+        ts_ms: now,
+        updated_ms: now,
+        from_person_id: d.from_person_id.to_string(),
+        from_thread_id: d.from_thread_id.to_string(),
+        to_person_id: d.to_person_id.to_string(),
+        to_spec: d.to_spec.to_string(),
+        task: d.task.to_string(),
+        task_sig: d.task_sig.clone(),
+        attachments,
+        wants_answer: d.wants_answer,
+        hop_count: d.hop_count,
+        chain: d.chain.clone(),
+        root_handoff_id: d.root_handoff_id.clone(),
+        parent_handoff_id: d.parent_handoff_id.clone(),
+        status: status.to_string(),
         recipient_thread_id: None,
         decision_id: None,
         answer: None,
         answer_delivered: false,
-        error: Some(reason.to_string()),
+        error,
         meta: json!({}),
-    };
+    }
+}
+
+fn record_blocked(root_data_dir: &Path, d: &HandoffDraft<'_>, msg: &str) {
+    let rec = build_record(d, now_millis(), "blocked", Vec::new(), Some(msg.to_string()));
     let _ = mutate_handoffs(root_data_dir, |items| {
         items.push(rec);
         Ok(())
@@ -796,158 +800,81 @@ fn record_blocked_handoff(
 
 fn check_guards_and_create(
     root_data_dir: &Path,
-    handoff_id: &str,
-    from_person_id: &str,
-    from_thread_id: &str,
-    to_person_id: &str,
-    to_spec: &str,
-    task: &str,
-    attachments: Vec<HandoffAttachment>,
-    wants_answer: bool,
+    mut draft: HandoffDraft<'_>,
 ) -> Result<(u32, Vec<String>, String, Option<String>), String> {
-    let task_sig = normalize_task_sig(task);
-    let parent = find_parent_chain(root_data_dir, from_person_id, from_thread_id);
+    let parent = find_parent_chain(root_data_dir, draft.from_person_id, draft.from_thread_id);
     let (hop_count, mut chain, root_handoff_id, parent_handoff_id) = match parent {
         Some(p) => (p.hop_count + 1, p.chain, p.root_handoff_id, Some(p.handoff_id)),
-        None => (1, vec![from_person_id.to_string()], handoff_id.to_string(), None),
+        None => (1, vec![draft.from_person_id.to_string()], draft.handoff_id.to_string(), None),
     };
+    draft.hop_count = hop_count;
+    draft.root_handoff_id = root_handoff_id.clone();
+    draft.parent_handoff_id = parent_handoff_id.clone();
 
     if hop_count > MAX_HOPS {
         let msg = format!("handoff hop limit exceeded (hop {hop_count} > max {MAX_HOPS})");
-        chain.push(to_person_id.to_string());
-        record_blocked_handoff(
-            root_data_dir, handoff_id, from_person_id, from_thread_id, to_person_id, to_spec,
-            task, &task_sig, wants_answer, hop_count, chain, root_handoff_id, parent_handoff_id, &msg,
-        );
+        chain.push(draft.to_person_id.to_string());
+        draft.chain = chain;
+        record_blocked(root_data_dir, &draft, &msg);
         return Err(msg);
     }
 
-    if chain.iter().any(|p| p == to_person_id) {
+    if chain.iter().any(|p| p == draft.to_person_id) {
         let msg = format!(
-            "handoff loop detected: '{to_person_id}' is already in the chain [{}]",
+            "handoff loop detected: '{}' is already in the chain [{}]",
+            draft.to_person_id,
             chain.join(" -> ")
         );
-        chain.push(to_person_id.to_string());
-        record_blocked_handoff(
-            root_data_dir, handoff_id, from_person_id, from_thread_id, to_person_id, to_spec,
-            task, &task_sig, wants_answer, hop_count, chain, root_handoff_id, parent_handoff_id, &msg,
-        );
+        chain.push(draft.to_person_id.to_string());
+        draft.chain = chain;
+        record_blocked(root_data_dir, &draft, &msg);
         return Err(msg);
     }
 
-    chain.push(to_person_id.to_string());
+    chain.push(draft.to_person_id.to_string());
+    draft.chain = chain.clone();
     let now = now_millis();
 
     mutate_handoffs(root_data_dir, |items| {
-        // Check same (from, to, task_sig) repeated within the same root chain or recently.
         let same_sig_in_chain = items.iter().any(|r| {
             r.root_handoff_id == root_handoff_id
                 && r.status != "blocked"
-                && r.from_person_id == from_person_id
-                && r.to_person_id == to_person_id
-                && r.task_sig == task_sig
+                && r.from_person_id == draft.from_person_id
+                && r.to_person_id == draft.to_person_id
+                && r.task_sig == draft.task_sig
         });
         if same_sig_in_chain {
             let msg = format!(
-                "handoff loop detected: duplicate ({from_person_id} -> {to_person_id}) task in chain {root_handoff_id}"
+                "handoff loop detected: duplicate ({} -> {}) task in chain {root_handoff_id}",
+                draft.from_person_id, draft.to_person_id
             );
-            items.push(HandoffRecord {
-                id: handoff_id.to_string(),
-                kind: "agent_handoff".to_string(),
-                ts_ms: now,
-                updated_ms: now,
-                from_person_id: from_person_id.to_string(),
-                from_thread_id: from_thread_id.to_string(),
-                to_person_id: to_person_id.to_string(),
-                to_spec: to_spec.to_string(),
-                task: task.to_string(),
-                task_sig: task_sig.clone(),
-                attachments: Vec::new(),
-                wants_answer,
-                hop_count,
-                chain: chain.clone(),
-                root_handoff_id: root_handoff_id.clone(),
-                parent_handoff_id: parent_handoff_id.clone(),
-                status: "blocked".to_string(),
-                recipient_thread_id: None,
-                decision_id: None,
-                answer: None,
-                answer_delivered: false,
-                error: Some(msg.clone()),
-                meta: json!({}),
-            });
+            items.push(build_record(&draft, now, "blocked", Vec::new(), Some(msg.clone())));
             return Err(msg);
         }
 
-        // Per-pair rate limit across recent window.
         let recent_pair_count = items
             .iter()
             .filter(|r| {
                 r.kind == "agent_handoff"
                     && r.status != "blocked"
-                    && r.from_person_id == from_person_id
-                    && r.to_person_id == to_person_id
+                    && r.from_person_id == draft.from_person_id
+                    && r.to_person_id == draft.to_person_id
                     && now.saturating_sub(r.ts_ms) <= RATE_LIMIT_WINDOW_MS
             })
             .count();
         if recent_pair_count >= RATE_LIMIT_MAX_PER_PAIR {
             let msg = format!(
-                "handoff rate limit exceeded for {from_person_id} -> {to_person_id} (max {RATE_LIMIT_MAX_PER_PAIR} per {}s)",
+                "handoff rate limit exceeded for {} -> {} (max {RATE_LIMIT_MAX_PER_PAIR} per {}s)",
+                draft.from_person_id,
+                draft.to_person_id,
                 RATE_LIMIT_WINDOW_MS / 1000
             );
-            items.push(HandoffRecord {
-                id: handoff_id.to_string(),
-                kind: "agent_handoff".to_string(),
-                ts_ms: now,
-                updated_ms: now,
-                from_person_id: from_person_id.to_string(),
-                from_thread_id: from_thread_id.to_string(),
-                to_person_id: to_person_id.to_string(),
-                to_spec: to_spec.to_string(),
-                task: task.to_string(),
-                task_sig: task_sig.clone(),
-                attachments: Vec::new(),
-                wants_answer,
-                hop_count,
-                chain: chain.clone(),
-                root_handoff_id: root_handoff_id.clone(),
-                parent_handoff_id: parent_handoff_id.clone(),
-                status: "blocked".to_string(),
-                recipient_thread_id: None,
-                decision_id: None,
-                answer: None,
-                answer_delivered: false,
-                error: Some(msg.clone()),
-                meta: json!({}),
-            });
+            items.push(build_record(&draft, now, "blocked", Vec::new(), Some(msg.clone())));
             return Err(msg);
         }
 
-        items.push(HandoffRecord {
-            id: handoff_id.to_string(),
-            kind: "agent_handoff".to_string(),
-            ts_ms: now,
-            updated_ms: now,
-            from_person_id: from_person_id.to_string(),
-            from_thread_id: from_thread_id.to_string(),
-            to_person_id: to_person_id.to_string(),
-            to_spec: to_spec.to_string(),
-            task: task.to_string(),
-            task_sig,
-            attachments,
-            wants_answer,
-            hop_count,
-            chain: chain.clone(),
-            root_handoff_id: root_handoff_id.clone(),
-            parent_handoff_id: parent_handoff_id.clone(),
-            status: "running".to_string(),
-            recipient_thread_id: None,
-            decision_id: None,
-            answer: None,
-            answer_delivered: false,
-            error: None,
-            meta: json!({}),
-        });
+        let attachments = std::mem::take(&mut draft.attachments);
+        items.push(build_record(&draft, now, "running", attachments, None));
         Ok((hop_count, chain, root_handoff_id, parent_handoff_id))
     })
 }
@@ -961,23 +888,19 @@ fn sender_display_name(root_cfg: &Config, sender_id: &str) -> String {
         .unwrap_or_else(|| sender_id.to_string())
 }
 
-fn build_recipient_prompt(
-    sender_name: &str,
-    sender_id: &str,
-    handoff_id: &str,
-    task: &str,
-    attachments: &[HandoffAttachment],
-    wants_answer: bool,
-    hop_count: u32,
-    chain: &[String],
-) -> String {
+fn build_recipient_prompt(sender_name: &str, rec: &HandoffDraft<'_>) -> String {
     let mut prompt = format!(
-        "Handoff {handoff_id} from {sender_name} ({sender_id}) [hop {hop_count}/{MAX_HOPS}, chain: {}]:\n\nTask:\n{task}",
-        chain.join(" -> ")
+        "Handoff {} from {} ({}) [hop {}/{MAX_HOPS}, chain: {}]:\n\nTask:\n{}",
+        rec.handoff_id,
+        sender_name,
+        rec.from_person_id,
+        rec.hop_count,
+        rec.chain.join(" -> "),
+        rec.task,
     );
-    if !attachments.is_empty() {
+    if !rec.attachments.is_empty() {
         prompt.push_str("\n\nAttached files staged in your workspace (read these with read_file):");
-        for a in attachments {
+        for a in &rec.attachments {
             prompt.push_str(&format!("\n- {} (from {}, {} bytes)", a.staged_path, a.ref_id, a.bytes_len));
         }
     } else {
@@ -990,7 +913,7 @@ fn build_recipient_prompt(
         - If completing this task requires a human approval or decision (sending email/messages outside, deleting files, spending/discounts, or raising a question for your person), create ONE decision card for YOUR person (e.g. via flag_decision, request_checkpoint, delete_file, or use_app).\n\
         - Only call hand_off if another colleague owns a further downstream step; never hand off back to anyone already in the chain.",
     );
-    if wants_answer {
+    if rec.wants_answer {
         prompt.push_str("\n- The sender is waiting for your answer: put the concrete result in your final done summary.");
     }
     prompt
@@ -1052,14 +975,21 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
 
     let (hop_count, chain, root_handoff_id, _parent_id) = match check_guards_and_create(
         &ctx.root_data_dir,
-        &handoff_id,
-        &sender_id,
-        &from_thread_id,
-        &recipient.id,
-        to_spec,
-        task,
-        staged.clone(),
-        wants_answer,
+        HandoffDraft {
+            handoff_id: &handoff_id,
+            from_person_id: &sender_id,
+            from_thread_id: &from_thread_id,
+            to_person_id: &recipient.id,
+            to_spec,
+            task,
+            task_sig: normalize_task_sig(task),
+            attachments: staged.clone(),
+            wants_answer,
+            hop_count: 1,
+            chain: Vec::new(),
+            root_handoff_id: handoff_id.clone(),
+            parent_handoff_id: None,
+        },
     ) {
         Ok(v) => v,
         Err(e) => {
@@ -1071,16 +1001,22 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
     };
 
     let sender_name = sender_display_name(&root_cfg, &sender_id);
-    let recipient_prompt = build_recipient_prompt(
-        &sender_name,
-        &sender_id,
-        &handoff_id,
+    let prompt_draft = HandoffDraft {
+        handoff_id: &handoff_id,
+        from_person_id: &sender_id,
+        from_thread_id: &from_thread_id,
+        to_person_id: &recipient.id,
+        to_spec,
         task,
-        &staged,
+        task_sig: String::new(),
+        attachments: staged,
         wants_answer,
         hop_count,
-        &chain,
-    );
+        chain: chain.clone(),
+        root_handoff_id: root_handoff_id.clone(),
+        parent_handoff_id: None,
+    };
+    let recipient_prompt = build_recipient_prompt(&sender_name, &prompt_draft);
 
     let threads_path = recipient_cfg.data_dir.join("threads.json");
     let recipient_store = std::sync::Arc::new(std::sync::Mutex::new(Store::load(&threads_path)));

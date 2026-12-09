@@ -217,7 +217,8 @@ fn settle_decision_for_card_action(
         }
     }
     state.search_cache.invalidate(&person.id);
-    crate::agent_handoff::on_decision_settled(root_cfg, &person.id, &decision, approve, &outcome);
+    let dec_owner = records::infer_person_id(&runtime.cfg.data_dir);
+    crate::agent_handoff::on_decision_settled(root_cfg, &dec_owner, &decision, approve, &outcome);
     continue_with_new_tool(state, person, runtime, &decision, &outcome);
     Ok((decision, outcome))
 }
@@ -1132,6 +1133,7 @@ pub(super) fn try_route_runs_and_chat(
         }
         ("POST", "/api/threads") => {
             let mut store = runtime.store.lock().unwrap();
+            store.reload();
             let id = store.create_thread();
             let v = store.thread_json(&id).unwrap_or_else(|| json!({"id": id}));
             respond_json(stream, 201, &v)
