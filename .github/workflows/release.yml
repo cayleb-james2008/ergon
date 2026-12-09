@@ -64,6 +64,7 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
+          package-manager-cache: false
       # assets/ on main is committed by the assets workflow after a merge, so a release builds the screens itself.
       - name: Build the screens from source
         run: rm -rf assets && cd frontend && npm ci && npm run build
@@ -96,6 +97,7 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
+          package-manager-cache: false
       - name: Build the screens from source
         run: rm -rf assets && cd frontend && npm ci && npm run build
       - name: Toolchain

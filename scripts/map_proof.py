@@ -148,7 +148,7 @@ START_LOCK = threading.Lock()
 
 
 def one(binary, key, co, out, auto):
-    tmp_base = os.environ.get("ERGON_PROOF_TMP", "/home/cayleb/Work/scratch/ergon-vision/tmp")
+    tmp_base = os.environ.get("ERGON_PROOF_TMP", os.path.join(os.path.expanduser("~"), "Work", "scratch", "ergon-vision", "tmp"))
     os.makedirs(tmp_base, exist_ok=True)
     root = tempfile.mkdtemp(prefix=f"map-{co['slug']}-", dir=tmp_base)
     data = os.path.join(root, "data")
