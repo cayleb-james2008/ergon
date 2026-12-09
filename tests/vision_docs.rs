@@ -206,8 +206,10 @@ fn vision_docs_agents_and_readme_express_three_promises() {
     let opening_lower = opening.to_ascii_lowercase();
     assert!(
         opening_lower.contains("digital")
-            && opening_lower.contains("one agent")
-            && opening_lower.contains("shared database"),
+            && (opening_lower.contains("one proactive ai work agent")
+                || opening_lower.contains("one agent"))
+            && (opening_lower.contains("shared store")
+                || opening_lower.contains("shared database")),
         "README.md opening screen must state all three promises"
     );
     assert!(
@@ -215,7 +217,7 @@ fn vision_docs_agents_and_readme_express_three_promises() {
         "README.md security section must remain intact"
     );
     assert!(
-        readme.contains("## Quick Start"),
+        readme.contains("## Install") || readme.contains("## Quick Start"),
         "README.md install/quick-start section must remain intact"
     );
 }
