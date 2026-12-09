@@ -1645,6 +1645,24 @@ pub(super) fn record_step_success(
             "ts_ms": finished_ms,
         }),
     );
+    let mut root_cfg = env.cfg.clone();
+    root_cfg.data_dir = env.ctx.root_data_dir.clone();
+    root_cfg.workspace_dir = env.ctx.root_data_dir.join("workspace");
+    root_cfg.memory_path = env.ctx.root_data_dir.join("memory.md");
+    let wf_id = updated_run
+        .routine_id
+        .as_deref()
+        .unwrap_or(&updated_run.routine_name);
+    let _ = crate::signal_triggers::emit_for_workflow_step_done(
+        &root_cfg,
+        &env.ctx.library,
+        wf_id,
+        &step.id,
+        &updated_run.run_id,
+        &env.ctx.person_id,
+        &output,
+        true,
+    );
     Ok(updated_run)
 }
 

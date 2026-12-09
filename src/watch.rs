@@ -296,6 +296,11 @@ fn tlv(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     Some((tag, b.get(..len)?, &b[len..]))
 }
 
+/// Run background runtime signal checks (e.g. overdue invoices/past-due rows in imported tables).
+pub fn check_signal_triggers(root: &crate::Config, library: &std::sync::Arc<std::sync::Mutex<crate::library::Library>>) {
+    let _ = crate::signal_triggers::scan_imported_tables_for_signals(root, library, true);
+}
+
 /// When the certificate in this PEM file stops being valid, in ms since 1970.
 pub(crate) fn cert_expiry_ms(pem: &str) -> Option<u64> {
     let body: String = pem.lines().skip_while(|l| !l.starts_with("-----BEGIN CERT")).skip(1).take_while(|l| !l.starts_with("-----")).collect();

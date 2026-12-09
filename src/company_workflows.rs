@@ -975,10 +975,80 @@ pub fn tool(
                 .ok_or_else(|| format!("workflow '{id}' not found"))?;
             Ok(json!({ "ok": true, "workflow": wf.to_json() }).to_string())
         }
+        "complete_step" => {
+            let id = args["id"]
+                .as_str()
+                .ok_or("workflow complete_step needs args.id")?;
+            let step = args["step"]
+                .as_str()
+                .or_else(|| args["step_id"].as_str())
+                .unwrap_or("1");
+            let summary = args["summary"]
+                .as_str()
+                .or_else(|| args["output"].as_str())
+                .unwrap_or("step completed");
+            let run_id = args["run_id"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("wfstep-{}", now_millis()));
+            let ev = complete_workflow_step(root_data_dir, id, step, &run_id, person_id, summary)?;
+            Ok(json!({ "ok": true, "workflow_id": id, "step": step, "signal_event": ev.map(|e| e.to_json()) }).to_string())
+        }
         other => Err(format!(
-            "unknown workflow action '{other}': expected list, get, save, tell, update, or link_tool"
+            "unknown workflow action '{other}': expected list, get, save, tell, update, link_tool, or complete_step"
         )),
     }
+}
+
+/// Mark a workflow step complete and emit a `workflow_step_done` runtime signal.
+pub fn complete_workflow_step(
+    root_data_dir: &Path,
+    workflow_id: &str,
+    step_id: &str,
+    run_id: &str,
+    actor_id: &str,
+    summary: &str,
+) -> Result<Option<crate::signal_triggers::SignalEvent>, String> {
+    let workflows = load_workflows(root_data_dir);
+    let wf_low = workflow_id.trim().to_ascii_lowercase();
+    let wf = workflows
+        .iter()
+        .find(|w| {
+            w.id.eq_ignore_ascii_case(workflow_id)
+                || w.name.eq_ignore_ascii_case(workflow_id)
+                || slugify(&w.name) == wf_low
+        })
+        .ok_or_else(|| format!("workflow '{workflow_id}' not found"))?;
+    let saved = crate::load_saved_model_config(root_data_dir);
+    let root_cfg = crate::Config {
+        data_dir: root_data_dir.to_path_buf(),
+        workspace_dir: root_data_dir.join("workspace"),
+        memory_path: root_data_dir.join("memory.md"),
+        model_base_url: saved
+            .as_ref()
+            .map(|s| s.model_base_url.clone())
+            .or_else(|| std::env::var("ERGON_MODEL_BASE_URL").ok())
+            .unwrap_or_default(),
+        model_id: saved
+            .as_ref()
+            .map(|s| s.model_id.clone())
+            .or_else(|| std::env::var("ERGON_MODEL_ID").ok())
+            .unwrap_or_default(),
+        api_key: saved
+            .and_then(|s| s.api_key)
+            .or_else(|| std::env::var("ERGON_MODEL_API_KEY").ok()),
+    };
+    let lib = std::sync::Arc::new(std::sync::Mutex::new(crate::library::Library::load(root_data_dir)));
+    Ok(crate::signal_triggers::emit_for_workflow_step_done(
+        &root_cfg,
+        &lib,
+        &wf.id,
+        step_id,
+        run_id,
+        actor_id,
+        summary,
+        true,
+    ))
 }
 
 /// Save a paper, phone, or employee-told workflow (`source: "told"`, `state: "manual"`).

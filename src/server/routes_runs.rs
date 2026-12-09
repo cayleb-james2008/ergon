@@ -222,6 +222,15 @@ fn settle_decision_for_card_action(
     state.search_cache.invalidate(&person.id);
     let dec_owner = records::infer_person_id(&runtime.cfg.data_dir);
     crate::agent_handoff::on_decision_settled(root_cfg, &dec_owner, &decision, approve, &outcome);
+    if approve {
+        let _ = crate::signal_triggers::emit_for_approval(
+            &live_root_cfg(state),
+            &state.library,
+            &person.id,
+            &decision,
+            true,
+        );
+    }
     continue_with_new_tool(state, person, runtime, &decision, &outcome);
     Ok((decision, outcome))
 }

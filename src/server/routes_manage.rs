@@ -107,6 +107,7 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
             }
         });
         crate::duties::improve_cycle(&office, now);
+        crate::watch::check_signal_triggers(&live_root_cfg(&st), &st.library);
         super::routes_improve::library_cycle(&st, now, false);
         // The nightly check of the company's notes reads them all and asks the model, so it runs on its own thread.
         if crate::memory_keeper::due(&st.cfg.data_dir, now) {

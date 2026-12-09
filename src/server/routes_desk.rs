@@ -81,10 +81,13 @@ pub(super) fn try_route_desk(
         }
         ("POST", "/api/desk/inbound") => match Mail::from_json(&body) {
             Err(e) => respond_err(stream, 400, &e),
-            Ok(m) => match desk::inbound(root, &m) {
-                Ok(v) => respond_json(stream, 201, &v),
-                Err(e) => respond_err(stream, 400, &e),
-            },
+            Ok(m) => {
+                let live_root = live_root_cfg(state);
+                match desk::inbound(&live_root, &m) {
+                    Ok(v) => respond_json(stream, 201, &v),
+                    Err(e) => respond_err(stream, 400, &e),
+                }
+            }
         },
         // Real incoming mail from each person's connected Outlook: admins only.
         ("GET", "/api/desk/inbox") if is_admin => respond_json(stream, 200, &desk::inbox::status(root)),
@@ -94,7 +97,8 @@ pub(super) fn try_route_desk(
         },
         ("POST", "/api/desk/inbox/check") if is_admin => {
             let people = state.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
-            match desk::inbox::poll(root, &people) {
+            let live_root = live_root_cfg(state);
+            match desk::inbox::poll(&live_root, &people) {
                 Ok(v) => respond_json(stream, 200, &json!({"routed": v})),
                 Err(e) => respond_err(stream, 400, &e),
             }

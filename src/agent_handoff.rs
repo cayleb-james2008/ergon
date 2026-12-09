@@ -31,6 +31,7 @@ struct ActiveHandoffCtx {
     root_handoff_id: String,
     hop_count: u32,
     chain: Vec<String>,
+    parent_override: Option<String>,
 }
 
 thread_local! {
@@ -760,6 +761,7 @@ fn find_parent_chain(
             root_handoff_id: r.root_handoff_id,
             hop_count: r.hop_count,
             chain: r.chain,
+            parent_override: None,
         })
 }
 
@@ -821,8 +823,18 @@ fn check_guards_and_create(
 ) -> Result<(u32, Vec<String>, String, Option<String>), String> {
     let parent = find_parent_chain(root_data_dir, draft.from_person_id, draft.from_thread_id);
     let (hop_count, mut chain, root_handoff_id, parent_handoff_id) = match parent {
-        Some(p) => (p.hop_count + 1, p.chain, p.root_handoff_id, Some(p.handoff_id)),
-        None => (1, vec![draft.from_person_id.to_string()], draft.handoff_id.to_string(), None),
+        Some(p) => (
+            p.hop_count + 1,
+            p.chain,
+            p.root_handoff_id,
+            p.parent_override.or(Some(p.handoff_id)),
+        ),
+        None => (
+            1,
+            vec![draft.from_person_id.to_string()],
+            draft.handoff_id.to_string(),
+            draft.parent_handoff_id.clone(),
+        ),
     };
     draft.hop_count = hop_count;
     draft.root_handoff_id = root_handoff_id.clone();
@@ -936,66 +948,60 @@ fn build_recipient_prompt(sender_name: &str, rec: &HandoffDraft<'_>) -> String {
     prompt
 }
 
-/// Execute the `hand_off` tool call from `sender_cfg` / `ctx`.
-pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<String, String> {
-    let to_spec = args["to"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or("hand_off needs args.to (person id/name, role:<role>, team:<name>, or workflow:<id>#<step>)")?;
-    let task = args["task"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or("hand_off needs args.task")?;
-    let wants_answer = args["wants_answer"].as_bool().unwrap_or(true);
-    let from_thread_id = args["_thread"].as_str().unwrap_or("").trim().to_string();
+fn roster_person_by_id(roster: &[RosterMember], root_cfg: &Config, id: &str) -> Option<Person> {
+    roster
+        .iter()
+        .find(|m| m.person.id == id)
+        .map(|m| m.person.clone())
+        .or_else(|| {
+            PeopleState::load(root_cfg)
+                .people
+                .into_iter()
+                .find(|p| p.id == id)
+        })
+}
 
-    let mut attach: Vec<String> = Vec::new();
-    if let Some(arr) = args["attach"].as_array() {
-        for v in arr {
-            if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                attach.push(s.to_string());
-            } else if let Some(s) = v["path"].as_str().or_else(|| v["ref"].as_str()).map(str::trim).filter(|s| !s.is_empty()) {
-                attach.push(s.to_string());
-            }
-        }
-    } else if let Some(s) = args["attach"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-        attach.push(s.to_string());
-    }
-
-    let root_cfg = root_config(&ctx.root_data_dir, sender_cfg);
-    let sender_id = ctx.person_id.clone();
-    let sender_role = auth::resolve_person_role(&ctx.root_data_dir, &sender_id);
-    let recipient = resolve_target(&root_cfg, &sender_id, to_spec)?;
-
-    let recipient_cfg = recipient_config(&root_cfg, &recipient);
+fn execute_single_handoff(
+    root_cfg: &Config,
+    sender_cfg: &Config,
+    ctx: &ToolCtx,
+    sender_id: &str,
+    sender_role: Role,
+    from_thread_id: &str,
+    recipient: &Person,
+    to_spec: &str,
+    task: &str,
+    attach: &[String],
+    wants_answer: bool,
+    team_agent: Option<&crate::team_agents::TeamAgent>,
+    meta_extra: Value,
+) -> Result<(String, HandoffRecord), String> {
+    let recipient_cfg = recipient_config(root_cfg, recipient);
     recipient_cfg
         .ensure_dirs()
         .map_err(|e| format!("prepare recipient workspace: {e}"))?;
     {
         let lib = ctx.library.lock().unwrap();
-        library::ensure_suite(&recipient_cfg.data_dir, &recipient, &lib);
+        library::ensure_suite(&recipient_cfg.data_dir, recipient, &lib);
     }
 
     let handoff_id = next_handoff_id();
-    // Verify sender access and stage ONLY explicitly attached refs BEFORE creating/running recipient task.
     let staged = verify_and_stage_attachments(
         &ctx.root_data_dir,
         sender_cfg,
-        &sender_id,
+        sender_id,
         sender_role,
         &recipient_cfg,
         &handoff_id,
-        &attach,
+        attach,
     )?;
 
     let (hop_count, chain, root_handoff_id, _parent_id) = match check_guards_and_create(
         &ctx.root_data_dir,
         HandoffDraft {
             handoff_id: &handoff_id,
-            from_person_id: &sender_id,
-            from_thread_id: &from_thread_id,
+            from_person_id: sender_id,
+            from_thread_id,
             to_person_id: &recipient.id,
             to_spec,
             task,
@@ -1010,18 +1016,30 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
     ) {
         Ok(v) => v,
         Err(e) => {
-            // Clean up any staged attachments on blocked handoff.
             let stage_dir = recipient_cfg.workspace_dir.join("handoffs").join(&handoff_id);
             let _ = std::fs::remove_dir_all(stage_dir);
             return Err(e);
         }
     };
 
-    let sender_name = sender_display_name(&root_cfg, &sender_id);
+    if !meta_extra.is_null() && meta_extra.as_object().is_some_and(|o| !o.is_empty()) {
+        let _ = mutate_handoffs(&ctx.root_data_dir, |items| {
+            if let Some(r) = items.iter_mut().find(|r| r.id == handoff_id) {
+                if let (Some(dst), Some(src)) = (r.meta.as_object_mut(), meta_extra.as_object()) {
+                    for (k, v) in src {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            Ok(())
+        });
+    }
+
+    let sender_name = sender_display_name(root_cfg, sender_id);
     let prompt_draft = HandoffDraft {
         handoff_id: &handoff_id,
-        from_person_id: &sender_id,
-        from_thread_id: &from_thread_id,
+        from_person_id: sender_id,
+        from_thread_id,
         to_person_id: &recipient.id,
         to_spec,
         task,
@@ -1033,7 +1051,13 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
         root_handoff_id: root_handoff_id.clone(),
         parent_handoff_id: None,
     };
-    let recipient_prompt = build_recipient_prompt(&sender_name, &prompt_draft);
+    let mut recipient_prompt = build_recipient_prompt(&sender_name, &prompt_draft);
+    if let Some(ta) = team_agent {
+        recipient_prompt.push_str(&format!(
+            "\n\nExecuting through standing Team Agent '{}' (archetype: {}, sharing_tier: {}).",
+            ta.name, ta.archetype, ta.sharing_tier
+        ));
+    }
 
     let threads_path = recipient_cfg.data_dir.join("threads.json");
     let recipient_store = std::sync::Arc::new(std::sync::Mutex::new(Store::load(&threads_path)));
@@ -1069,20 +1093,24 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
         root_handoff_id,
         hop_count,
         chain: chain.clone(),
+        parent_override: None,
     };
 
-    // Spawn on a fresh OS thread so the recipient gets clean thread-local tripwire
-    // traps, sandbox state, and 4 MiB stack without contaminating the sender's thread.
     let r_cfg_c = recipient_cfg.clone();
     let r_ctx_c = recipient_ctx.clone();
     let r_store_c = recipient_store.clone();
     let r_tid_c = r_tid.clone();
     let r_prompt_c = recipient_prompt.clone();
+    let team_agent_id = team_agent.map(|t| t.id.clone());
     let handle = std::thread::Builder::new()
         .name(format!("ergon-handoff-{}", recipient.id))
         .stack_size(4 * 1024 * 1024)
         .spawn(move || {
             let _guard = HandoffCtxGuard::enter(run_ctx);
+            let opts = crate::AgentLoopOptions {
+                team_agent_id,
+                ..crate::AgentLoopOptions::default()
+            };
             crate::run_agent_with_options(
                 &r_cfg_c,
                 &r_ctx_c,
@@ -1091,7 +1119,7 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
                 &r_prompt_c,
                 &[],
                 None,
-                crate::AgentLoopOptions::default(),
+                opts,
             )
         })
         .map_err(|e| format!("spawn recipient agent: {e}"))?;
@@ -1113,11 +1141,13 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
         Ok(out) => {
             if out.paused_checkpoint.is_some() || new_pending_id.is_some() {
                 let did = new_pending_id.unwrap_or_default();
+                let mut saved_rec = None;
                 let _ = mutate_handoffs(&ctx.root_data_dir, |items| {
                     if let Some(r) = items.iter_mut().find(|r| r.id == handoff_id) {
                         r.status = "waiting_approval".to_string();
                         r.decision_id = (!did.is_empty()).then_some(did.clone());
                         r.updated_ms = now_millis();
+                        saved_rec = Some(r.clone());
                     }
                     Ok(())
                 });
@@ -1126,32 +1156,65 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
                 } else {
                     format!(" (decision {did})")
                 };
-                return Ok(format!(
+                let msg = format!(
                     "Handed off to {} ({}) as {handoff_id}. Waiting on {}'s approval on their phone/Today{dec_note}; the result will return once they decide.",
                     recipient.name, recipient.id, recipient.name
-                ));
+                );
+                let rec = saved_rec.ok_or_else(|| "missing handoff record".to_string())?;
+                return Ok((msg, rec));
             }
             let final_answer = tripwire::redact(&out.summary);
+            if let Some(ta) = team_agent {
+                if let Err(policy_err) = crate::team_agents::enforce_agent_action_policy(ta, &final_answer, true) {
+                    let _ = mutate_handoffs(&ctx.root_data_dir, |items| {
+                        if let Some(r) = items.iter_mut().find(|r| r.id == handoff_id) {
+                            r.status = "blocked".to_string();
+                            r.error = Some(policy_err.clone());
+                            r.updated_ms = now_millis();
+                        }
+                        Ok(())
+                    });
+                    return Err(policy_err);
+                }
+            }
+            let mut saved_rec = None;
             let _ = mutate_handoffs(&ctx.root_data_dir, |items| {
                 if let Some(r) = items.iter_mut().find(|r| r.id == handoff_id) {
                     r.status = "completed".to_string();
                     r.answer = Some(final_answer.clone());
                     r.answer_delivered = wants_answer;
                     r.updated_ms = now_millis();
+                    saved_rec = Some(r.clone());
                 }
                 Ok(())
             });
-            if wants_answer {
-                Ok(format!(
+            if to_spec.trim().to_ascii_lowercase().starts_with("workflow:") {
+                let raw_wf = to_spec.trim().strip_prefix("workflow:").unwrap_or(to_spec);
+                let (wf_id, step_id) = raw_wf.split_once('#').unwrap_or((raw_wf, "1"));
+                let _ = crate::signal_triggers::emit_for_workflow_step_done(
+                    root_cfg,
+                    &ctx.library,
+                    wf_id.trim(),
+                    step_id.trim(),
+                    &handoff_id,
+                    &recipient.id,
+                    &final_answer,
+                    true,
+                );
+            }
+            let msg = if wants_answer {
+                format!(
                     "Handoff {handoff_id} completed by {} ({}):\n{}",
                     recipient.name, recipient.id, final_answer
-                ))
+                )
             } else {
-                Ok(format!(
+                format!(
                     "Handed off to {} ({}) as {handoff_id}; completed.",
                     recipient.name, recipient.id
-                ))
-            }
+                )
+            };
+            let rec = saved_rec.ok_or_else(|| "missing handoff record".to_string())?;
+            Ok((msg, rec))
         }
         Err(e) => {
             let clean_err = tripwire::redact(&e);
@@ -1169,6 +1232,407 @@ pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<
             ))
         }
     }
+}
+
+fn execute_team_agent_handoff(
+    root_cfg: &Config,
+    sender_cfg: &Config,
+    ctx: &ToolCtx,
+    sender_id: &str,
+    sender_role: Role,
+    from_thread_id: &str,
+    ta: &crate::team_agents::TeamAgent,
+    to_spec: &str,
+    task: &str,
+    attach: &[String],
+    wants_answer: bool,
+    is_signal: bool,
+    caller_identity_for_sharing: &str,
+) -> Result<String, String> {
+    crate::team_agents::check_invocation_sharing(ta, caller_identity_for_sharing, is_signal)?;
+    let roster = load_roster(root_cfg);
+    let owner_person = roster_person_by_id(&roster, root_cfg, &ta.human_owner_id)
+        .ok_or_else(|| format!("team agent '{}' owner '{}' not found", ta.name, ta.human_owner_id))?;
+
+    match ta.archetype.as_str() {
+        "coordinator" => {
+            crate::team_agents::enforce_agent_action_policy(ta, task, true)?;
+            let mut split_ids: Vec<String> = Vec::new();
+            for mid in &ta.member_ids {
+                if (is_signal || mid != sender_id)
+                    && roster_person_by_id(&roster, root_cfg, mid).is_some()
+                    && !split_ids.contains(mid)
+                {
+                    split_ids.push(mid.clone());
+                }
+            }
+            if split_ids.is_empty() {
+                return Err(format!(
+                    "coordinator team agent '{}' has no assigned people to split across",
+                    ta.name
+                ));
+            }
+            let coord_id = next_handoff_id();
+            let coord_marker = format!("agent:{}", ta.id);
+            let parent = find_parent_chain(&ctx.root_data_dir, sender_id, from_thread_id);
+            let (hop_count, mut chain, root_handoff_id, parent_handoff_id) = match parent {
+                Some(p) => (
+                    p.hop_count + 1,
+                    p.chain,
+                    p.root_handoff_id,
+                    p.parent_override.or(Some(p.handoff_id)),
+                ),
+                None => (1, vec![sender_id.to_string()], coord_id.clone(), None),
+            };
+            if hop_count > MAX_HOPS {
+                return Err(format!("handoff hop limit exceeded (hop {hop_count} > max {MAX_HOPS})"));
+            }
+            if chain.iter().any(|p| p == &coord_marker) {
+                return Err(format!("handoff loop detected: '{}' is already in chain", ta.name));
+            }
+            chain.push(coord_marker);
+            let now = now_millis();
+            let coord_rec = HandoffRecord {
+                id: coord_id.clone(),
+                kind: "agent_handoff".to_string(),
+                ts_ms: now,
+                updated_ms: now,
+                from_person_id: sender_id.to_string(),
+                from_thread_id: from_thread_id.to_string(),
+                to_person_id: ta.human_owner_id.clone(),
+                to_spec: to_spec.to_string(),
+                task: task.to_string(),
+                task_sig: normalize_task_sig(task),
+                attachments: Vec::new(),
+                wants_answer,
+                hop_count,
+                chain: chain.clone(),
+                root_handoff_id: root_handoff_id.clone(),
+                parent_handoff_id,
+                status: "running".to_string(),
+                recipient_thread_id: None,
+                decision_id: None,
+                answer: None,
+                answer_delivered: false,
+                error: None,
+                meta: json!({
+                    "archetype": "coordinator",
+                    "team_agent_id": ta.id,
+                    "team_agent_name": ta.name,
+                    "split_person_ids": split_ids,
+                }),
+            };
+            mutate_handoffs(&ctx.root_data_dir, |items| {
+                items.push(coord_rec);
+                Ok(())
+            })?;
+
+            let mut child_ids = Vec::new();
+            let mut summaries = Vec::new();
+            let mut any_waiting = false;
+            let total = split_ids.len();
+            for (idx, pid) in split_ids.iter().enumerate() {
+                let Some(member_person) = roster_person_by_id(&roster, root_cfg, pid) else {
+                    continue;
+                };
+                let split_task = format!(
+                    "Coordinated split {}/{} from '{}' for {} (role: {}):\n{}",
+                    idx + 1,
+                    total,
+                    ta.name,
+                    member_person.name,
+                    member_person.role,
+                    task
+                );
+                let child_ctx = ActiveHandoffCtx {
+                    handoff_id: coord_id.clone(),
+                    root_handoff_id: root_handoff_id.clone(),
+                    hop_count,
+                    chain: chain.clone(),
+                    parent_override: Some(coord_id.clone()),
+                };
+                let _guard = HandoffCtxGuard::enter(child_ctx);
+                let (msg, rec) = execute_single_handoff(
+                    root_cfg,
+                    sender_cfg,
+                    ctx,
+                    sender_id,
+                    sender_role,
+                    from_thread_id,
+                    &member_person,
+                    pid,
+                    &split_task,
+                    attach,
+                    wants_answer,
+                    Some(ta),
+                    json!({
+                        "coordinator_id": ta.id,
+                        "coordinator_handoff_id": coord_id,
+                        "split_index": idx + 1,
+                        "split_total": total,
+                    }),
+                )?;
+                if rec.status == "waiting_approval" {
+                    any_waiting = true;
+                }
+                child_ids.push(rec.id);
+                summaries.push(msg);
+            }
+            let combined = summaries.join("\n---\n");
+            let final_status = if any_waiting { "waiting_approval" } else { "completed" };
+            let _ = mutate_handoffs(&ctx.root_data_dir, |items| {
+                if let Some(r) = items.iter_mut().find(|r| r.id == coord_id) {
+                    r.status = final_status.to_string();
+                    r.answer = Some(combined.clone());
+                    r.answer_delivered = wants_answer;
+                    r.updated_ms = now_millis();
+                    r.meta["child_handoff_ids"] = json!(child_ids);
+                }
+                Ok(())
+            });
+            Ok(format!(
+                "Coordinator '{}' ({coord_id}) split task across {} assignee(s):\n{}",
+                ta.name,
+                split_ids.len(),
+                combined
+            ))
+        }
+        "bridge" => {
+            if ta.source_team.is_empty() || ta.target_team.is_empty() {
+                return Err(format!(
+                    "bridge team agent '{}' requires both source_team and target_team",
+                    ta.name
+                ));
+            }
+            if ta.sharing_tier == "private" {
+                return Err("blocked by sharing_tier 'private': bridge cannot copy facts across teams".to_string());
+            }
+            // Fail closed on prohibited content before running.
+            crate::team_agents::enforce_agent_action_policy(ta, task, true)?;
+            if !is_signal && sender_id == owner_person.id {
+                return Err(format!(
+                    "cannot hand off to yourself ({sender_id}): ask a colleague or target another person"
+                ));
+            }
+            let (msg, rec) = execute_single_handoff(
+                root_cfg,
+                sender_cfg,
+                ctx,
+                sender_id,
+                sender_role,
+                from_thread_id,
+                &owner_person,
+                to_spec,
+                task,
+                attach,
+                wants_answer,
+                Some(ta),
+                json!({
+                    "archetype": "bridge",
+                    "team_agent_id": ta.id,
+                    "team_agent_name": ta.name,
+                    "source_team": ta.source_team,
+                    "target_team": ta.target_team,
+                }),
+            )?;
+            let fact_text = rec.answer.as_deref().unwrap_or(task);
+            let fact = crate::team_agents::record_bridge_fact(
+                &ctx.root_data_dir,
+                ta,
+                sender_id,
+                fact_text,
+            )?;
+            if let Some(target_member) = pick_role_member(&roster, &ta.target_team, sender_id) {
+                let target_cfg = recipient_config(root_cfg, &target_member.person);
+                let _ = target_cfg.ensure_dirs();
+                let bridge_rel = format!(
+                    "handoffs/{}/bridge-{}.md",
+                    rec.id,
+                    fact["id"].as_str().unwrap_or("fact")
+                );
+                let bridge_abs = target_cfg.workspace_dir.join(&bridge_rel);
+                let md = format!(
+                    "# Bridged Facts ({} -> {})\nFrom bridge: {}\n\n{}\n",
+                    ta.source_team, ta.target_team, ta.name, fact_text
+                );
+                let _ = atomic_write_bytes_with_mode(&bridge_abs, md.as_bytes(), Some(0o600));
+            }
+            let _ = mutate_handoffs(&ctx.root_data_dir, |items| {
+                if let Some(r) = items.iter_mut().find(|r| r.id == rec.id) {
+                    r.meta["bridged_fact_id"] = fact["id"].clone();
+                }
+                Ok(())
+            });
+            Ok(msg)
+        }
+        _ => {
+            if !is_signal && sender_id == owner_person.id {
+                return Err(format!(
+                    "cannot hand off to yourself ({sender_id}): finish this part directly or hand off to a different colleague"
+                ));
+            }
+            let (msg, _) = execute_single_handoff(
+                root_cfg,
+                sender_cfg,
+                ctx,
+                sender_id,
+                sender_role,
+                from_thread_id,
+                &owner_person,
+                to_spec,
+                task,
+                attach,
+                wants_answer,
+                Some(ta),
+                json!({
+                    "archetype": ta.archetype,
+                    "team_agent_id": ta.id,
+                    "team_agent_name": ta.name,
+                    "role_queue": ta.role_queue,
+                    "workflow_step": ta.workflow_step,
+                }),
+            )?;
+            Ok(msg)
+        }
+    }
+}
+
+/// Signal-triggered handoff entrypoint (called by `signal_triggers` without a chat turn).
+#[allow(clippy::too_many_arguments)]
+pub fn execute_signal_handoff(
+    root_cfg: &Config,
+    library: &std::sync::Arc<std::sync::Mutex<library::Library>>,
+    rule_id: &str,
+    rule_creator_id: &str,
+    to_spec: &str,
+    task: &str,
+    attach: &[String],
+    source_person_id: Option<&str>,
+) -> Result<String, String> {
+    let from_id = format!("signal:{rule_id}");
+    let sender_cfg = if let Some(pid) = source_person_id.filter(|s| !s.is_empty()) {
+        let p = PeopleState::load(root_cfg)
+            .people
+            .into_iter()
+            .find(|p| p.id == pid)
+            .unwrap_or(Person {
+                id: pid.to_string(),
+                name: pid.to_string(),
+                role: String::new(),
+            });
+        recipient_config(root_cfg, &p)
+    } else {
+        root_cfg.clone()
+    };
+    let ctx = ToolCtx {
+        library: library.clone(),
+        root_data_dir: root_cfg.data_dir.clone(),
+        person_id: from_id.clone(),
+    };
+    let eff_root = root_config(&root_cfg.data_dir, root_cfg);
+    if let Some(ta) = crate::team_agents::find_standing_agent_for_target(&root_cfg.data_dir, to_spec) {
+        return execute_team_agent_handoff(
+            &eff_root,
+            &sender_cfg,
+            &ctx,
+            &from_id,
+            Role::Admin,
+            "",
+            &ta,
+            to_spec,
+            task,
+            attach,
+            false,
+            true,
+            rule_creator_id,
+        );
+    }
+    let recipient = resolve_target(&eff_root, &from_id, to_spec)?;
+    let (msg, _) = execute_single_handoff(
+        &eff_root,
+        &sender_cfg,
+        &ctx,
+        &from_id,
+        Role::Admin,
+        "",
+        &recipient,
+        to_spec,
+        task,
+        attach,
+        false,
+        None,
+        json!({ "signal_rule_id": rule_id }),
+    )?;
+    Ok(msg)
+}
+
+/// Execute the `hand_off` tool call from `sender_cfg` / `ctx`.
+pub fn execute_tool(sender_cfg: &Config, ctx: &ToolCtx, args: &Value) -> Result<String, String> {
+    let to_spec = args["to"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("hand_off needs args.to (person id/name, role:<role>, team:<name>, or workflow:<id>#<step>)")?;
+    let task = args["task"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("hand_off needs args.task")?;
+    let wants_answer = args["wants_answer"].as_bool().unwrap_or(true);
+    let from_thread_id = args["_thread"].as_str().unwrap_or("").trim().to_string();
+
+    let mut attach: Vec<String> = Vec::new();
+    if let Some(arr) = args["attach"].as_array() {
+        for v in arr {
+            if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                attach.push(s.to_string());
+            } else if let Some(s) = v["path"].as_str().or_else(|| v["ref"].as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                attach.push(s.to_string());
+            }
+        }
+    } else if let Some(s) = args["attach"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        attach.push(s.to_string());
+    }
+
+    let root_cfg = root_config(&ctx.root_data_dir, sender_cfg);
+    let sender_id = ctx.person_id.clone();
+    let sender_role = auth::resolve_person_role(&ctx.root_data_dir, &sender_id);
+
+    if let Some(ta) = crate::team_agents::find_standing_agent_for_target(&ctx.root_data_dir, to_spec) {
+        return execute_team_agent_handoff(
+            &root_cfg,
+            sender_cfg,
+            ctx,
+            &sender_id,
+            sender_role,
+            &from_thread_id,
+            &ta,
+            to_spec,
+            task,
+            &attach,
+            wants_answer,
+            false,
+            &sender_id,
+        );
+    }
+
+    let recipient = resolve_target(&root_cfg, &sender_id, to_spec)?;
+    let (msg, _) = execute_single_handoff(
+        &root_cfg,
+        sender_cfg,
+        ctx,
+        &sender_id,
+        sender_role,
+        &from_thread_id,
+        &recipient,
+        to_spec,
+        task,
+        &attach,
+        wants_answer,
+        None,
+        json!({}),
+    )?;
+    Ok(msg)
 }
 
 /// Deliver an answer back to the sender's thread when a deferred/approval-gated handoff resolves.

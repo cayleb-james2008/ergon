@@ -435,6 +435,16 @@ pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args:
     let out = import_one(cfg, root, role, author, args);
     if out.is_ok() {
         crate::filing::kick(cfg, root);
+        if crate::signal_triggers::has_enabled_rules(root) {
+            let mut rcfg = root_config(root);
+            if !cfg.model_base_url.trim().is_empty() {
+                rcfg.model_base_url = cfg.model_base_url.clone();
+                rcfg.model_id = cfg.model_id.clone();
+                rcfg.api_key = cfg.api_key.clone();
+            }
+            let lib = std::sync::Arc::new(std::sync::Mutex::new(crate::library::Library::load(root)));
+            let _ = crate::signal_triggers::scan_imported_tables_for_signals(&rcfg, &lib, true);
+        }
     }
     out
 }
@@ -560,8 +570,25 @@ fn check(root: &Path, def: &Value) -> Result<(), String> {
 }
 
 fn root_config(root: &Path) -> Config {
-    Config { data_dir: root.to_path_buf(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"),
-        model_base_url: String::new(), model_id: String::new(), api_key: None }
+    let saved = crate::load_saved_model_config(root);
+    Config {
+        data_dir: root.to_path_buf(),
+        workspace_dir: root.join("workspace"),
+        memory_path: root.join("memory.md"),
+        model_base_url: saved
+            .as_ref()
+            .map(|s| s.model_base_url.clone())
+            .or_else(|| std::env::var("ERGON_MODEL_BASE_URL").ok())
+            .unwrap_or_default(),
+        model_id: saved
+            .as_ref()
+            .map(|s| s.model_id.clone())
+            .or_else(|| std::env::var("ERGON_MODEL_ID").ok())
+            .unwrap_or_default(),
+        api_key: saved
+            .and_then(|s| s.api_key)
+            .or_else(|| std::env::var("ERGON_MODEL_API_KEY").ok()),
+    }
 }
 
 /// A database table's dataset name: the source, a dash, the table.
@@ -679,7 +706,13 @@ pub fn save_and_run(root: &Path, admin: &str, body: &Value) -> Result<Value, Str
 
 pub fn run_now(root: &Path, admin: &str, name: &str) -> Result<Value, String> {
     let out = run_saved(root, Role::Admin, admin, &clean_source(name)?)?;
-    serde_json::from_str(&out).map_err(|e| e.to_string())
+    let val: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
+    if crate::signal_triggers::has_enabled_rules(root) {
+        let rcfg = root_config(root);
+        let lib = std::sync::Arc::new(std::sync::Mutex::new(crate::library::Library::load(root)));
+        let _ = crate::signal_triggers::scan_imported_tables_for_signals(&rcfg, &lib, true);
+    }
+    Ok(val)
 }
 
 pub fn forget(root: &Path, name: &str) -> Result<bool, String> {

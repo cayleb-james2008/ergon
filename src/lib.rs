@@ -2719,6 +2719,8 @@ pub struct AgentLoopOptions {
     pub spend_cap_usd: Option<f64>,
     /// Set by a coordinator to end this run early (a losing experiment).
     pub stop_early: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Standing Team Agent governing this run (`donts_policy` + `sharing_tier`).
+    pub team_agent_id: Option<String>,
 }
 
 impl Default for AgentLoopOptions {
@@ -2733,6 +2735,7 @@ impl Default for AgentLoopOptions {
             goal_id: None,
             spend_cap_usd: None,
             stop_early: None,
+            team_agent_id: None,
         }
     }
 }
@@ -4050,6 +4053,7 @@ fn run_loop(
     thoughts_acc: &mut Vec<crate::contracts::ThoughtStep>,
     ui_cards_acc: &mut Vec<crate::contracts::UiCard>,
     run_t0: std::time::Instant,
+    team_agent: Option<&team_agents::TeamAgent>,
 ) -> Result<LoopOutcome, String> {
     // Subagent runs get their own provider session: if the provider
     // keys conversation state on the session header, the two
@@ -4080,6 +4084,7 @@ fn run_loop(
     // Looks the model asked for together in one reply: they run one after another with no model call between.
     let mut queued: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
     let mut claim_checked = false;
+    let mut policy_retried = false;
     let mut sent_to_idea_test = false;
     let mut last_tool = String::new();
     let mut lookups = 0usize;
@@ -4359,6 +4364,21 @@ fn run_loop(
                 discard_draft(live, thread_id);
                 continue;
             }
+            if let Some(ta) = team_agent {
+                if let Err(policy_err) = team_agents::enforce_agent_action_policy(ta, &summary, true) {
+                    if !policy_retried {
+                        policy_retried = true;
+                        messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
+                        messages.push(json!({
+                            "role": "user",
+                            "content": format!("Blocked by team agent policy ({policy_err}). Revise your response to comply without violating donts_policy or sharing_tier.")
+                        }));
+                        discard_draft(live, thread_id);
+                        continue;
+                    }
+                    return Err(format!("blocked by team agent policy: {policy_err}"));
+                }
+            }
             let raw_done_thought = reply["thought"]
                 .as_str()
                 .or_else(|| reply["reasoning"].as_str())
@@ -4480,7 +4500,12 @@ fn run_loop(
         let mut held = false;
 
         let mut delegated_budget_gate: Option<String> = None;
-        let (result_text, ok) = if tool == "delegate" {
+        let policy_block = team_agent.and_then(|ta| {
+            team_agents::enforce_tool_call_policy(ta, &tool, &args).err()
+        });
+        let (result_text, ok) = if let Some(policy_err) = policy_block {
+            (format!("error: {policy_err}"), false)
+        } else if tool == "delegate" {
             if !allow_delegate {
                 (
                     "error: subagents cannot delegate further — do this part yourself".to_string(),
@@ -4507,6 +4532,7 @@ fn run_loop(
                     thoughts_acc,
                     ui_cards_acc,
                     run_t0,
+                    team_agent,
                 );
                 delegated_budget_gate = bg_id;
                 (txt, d_ok)
@@ -5245,6 +5271,7 @@ fn run_delegation(
     thoughts_acc: &mut Vec<crate::contracts::ThoughtStep>,
     ui_cards_acc: &mut Vec<crate::contracts::UiCard>,
     run_t0: std::time::Instant,
+    team_agent: Option<&team_agents::TeamAgent>,
 ) -> (String, bool, Option<String>) {
     let sub_id = args["subagent"].as_str().unwrap_or("").trim();
     let task = args["task"].as_str().unwrap_or("");
@@ -5332,6 +5359,7 @@ fn run_delegation(
         thoughts_acc,
         ui_cards_acc,
         run_t0,
+        team_agent,
     ) {
         Ok(out) => {
             if let Some(bg_id) = out.budget_gate_decision_id {
@@ -5801,7 +5829,17 @@ fn run_agent_inner(
         .filter(|i| matches!(i.kind.as_str(), "skill" | "tool") && !i.builtin)
         .map(|i| i.id.clone())
         .collect();
+    let active_team_agent = match options.team_agent_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(aid) => Some(
+            team_agents::get_team_agent(&ctx.root_data_dir, aid)
+                .ok_or_else(|| format!("team agent '{aid}' not found"))?,
+        ),
+        None => None,
+    };
     let mut system = system_prompt_for_session(cfg, Some(ctx), &suite_items, Some(task), Some(thread_id));
+    if let Some(ref ta) = active_team_agent {
+        system.push_str(&team_agents::render_governance_prompt(ta));
+    }
     if let Some(gid) = options.goal_id.as_deref() {
         let helpers: Vec<String> = suite_items.iter().filter(|i| i.kind == "subagent").map(|i| format!("{} ({})", i.id, i.description)).collect();
         if !helpers.is_empty() {
@@ -6037,6 +6075,7 @@ fn run_agent_inner(
         &mut thoughts_acc,
         &mut ui_cards_acc,
         run_t0,
+        active_team_agent.as_ref(),
     ) {
         Ok(v) => v,
         Err(e) => {

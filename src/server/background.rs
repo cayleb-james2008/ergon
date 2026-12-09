@@ -901,6 +901,16 @@ pub(super) fn start_folder_watch_thread(state: &Arc<AppState>) {
                     connectors::poll_folder_watch_once(&rt.cfg, &st.cfg.data_dir, poll_state);
                 for ev in ingested {
                     st.search_cache.invalidate(&person.id);
+                    let _ = crate::signal_triggers::emit_for_dropped_file(
+                        &live_root_cfg(&st),
+                        &st.library,
+                        &person.id,
+                        &ev.trigger_id,
+                        &ev.trigger_name,
+                        &ev.trigger_file,
+                        &ev.sha256,
+                        true,
+                    );
                     let _ = fire_linked_trigger_target(
                         &st,
                         &person,
@@ -954,6 +964,19 @@ pub(super) fn start_imap_poll_thread(state: &Arc<AppState>) {
                 let ingested = connectors::poll_imap_once(&rt.cfg, poll_state);
                 for ev in ingested {
                     st.search_cache.invalidate(&person.id);
+                    let body_text = crate::tools::sandbox_path(&rt.cfg.workspace_dir, &ev.trigger_file)
+                        .ok()
+                        .and_then(|p| std::fs::read_to_string(p).ok())
+                        .unwrap_or_default();
+                    let _ = crate::signal_triggers::emit_for_inbound_mail(
+                        &live_root_cfg(&st),
+                        &st.library,
+                        &ev.from,
+                        &person.id,
+                        &ev.subject,
+                        &body_text,
+                        true,
+                    );
                     let _ = fire_linked_trigger_target(
                         &st,
                         &person,
@@ -984,7 +1007,7 @@ pub(super) fn start_desk_inbox_thread(state: &Arc<AppState>) {
             continue;
         }
         let people = st.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
-        let _ = crate::desk::inbox::poll(&st.cfg, &people);
+        let _ = crate::desk::inbox::poll(&live_root_cfg(&st), &people);
     });
 }
 

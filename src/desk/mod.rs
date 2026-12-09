@@ -204,6 +204,21 @@ pub fn estimator_cfg(root: &Config) -> Result<Config, String> {
     estimator_cfg_for(root, &estimator_id(root))
 }
 
+fn maybe_emit_mail_signals(root: &Config, mail: &Mail) {
+    if crate::signal_triggers::has_enabled_rules(&root.data_dir) {
+        let lib = std::sync::Arc::new(std::sync::Mutex::new(crate::library::Library::load(&root.data_dir)));
+        let _ = crate::signal_triggers::emit_for_inbound_mail(
+            root,
+            &lib,
+            &mail.from,
+            &mail.to,
+            &mail.subject,
+            &mail.body,
+            true,
+        );
+    }
+}
+
 /// One email arrives at someone's mailbox. A reply to a quote goes straight to
 /// the estimating case; anything else is routed to its owner, and if the owner
 /// is the estimator, estimating decides whether it is a change request (in any language) and starts there.
@@ -211,12 +226,16 @@ pub fn inbound(root: &Config, mail: &Mail) -> Result<Value, String> {
     let est_cfg = estimator_cfg(root);
     if let Ok(est) = &est_cfg {
         if estimating::is_case_reply(root, mail) {
-            return Ok(json!({"kind": "estimate_reply", "case": estimating::handle_reply(root, est, mail)?}));
+            let out = json!({"kind": "estimate_reply", "case": estimating::handle_reply(root, est, mail)?});
+            maybe_emit_mail_signals(root, mail);
+            return Ok(out);
         }
     }
     if let Ok(est) = &est_cfg {
         if leads::is_lead(root, mail) {
-            return Ok(json!({"kind": "lead", "case": leads::handle(root, est, mail)?}));
+            let out = json!({"kind": "lead", "case": leads::handle(root, est, mail)?});
+            maybe_emit_mail_signals(root, mail);
+            return Ok(out);
         }
     }
     let entry = mail::route(root, mail, 0)?;
@@ -231,6 +250,7 @@ pub fn inbound(root: &Config, mail: &Mail) -> Result<Value, String> {
             }
         }
     }
+    maybe_emit_mail_signals(root, mail);
     Ok(out)
 }
 

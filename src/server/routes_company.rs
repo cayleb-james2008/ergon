@@ -453,6 +453,15 @@ pub(super) fn try_route_company_work(
                             "thread_id": tid,
                         }),
                     );
+                    if approved {
+                        let _ = crate::signal_triggers::emit_for_approval(
+                            &live_root_cfg(state),
+                            &state.library,
+                            &person.id,
+                            &decision,
+                            true,
+                        );
+                    }
                     respond_json(
                         stream,
                         200,
@@ -698,14 +707,28 @@ pub(super) fn try_route_company_work(
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
             match crate::import::save_and_run(&root_cfg.data_dir, &person.id, &parsed) {
-                Ok(v) => respond_json(stream, 200, &v),
+                Ok(v) => {
+                    let _ = crate::signal_triggers::scan_imported_tables_for_signals(
+                        &live_root_cfg(state),
+                        &state.library,
+                        true,
+                    );
+                    respond_json(stream, 200, &v)
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
         ("POST", path) if path.starts_with("/api/import/sources/") && path.ends_with("/run") => {
             let name = percent_decode(path.trim_start_matches("/api/import/sources/").trim_end_matches("/run"));
             match crate::import::run_now(&root_cfg.data_dir, &person.id, &name) {
-                Ok(v) => respond_json(stream, 200, &v),
+                Ok(v) => {
+                    let _ = crate::signal_triggers::scan_imported_tables_for_signals(
+                        &live_root_cfg(state),
+                        &state.library,
+                        true,
+                    );
+                    respond_json(stream, 200, &v)
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }

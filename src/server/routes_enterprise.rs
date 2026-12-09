@@ -383,16 +383,30 @@ pub(super) fn try_route_enterprise(
                 .as_str()
                 .or_else(|| parsed["event_kind"].as_str())
                 .unwrap_or("");
-            match crate::signal_triggers::emit_signal(&root_cfg.data_dir, ev_type, &parsed) {
-                Ok((ev, matched)) => respond_json(
-                    stream,
-                    200,
-                    &json!({
-                        "ok": true,
-                        "event": ev.to_json(),
-                        "matched_rules": matched.into_iter().map(|r| r.to_json()).collect::<Vec<_>>(),
-                    }),
-                ),
+            match crate::signal_triggers::emit_signal_with_dedup(&root_cfg.data_dir, ev_type, &parsed) {
+                Ok((mut ev, matched, deduplicated)) => {
+                    if !deduplicated && !matched.is_empty() {
+                        let live_cfg = live_root_cfg(state);
+                        ev.dispatches = crate::signal_triggers::dispatch_matched_rules(
+                            &live_cfg,
+                            &state.library,
+                            &ev,
+                            &matched,
+                            &parsed,
+                            true,
+                        );
+                    }
+                    respond_json(
+                        stream,
+                        200,
+                        &json!({
+                            "ok": true,
+                            "deduplicated": deduplicated,
+                            "event": ev.to_json(),
+                            "matched_rules": matched.into_iter().map(|r| r.to_json()).collect::<Vec<_>>(),
+                        }),
+                    )
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }

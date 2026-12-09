@@ -1,0 +1,60 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "ok": true,
+  "passed": 8,
+  "total": 8,
+  "max_concurrent_model_calls": 2,
+  "scenarios": [
+    {
+      "name": "no_event_no_action",
+      "ok": true,
+      "fired": 0,
+      "handoffs": 0,
+      "cards": 0
+    },
+    {
+      "name": "signal_invoice_received_and_dedup",
+      "ok": true,
+      "trigger_count": 1,
+      "cards_created": 1
+    },
+    {
+      "name": "signal_support_spike_coordinator",
+      "ok": true,
+      "split_person_ids": [
+        "dana-whitfield",
+        "marcus-bell"
+      ],
+      "trigger_count": 1
+    },
+    {
+      "name": "signal_renewal_window_workflow",
+      "ok": true,
+      "cards": 1
+    },
+    {
+      "name": "signal_sla_breach_imported_overdue_and_dedup",
+      "ok": true,
+      "cards": 1
+    },
+    {
+      "name": "signal_file_dropped_watched_folder_and_dedup",
+      "ok": true,
+      "cards": 1
+    },
+    {
+      "name": "signal_workflow_step_done_approval",
+      "ok": true,
+      "cards": 1
+    },
+    {
+      "name": "runtime_sharing_dial_donts_and_bridge",
+      "ok": true,
+      "private_status": 400,
+      "shared_knowledge_status": 400,
+      "donts_blocked": true,
+      "bridge_clean_status": 201,
+      "bridge_leak_status": 400
+    }
+  ]
+}

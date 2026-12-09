@@ -1222,6 +1222,21 @@ pub(super) fn effective_origin(state: &AppState, req: &Request) -> String {
     format!("{scheme}://{host}")
 }
 
+pub(super) fn live_root_cfg(state: &AppState) -> Config {
+    let mut cfg = state.cfg.clone();
+    let live = state.model_cfg.lock().unwrap_or_else(|p| p.into_inner());
+    if !live.model_base_url.trim().is_empty() {
+        cfg.model_base_url = live.model_base_url.clone();
+    }
+    if !live.model_id.trim().is_empty() {
+        cfg.model_id = live.model_id.clone();
+    }
+    if live.api_key.is_some() {
+        cfg.api_key = live.api_key.clone();
+    }
+    cfg
+}
+
 pub(super) fn effective_cfg(state: &AppState, runtime: &PersonRuntime) -> Config {
     let mut cfg = runtime.cfg.clone();
     {
