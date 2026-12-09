@@ -27,7 +27,8 @@ pub struct Facts {
     pub advisories: Vec<Advisory>,
     /// How many packages the install holds in all (the tool and what it needs).
     pub parts: usize,
-    /// None: it was not tried. Some(true/false): it started with no network and listed its actions (or did not).
+    /// None: not run. Vetting never executes untrusted code (audit C1), so this stays None;
+    /// the Listed/Failed arms remain for the verdict's wording and tests.
     pub trial: Option<Trial>,
     /// None: not read by the AI. Some(None): read, nothing found. Some(Some(why)): read, and it looks wrong.
     pub ai_read: Option<Option<String>>,
@@ -312,7 +313,7 @@ pub fn judge(f: &Facts) -> Verdict {
         Some(Trial::Listed(n)) => passed.push(format!("Started with the network cut off and listed {}", plural(*n, "action", "actions"))),
         Some(Trial::Failed(why)) => refused.push(format!("it did not start when tried with the network cut off ({why})")),
         Some(Trial::Unavailable(why)) => cautions.push(format!("it could not be run with the network cut off here ({why})")),
-        None => cautions.push("it was not run before being offered".to_string()),
+        None => cautions.push("it was not run before being offered (untrusted code is never executed during vetting)".to_string()),
     }
     if let Some(d) = f.downloads_month.filter(|d| *d < 100) {
         cautions.push(format!("only {d} downloads last month"));

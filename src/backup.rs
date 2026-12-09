@@ -1267,11 +1267,17 @@ fn left_in_place(name: &str) -> bool {
     matches!(name, "backups" | "voice" | "ocr" | "update-check" | "models") || is_transient_temp_or_lock(name)
 }
 
-/// Vault master keys and the first-run setup code never go into an archive:
-/// a backup must not carry the key that decrypts the secrets next to them.
-/// Keep `ERGON_SECRET_KEY` (or the `.vault.key` file / OS keychain) separately.
+/// Vault master keys, the first-run setup code, the Ed25519 identity private keys
+/// (`hub_identity.json` / `node_identity.json`), the TLS private key and the TOTP
+/// secrets (`auth_two_step.json`) never go into an archive: a backup must not carry
+/// the keys that decrypt the secrets next to them, and backups may be uploaded
+/// unencrypted. Callers pass a lower-cased basename, so `key.pem` also catches
+/// `tls/key.pem`. Keep `ERGON_SECRET_KEY` (or the `.vault.key` file / OS keychain) separately.
 fn is_key_material(low_name: &str) -> bool {
-    low_name == ".vault.key" || low_name == ".vault.key.dpapi" || low_name == "setup-code.txt"
+    low_name == ".vault.key"
+        || low_name == ".vault.key.dpapi"
+        || low_name == "setup-code.txt"
+        || matches!(low_name, "hub_identity.json" | "node_identity.json" | "auth_two_step.json" | "key.pem")
 }
 
 fn canonical_or_normalized(p: &Path) -> PathBuf {
@@ -3441,6 +3447,31 @@ mod tests {
         let built = build_backup_archive(&data, &[], &root.join("ergon-backup-20260101-000000-000Z.zip")).unwrap();
         let paths: Vec<&str> = built.manifest.files.iter().map(|f| f.path.as_str()).collect();
         assert!(paths.iter().any(|p| p.ends_with("notes.md")) && !paths.iter().any(|p| p.contains("models")), "{paths:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn key_material_never_enters_a_backup_archive() {
+        // Ed25519 identity private keys, the TLS private key and TOTP secrets sit beside the
+        // vault key: a backup (which may be uploaded unencrypted) must hold none of them.
+        let files = [
+            (".vault.key", b"vault".to_vec()),
+            ("hub_identity.json", b"hub".to_vec()),
+            ("node_identity.json", b"node".to_vec()),
+            ("auth_two_step.json", b"totp".to_vec()),
+            ("tls/key.pem", b"tls".to_vec()),
+            ("tls/cert.pem", b"cert".to_vec()),
+            ("workspace/notes.md", b"alpha".to_vec()),
+        ];
+        let (root, data) = data_dir_with(&files);
+        let dest = root.join("b.zip");
+        let built = build_backup_archive(&data, &[], &dest).unwrap();
+        let paths: Vec<&str> = built.manifest.files.iter().map(|f| f.path.as_str()).collect();
+        for secret in [".vault.key", "hub_identity.json", "node_identity.json", "auth_two_step.json", "tls/key.pem"] {
+            assert!(!paths.iter().any(|p| *p == secret), "{secret} in backup manifest: {paths:?}");
+        }
+        assert!(paths.iter().any(|p| *p == "workspace/notes.md"), "{paths:?}");
+        assert!(paths.iter().any(|p| *p == "tls/cert.pem"), "the public certificate is not key material: {paths:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

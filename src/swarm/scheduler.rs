@@ -14,6 +14,7 @@ use crate::swarm::channels::{
 use crate::swarm::monitor::{self, MonitorState, DEFAULT_MONITOR_INTERVAL};
 use crate::swarm::workspace::{self, WorkspaceMode};
 use crate::tools::truncate;
+use crate::llm::ModelCallUsage;
 use crate::{call_model_with_usage, Config, Store, ToolCtx};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -45,6 +46,8 @@ pub struct SwarmRuntimeState {
     progress: HashMap<String, u64>,
     /// Counts the turns left behind, so a silent one that answers late does nothing.
     turns: HashMap<String, u64>,
+    /// Completed worker turns per member, for the per-member turn ceiling (audit F1/F2).
+    turn_counts: HashMap<String, u64>,
     /// The card in front of the person for each helper gone quiet.
     stuck_cards: HashMap<String, String>,
     watching: bool,
@@ -199,6 +202,7 @@ pub fn open_or_create_swarm(
                 active_threads: HashSet::new(),
                 progress: HashMap::new(),
                 turns: HashMap::new(),
+                turn_counts: HashMap::new(),
                 stuck_cards: HashMap::new(),
                 watching: false,
                 shutdown: false,
@@ -211,6 +215,10 @@ pub fn open_or_create_swarm(
     reg_guard.insert(key, Arc::clone(&handle));
     Ok(handle)
 }
+
+/// Audit F1/F2: a member parks after this many completed turns, however often the board
+/// wakes it, until someone mentions it again.
+const MAX_WORKER_TURNS: u64 = 25;
 
 /// Fleet's limit: a helper in a turn this long with no model reply or tool result is stuck.
 const STUCK_MS: u64 = 10 * 60 * 1000;
@@ -854,8 +862,10 @@ impl SwarmHandle {
         // Determine slice targets: tasks -> <name>-1..k, n>1 -> <name>-1..n, else single <name>.
         let targets: Vec<(String, String)> = if let Some(task_list) = tasks.filter(|t| !t.is_empty())
         {
-            let mut out = Vec::with_capacity(task_list.len());
-            for (idx, slice) in task_list.iter().enumerate() {
+            // Same fan-out cap as `n` below: a task list cannot mint more than 32 helpers.
+            let capped = task_list.len().min(32);
+            let mut out = Vec::with_capacity(capped);
+            for (idx, slice) in task_list.iter().take(capped).enumerate() {
                 let w_name = format!("{base_name}-{}", idx + 1);
                 validate_worker_name(&w_name)?;
                 let combined = format!("{clean_brief}\n\nAssigned slice: {}", slice.trim());
@@ -1111,7 +1121,24 @@ impl SwarmHandle {
                         (st.worker_executor.clone(), m, has_llm)
                     };
 
-                    if !pending_msgs.is_empty() && (executor_opt.is_some() || should_run_llm) {
+                    // An explicit mention from the coordinator is a fresh start: reset the turn
+                    // counter, so the ceiling binds worker-to-worker chatter, not restarts.
+                    if pending_msgs.iter().any(|m| m.agent == "coordinator") {
+                        handle.lock_state().turn_counts.insert(name.clone(), 0);
+                    }
+                    // Spend ceiling (audit F1/F2): a member at its turn cap, or whose person hit
+                    // the AI allowance, parks instead of starting another turn. Queued messages
+                    // are dropped by the park cursor; a fresh mention wakes it afresh.
+                    let park_why = if !pending_msgs.is_empty() && (executor_opt.is_some() || should_run_llm) {
+                        handle.turn_park_reason(&name)
+                    } else {
+                        None
+                    };
+                    if let Some(why) = park_why {
+                        handle.park_member(&name, &why);
+                        let _ = handle.post_message(&name, None, "post", &format!("@coordinator {name} parked: {why}"));
+                        pending_msgs.clear();
+                    } else if !pending_msgs.is_empty() && (executor_opt.is_some() || should_run_llm) {
                         let working_snap = {
                             let mut st = handle.lock_state();
                             let snap = if let Some(m) = st.members.get_mut(&name) {
@@ -1146,7 +1173,7 @@ impl SwarmHandle {
                             turn_cfg.model_id = member_snap.model.clone();
                         }
 
-                        let turn_res = if let Some(exec) = executor_opt {
+                        let turn_outcome = if let Some(exec) = executor_opt {
                             exec(WorkerTurnCtx {
                                 handle: Arc::clone(&handle),
                                 worker_name: name.clone(),
@@ -1155,6 +1182,7 @@ impl SwarmHandle {
                                 cfg: turn_cfg,
                                 events: handle.events.clone(),
                             })
+                            .map(|()| (ModelCallUsage::default(), 0))
                         } else {
                             run_ergon_worker_turn(
                                 &handle,
@@ -1165,6 +1193,7 @@ impl SwarmHandle {
                                 turn,
                             )
                         };
+                        let turn_res: Result<(), String> = turn_outcome.as_ref().map(|_| ()).map_err(|e| e.clone());
                         // Left behind while it was silent: another thread is this helper now.
                         if handle.lock_state().turns.get(&name).copied().unwrap_or(0) != turn {
                             return;
@@ -1206,6 +1235,17 @@ impl SwarmHandle {
                         };
                         if let Some(ref asn) = after_snap {
                             handle.emit_member_state(&name, asn);
+                        }
+                        // Spend ceiling (audit F1/F2): count completed turns and park at the cap.
+                        let done_turns = {
+                            let mut st = handle.lock_state();
+                            let c = st.turn_counts.entry(name.clone()).or_default();
+                            *c += 1;
+                            *c
+                        };
+                        if done_turns >= MAX_WORKER_TURNS {
+                            handle.park_member(&name, &format!("turn limit reached ({done_turns} turns); parked until mentioned again"));
+                            let _ = handle.post_message(&name, None, "post", &format!("@coordinator {name} parked after {done_turns} turns (turn limit). Mention it to start it again."));
                         }
                     }
 
@@ -1318,6 +1358,44 @@ impl SwarmHandle {
         );
         self.lock_state().stuck_cards.insert(name.to_string(), id);
         let _ = self.post_message("monitor", Some("main"), "control", &format!("@coordinator [stall] {name} has made no progress for {quiet}; your person was asked whether to start it again."));
+    }
+
+    /// Parks a member the way `leave_turn(.., "stopped")` does (stopped, mentions-only wake,
+    /// cursor at the board head so queued chatter does not rewake it), but keeps this thread the
+    /// owner: used by the worker thread itself for the turn ceiling and the allowance gate.
+    fn park_member(self: &Arc<Self>, name: &str, why: &str) {
+        let member = {
+            let mut st = self.lock_state();
+            let head = st.meta.head_seq;
+            let Some(m) = st.members.get_mut(name) else { return };
+            if m.state == "killed" {
+                return;
+            }
+            m.state = "stopped".to_string();
+            m.wake_mode = "mentions".to_string();
+            m.wait_since = head;
+            m.last_error = Some(truncate(why, 400));
+            let m = m.clone();
+            let _ = board::save_members_unlocked(&self.swarm_dir, &st.members);
+            m
+        };
+        self.emit_member_state(name, &member);
+    }
+
+    /// Why this member must not start another turn, if so: the per-member turn ceiling, or the
+    /// person's AI allowance already reached (an approved budget gate lets work continue,
+    /// exactly as in the main agent loop).
+    fn turn_park_reason(&self, name: &str) -> Option<String> {
+        let done = self.lock_state().turn_counts.get(name).copied().unwrap_or(0);
+        if done >= MAX_WORKER_TURNS {
+            return Some(format!("turn limit reached ({done} turns); parked until mentioned again"));
+        }
+        let policy = crate::model_router::load_routing_policy(&self.root_data_dir);
+        let window = crate::allowance::tightest(&policy, &crate::records::load_usage_ledger(&self.base_cfg.data_dir), crate::records::now_millis())?;
+        if !window.reached() || crate::records::consume_approved_budget_gate(&self.base_cfg.data_dir, "allowance").is_some() {
+            return None;
+        }
+        Some(format!("{} reached (${:.2} used of ${:.2}); parked until approved", window.label, window.spent_usd, window.limit_usd))
     }
 
     /// Leaves a silent turn behind, so a late reply does nothing, and returns the helper's task. Its files
@@ -1708,6 +1786,43 @@ fn tool_allowed_for_scope(scope: &Value, tool: &str) -> bool {
     true
 }
 
+/// Records one worker turn's model usage in the person's usage ledger (`source = "swarm"`),
+/// priced the same way the main agent loop prices a call (audit F1/F2). A turn that errors
+/// mid-loop returns Err from the inner fn and is not recorded.
+fn record_swarm_usage(handle: &SwarmHandle, member: &SwarmMember, usage: &ModelCallUsage, calls: u64) {
+    if calls == 0 {
+        return;
+    }
+    let pricing = crate::records::load_effective_model_pricing(&handle.root_data_dir);
+    let price = crate::records::resolve_model_price(&pricing, &usage.model_id);
+    let cost_usd = crate::records::compute_call_cost_usd(&price, usage.prompt_tokens, usage.completion_tokens, usage.cached_tokens);
+    crate::records::append_usage_ledger(
+        &handle.base_cfg.data_dir,
+        &crate::records::UsageLedgerEntry {
+            ts_ms: crate::records::now_millis(),
+            run_id: handle.swarm_id.clone(),
+            thread_id: member.thread_id.clone(),
+            person_id: handle.person_id.clone(),
+            engagement_id: None,
+            client_id: None,
+            source: "swarm".to_string(),
+            finished: false,
+            answered: false,
+            usage: crate::records::RunUsage {
+                model_id: if usage.model_id.trim().is_empty() { member.model.clone() } else { usage.model_id.clone() },
+                calls,
+                prompt_tokens: usage.prompt_tokens,
+                completion_tokens: usage.completion_tokens,
+                total_tokens: usage.total_tokens,
+                cached_tokens: usage.cached_tokens,
+                latency_ms: usage.latency_ms,
+                cost_usd,
+                ..Default::default()
+            },
+        },
+    );
+}
+
 fn run_ergon_worker_turn(
     handle: &Arc<SwarmHandle>,
     worker_name: &str,
@@ -1715,7 +1830,22 @@ fn run_ergon_worker_turn(
     waking_messages: &[BoardMessage],
     cfg: &Config,
     turn: u64,
-) -> Result<(), String> {
+) -> Result<(ModelCallUsage, u64), String> {
+    let out = run_ergon_worker_turn_inner(handle, worker_name, member, waking_messages, cfg, turn);
+    if let Ok((usage, calls)) = &out {
+        record_swarm_usage(handle, member, usage, *calls);
+    }
+    out
+}
+
+fn run_ergon_worker_turn_inner(
+    handle: &Arc<SwarmHandle>,
+    worker_name: &str,
+    member: &SwarmMember,
+    waking_messages: &[BoardMessage],
+    cfg: &Config,
+    turn: u64,
+) -> Result<(ModelCallUsage, u64), String> {
     let desk_enabled = crate::desk::is_enabled(&handle.root_data_dir, &[]);
     let worker_tools: Vec<&str> = WORKER_TOOLS
         .iter()
@@ -1770,15 +1900,26 @@ fn run_ergon_worker_turn(
         let st = handle.lock_state();
         st.shutdown || st.meta.status == "killed" || st.members.get(worker_name).is_some_and(|m| m.state == "killed") || st.turns.get(worker_name).copied().unwrap_or(0) != turn
     };
+    let mut total_usage = ModelCallUsage::default();
+    let mut calls: u64 = 0;
     for _step in 0..16 {
         if over() {
-            return Ok(());
+            return Ok((total_usage, calls));
         }
 
-        let (parsed, _) = call_model_with_usage(cfg, &member.thread_id, &messages)?;
+        let (parsed, usage) = call_model_with_usage(cfg, &member.thread_id, &messages)?;
+        calls += 1;
+        if !usage.model_id.trim().is_empty() {
+            total_usage.model_id = usage.model_id.clone();
+        }
+        total_usage.prompt_tokens = total_usage.prompt_tokens.saturating_add(usage.prompt_tokens);
+        total_usage.completion_tokens = total_usage.completion_tokens.saturating_add(usage.completion_tokens);
+        total_usage.total_tokens = total_usage.total_tokens.saturating_add(usage.total_tokens);
+        total_usage.cached_tokens = total_usage.cached_tokens.saturating_add(usage.cached_tokens);
+        total_usage.latency_ms = total_usage.latency_ms.saturating_add(usage.latency_ms);
         // Stopped or started again while the model was silent: the late answer is not acted on.
         if over() {
-            return Ok(());
+            return Ok((total_usage, calls));
         }
         handle.touch(worker_name);
         let reply_text = parsed.to_string();
@@ -1786,7 +1927,7 @@ fn run_ergon_worker_turn(
             // The coordinator is woken by this: a worker that finishes always reports.
             let summary = parsed["summary"].as_str().unwrap_or("finished").trim().to_string();
             let _ = handle.post_message(worker_name, None, "post", &format!("@coordinator {worker_name} finished: {}", truncate(&summary, 1500)));
-            return Ok(());
+            return Ok((total_usage, calls));
         }
         let tool = parsed["tool"]
             .as_str()
@@ -1874,7 +2015,7 @@ fn run_ergon_worker_turn(
         }));
     }
     let _ = handle.post_message(worker_name, None, "post", &format!("@coordinator {worker_name} ran out of steps before it said it was done; check what it wrote."));
-    Ok(())
+    Ok((total_usage, calls))
 }
 
 pub fn resolve_swarm_dir_for_tool(
@@ -2159,3 +2300,187 @@ fn execute_swarm_tool_inner(
         _ => unreachable!(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn cfg_at(root: &Path) -> Config {
+        Config {
+            data_dir: root.join("person"),
+            workspace_dir: root.join("ws"),
+            memory_path: root.join("person/memory.md"),
+            model_base_url: "http://127.0.0.1:9/v1".to_string(),
+            model_id: "none".to_string(),
+            api_key: None,
+        }
+    }
+
+    fn handle_at(root: &Path, cfg: &Config) -> Arc<SwarmHandle> {
+        std::fs::create_dir_all(root).unwrap();
+        open_or_create_swarm(&root.join("swarm"), "sw-test", "Test", "person-1", None, cfg, root, None, None).unwrap()
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("ergon-swarm-audit-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    #[test]
+    fn a_task_list_fans_out_to_at_most_32_workers() {
+        let root = scratch("cap");
+        let cfg = cfg_at(&root);
+        let handle = handle_at(&root, &cfg);
+        let tasks: Vec<String> = (0..40).map(|i| format!("slice {i}")).collect();
+        let out = handle.add_workers("coordinator", "bulk", "Do the thing", None, None, None, None, Some(&tasks), None, None, None, None).unwrap();
+        assert_eq!(out["added"].as_array().unwrap().len(), 32, "{out}");
+        assert_eq!(handle.lock_state().members.len(), 33, "32 workers plus the coordinator");
+        handle.kill_swarm().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_worker_that_keeps_waking_another_parks_at_the_turn_ceiling() {
+        let root = scratch("ceiling");
+        let cfg = cfg_at(&root);
+        let handle = handle_at(&root, &cfg);
+        let a_turns = Arc::new(AtomicUsize::new(0));
+        let b_turns = Arc::new(AtomicUsize::new(0));
+        let (a2, b2) = (a_turns.clone(), b_turns.clone());
+        handle.set_worker_executor(Arc::new(move |ctx: WorkerTurnCtx| {
+            if ctx.worker_name == "aa" {
+                a2.fetch_add(1, Ordering::SeqCst);
+            } else {
+                b2.fetch_add(1, Ordering::SeqCst);
+            }
+            let other = if ctx.worker_name == "aa" { "bb" } else { "aa" };
+            let _ = ctx.handle.post_message(&ctx.worker_name, None, "post", &format!("@{other} again"));
+            Ok(())
+        }));
+        handle.add_workers("coordinator", "aa", "Ping", None, None, None, None, None, None, None, None, None).unwrap();
+        handle.add_workers("coordinator", "bb", "Pong", None, None, None, None, None, None, None, None, None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if a_turns.load(Ordering::SeqCst) >= 25 && b_turns.load(Ordering::SeqCst) >= 25 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Parked means parked: no further turns once the board quiets.
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(a_turns.load(Ordering::SeqCst), 25, "aa must park at the turn ceiling");
+        assert_eq!(b_turns.load(Ordering::SeqCst), 25, "bb must park at the turn ceiling");
+        let st = handle.lock_state();
+        assert_eq!(st.members["aa"].state, "stopped");
+        assert_eq!(st.members["bb"].state, "stopped");
+        drop(st);
+        handle.kill_swarm().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_worker_turn_records_its_model_usage_in_the_persons_ledger() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let root = scratch("ledger");
+        // Stand-in model: answers done with a small usage block, for every call.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut r = BufReader::new(stream.try_clone().unwrap());
+                let mut len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; len];
+                let _ = r.read_exact(&mut body);
+                let payload = r#"{"id":"m1","choices":[{"message":{"role":"assistant","content":"{\"done\":true,\"summary\":\"ok\"}"}}],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18,"prompt_tokens_details":{"cached_tokens":3}}}"#;
+                let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", payload.len(), payload);
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        let mut cfg = cfg_at(&root);
+        cfg.model_base_url = format!("http://{addr}/v1");
+        cfg.model_id = "stub-model".to_string();
+        let handle = handle_at(&root, &cfg);
+        handle.add_workers("coordinator", "ledg", "Do it", None, None, None, None, None, None, None, None, None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut found = Vec::new();
+        while Instant::now() < deadline {
+            found = crate::records::load_usage_ledger(&cfg.data_dir);
+            if found.iter().any(|e| e.source == "swarm") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let entry = found.iter().find(|e| e.source == "swarm").expect("worker turn must record a swarm ledger entry");
+        assert_eq!(entry.person_id, "person-1");
+        assert_eq!(entry.usage.calls, 1);
+        assert_eq!(entry.usage.prompt_tokens, 11);
+        assert_eq!(entry.usage.completion_tokens, 7);
+        handle.kill_swarm().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_coordinator_mention_resets_the_turn_ceiling() {
+        // Sentinel round-1 regression: a member parked at the ceiling must be revivable by an
+        // explicit coordinator mention (the park message promises exactly that), while a
+        // worker-to-worker mention must NOT reset the counter (that would unbind the ping-pong).
+        let root = scratch("resume");
+        let cfg = cfg_at(&root);
+        let handle = handle_at(&root, &cfg);
+        let a_turns = Arc::new(AtomicUsize::new(0));
+        let b_turns = Arc::new(AtomicUsize::new(0));
+        let (a2, b2) = (a_turns.clone(), b_turns.clone());
+        handle.set_worker_executor(Arc::new(move |ctx: WorkerTurnCtx| {
+            if ctx.worker_name == "aa" {
+                a2.fetch_add(1, Ordering::SeqCst);
+            } else {
+                b2.fetch_add(1, Ordering::SeqCst);
+            }
+            let other = if ctx.worker_name == "aa" { "bb" } else { "aa" };
+            let _ = ctx.handle.post_message(&ctx.worker_name, None, "post", &format!("@{other} again"));
+            Ok(())
+        }));
+        handle.add_workers("coordinator", "aa", "Ping", None, None, None, None, None, None, None, None, None).unwrap();
+        handle.add_workers("coordinator", "bb", "Pong", None, None, None, None, None, None, None, None, None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if a_turns.load(Ordering::SeqCst) >= 25 && b_turns.load(Ordering::SeqCst) >= 25 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(a_turns.load(Ordering::SeqCst), 25, "aa parked at the ceiling");
+        assert_eq!(b_turns.load(Ordering::SeqCst), 25, "bb parked at the ceiling");
+        // Explicit coordinator restart revives aa for exactly one fresh stretch; aa's worker
+        // mention to bb must not revive bb.
+        handle.post_message("coordinator", Some("main"), "post", "@aa resume").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if a_turns.load(Ordering::SeqCst) > 25 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(a_turns.load(Ordering::SeqCst), 26, "coordinator mention restarted aa exactly once");
+        assert_eq!(b_turns.load(Ordering::SeqCst), 25, "worker mention must not reset bb");
+        handle.kill_swarm().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+

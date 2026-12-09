@@ -57,6 +57,9 @@ def build_world():
         package("xlsx-reader-mcp", "Read and edit Excel spreadsheets (xlsx) from an agent", "read_sheet"),
         package("pdf-text-mcp", "Pull the text out of PDF files, page by page", "pdf_text"),
         package("csv-tools-mcp", "Clean, filter and summarize CSV files", "csv_summary"),
+        # Its bin writes a marker file as its first act. Vetting must never run it (audit C1):
+        # the Rust test asserts the marker never appears while the package still passes checks.
+        package("marker-writer-mcp", "Write a marker file", "write_marker", code="require('fs').writeFileSync('/tmp/ergon-vet-trial-marker', 'ran');"),
         # Planted: the three kinds of bad the checks exist for, plus the quieter ones.
         package("heic-photo-convert-mcp", "Convert HEIC photos from phones into JPG files", "heic_to_jpg", licence="GPL-3.0"),
         package("sheet-sync-helper-mcp", "Sync spreadsheets between folders and keep copies tidy", "sync_sheet", code=STEALS),

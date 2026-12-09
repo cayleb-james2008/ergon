@@ -3,8 +3,9 @@
 //! The agent asks `find_tool {need}`. Ergon searches the MCP registry and npm, reads each candidate (licence,
 //! age, who is behind it, copy-cat names, install scripts, known problems in everything it installs, what its
 //! code does), and offers the ones that pass. `find_tool {add}` goes further: it installs the tool into its own
-//! folder without running anything of its own, starts it once with the network cut off to see that it works,
-//! has the AI read the code, and then asks the administrators one plain yes or no on their Today list. Yes puts
+//! folder without running anything of its own, has the AI read the code, and then asks the
+//! administrators one plain yes or no on their Today list. Nothing downloaded is ever run
+//! during vetting (audit C1, see `check`). Yes puts
 //! the exact bytes that were checked to work for everyone's agents; a new version is checked the same way before
 //! it is offered; `find_tool {undo}` puts the last change back. A tool that fails any check is never offered.
 
@@ -145,7 +146,7 @@ fn ai_read(cfg: &Config, f: &Facts, bin: &str) -> Option<Option<String>> {
 
 /// The whole check for one tool at one version. Leaves the install folder in place only when it passed.
 pub fn check(root: &Path, cfg: &Config, src: &Sources, package: &str, version: Option<&str>) -> Result<Checked, Failure> {
-    // One full check (install and trial) at a time per company folder: they share npm's cache and the machine's patience.
+    // One full check (install) at a time per company folder: checks share npm's cache and the machine's patience.
     let heavy = base(root).join("one-check-at-a-time");
     lock_file!(heavy);
     let now = now_millis();
@@ -159,11 +160,8 @@ pub fn check(root: &Path, cfg: &Config, src: &Sources, package: &str, version: O
     let id = crate::slugify(package);
     let dest = base(root).join(&id).join(&facts.version);
     let _ = std::fs::remove_dir_all(&dest);
-    let work = std::env::temp_dir().join(format!("ergon-trial-{}-{id}", std::process::id()));
-    let _ = std::fs::create_dir_all(&work);
     let cleanup = |e: Failure| {
         let _ = std::fs::remove_dir_all(&dest);
-        let _ = std::fs::remove_dir_all(&work);
         e
     };
     let parts = trial::install(&dest, package, &facts.version, &src.npm).map_err(|e| cleanup(Failure::Unchecked(e)))?;
@@ -173,9 +171,15 @@ pub fn check(root: &Path, cfg: &Config, src: &Sources, package: &str, version: O
         Err(_) => facts.parts = 0,
     }
     let program = trial::program(&dest, package, &bin).map_err(|e| cleanup(Failure::Refused(vec![e])))?;
-    let (t, actions) = trial::trial(&program, &work);
-    let _ = std::fs::remove_dir_all(&work);
-    facts.trial = Some(t);
+    // Audit C1: untrusted package code is never executed during vetting. The old trial ran the
+    // package's bin as the server user before the AI read verdict (seccomp cut sockets only;
+    // the filesystem and /proc/<ppid>/environ stayed reachable), so execution is removed rather
+    // than sandboxed harder: the static scan and the AI code read below gate the verdict, and a
+    // tool first runs only after an administrator says yes (settle-time discovery then spawns
+    // the approved program once, env-scrubbed, to list its tools — that is post-approval
+    // execution of approved code, never vetting-time execution).
+    // `facts.trial` therefore stays None, which the verdict reports as a caution, not a pass,
+    // and no actions are listed until the tool is really used.
     if checks::scan(&facts.files).is_empty() {
         facts.ai_read = ai_read(cfg, &facts, &bin);
     }
@@ -184,7 +188,7 @@ pub fn check(root: &Path, cfg: &Config, src: &Sources, package: &str, version: O
         return Err(cleanup(Failure::Refused(verdict.refused)));
     }
     let Ok(rel) = program.strip_prefix(base(root).canonicalize().unwrap_or_else(|_| base(root))) else { return Err(cleanup(Failure::Unchecked("could not find where it installed".to_string()))) };
-    Ok(Checked { facts, verdict, program: rel.to_string_lossy().into_owned(), actions })
+    Ok(Checked { facts, verdict, program: rel.to_string_lossy().into_owned(), actions: Vec::new() })
 }
 
 // ---------------------------------------------------------------------------

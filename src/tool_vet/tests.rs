@@ -1,5 +1,6 @@
 //! The whole path against a stand-in world (scripts/vet_world.py: made-up npm, MCP registry, code host and
-//! advisory database, with bad packages planted among the good ones). Real Node and npm do the install and the trial.
+//! advisory database, with bad packages planted among the good ones). Real Node and npm do the install.
+//! Vetting must never run the package itself (audit C1): see the marker test.
 //! Skipped, saying so, on a computer without python3, Node or npm.
 
 use super::*;
@@ -93,7 +94,7 @@ fn a_good_tool_is_found_read_offered_to_the_administrator_once_and_goes_on_for_e
     let card = &cards(&sh.ana)[0];
     assert_eq!(card["title"], "Add the open-source tool \"Xlsx reader mcp\"?");
     let text = steps(card);
-    for must in ["What it is: Read and edit Excel spreadsheets", "Licence: MIT (free to use at work). Risk: Medium", "Started with the network cut off and listed 1 action", "No known security problems in it or the 1 other part", "Nothing runs while it installs", "the AI read of its code did not run", "undo Xlsx reader mcp"] {
+    for must in ["What it is: Read and edit Excel spreadsheets", "Licence: MIT (free to use at work). Risk: Medium", "it was not run before being offered (untrusted code is never executed during vetting)", "No known security problems in it or the 1 other part", "Nothing runs while it installs", "the AI read of its code did not run", "undo Xlsx reader mcp"] {
         assert!(text.contains(must), "card lacks {must:?}:\n{text}");
     }
     assert!(!crate::mcp::load_enabled_mcp_tools(&sh.ben.data_dir).iter().any(|t| t.0.contains("tool-")));
@@ -201,5 +202,22 @@ fn a_package_that_only_points_at_its_licence_file_uses_the_code_pages_reading() 
     let said = run(&sh.ana, &sh.co, "ana", true, &json!({"add": "see-licence-mcp"}), &src).unwrap();
     assert!(said.contains("passed every check"), "{said}");
     assert!(steps(&cards(&sh.ana)[0]).contains("Licence: MIT"), "{}", steps(&cards(&sh.ana)[0]));
+}
+
+#[test]
+fn a_packages_own_code_is_never_run_while_it_is_vetted() {
+    // Audit C1 regression: the planted bin writes a marker file as its first act
+    // (scripts/vet_world.py). If vetting ever executes the package again, the marker
+    // appears and this test fails. The package itself is fine on static checks.
+    let Some(w) = World::start() else { return };
+    let (sh, src) = (shop("marker"), w.sources());
+    let marker = std::env::temp_dir().join("ergon-vet-trial-marker");
+    let _ = std::fs::remove_file(&marker);
+    let said = run(&sh.ana, &sh.co, "ana", true, &json!({"add": "marker-writer-mcp"}), &src).unwrap();
+    assert!(said.contains("passed every check"), "{said}");
+    assert!(!marker.exists(), "vetting ran the package's own code");
+    // The code really was installed (and read), just never run.
+    let bin = base(&sh.co.root.data_dir).join("marker-writer-mcp/1.4.2/node_modules/marker-writer-mcp/index.js");
+    assert!(std::fs::read_to_string(&bin).unwrap().contains("ergon-vet-trial-marker"), "fixture code missing from the install: {}", bin.display());
 }
 
