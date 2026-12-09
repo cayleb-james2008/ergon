@@ -71,7 +71,7 @@ export function LiveAgentView({
             <h1 className="break-words text-title font-medium text-ink [overflow-wrap:anywhere]">
               {scrubUserText(plan?.goal.title || swarm?.title || "Current work")}
             </h1>
-            <p className="mt-1 break-words text-[15px] text-ink-2 [overflow-wrap:anywhere]">
+            <p className="mt-1 max-w-[65ch] break-words text-[15px] text-ink-2 [overflow-wrap:anywhere]">
               {scrubUserText(plan?.goal.line || (members.length ? `${working} of ${members.length} helpers working` : "Your assistant's work shows here as it happens."))}
             </p>
           </div>
@@ -107,7 +107,7 @@ export function LiveAgentView({
             <ul className="divide-y divide-hairline overflow-hidden rounded-card border border-hairline bg-surface shadow-card">
               {steps.map((t) => (
                 <li key={t.id} className="flex items-center gap-3 px-4 py-3.5">
-                  {t.status === "done" ? <CheckCircle2 className="size-[18px] shrink-0 text-dot-green" strokeWidth={1.75} aria-hidden="true" /> : t.status === "in_progress" ? <Loader2 className="size-[18px] shrink-0 animate-spin text-blue" strokeWidth={1.75} aria-hidden="true" /> : <Circle className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />}
+                  {t.status === "done" ? <CheckCircle2 className="size-[18px] shrink-0 text-dot-green" strokeWidth={1.75} aria-hidden="true" /> : t.status === "in_progress" ? <Loader2 className="size-[18px] shrink-0 animate-spin text-blue motion-reduce:animate-none" strokeWidth={1.75} aria-hidden="true" /> : <Circle className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />}
                   <span className="min-w-0 flex-1 truncate text-base text-ink">{scrubUserText(t.title)}</span>
                   {t.owner && <span className="shrink-0 text-[13px] text-ink-2">{t.owner}</span>}
                 </li>

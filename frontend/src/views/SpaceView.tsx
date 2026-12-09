@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Activity, ArrowUp, Check, ChevronRight, Download, FileText, FolderOpen, History, Laptop, Lightbulb, Link2, MessageSquare, PanelsTopLeft, Share2, Sparkles, StickyNote, Undo2, Users, type LucideIcon } from "lucide-react";
+import { Activity, ArrowUp, Bot, Check, ChevronRight, Download, FileText, FolderOpen, History, Laptop, Lightbulb, Link2, LoaderCircle, MessageSquare, PanelsTopLeft, Share2, StickyNote, Undo2, Users, Wifi, WifiOff, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -127,7 +127,11 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
               <p className="flex items-center gap-1.5 truncate text-sm text-ink-2" data-testid="space-computer">
                 <Laptop className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
                 <span className="truncate">Kept on {space.computer.name}{space.computer.folder ? ` · ${space.computer.folder}` : ""}</span>
-                <span className={cn("size-2 shrink-0 rounded-full", space.computer.online ? "bg-dot-green" : "bg-track")} aria-hidden="true" />
+                {space.computer.online ? (
+                  <Wifi className="size-3.5 shrink-0 text-pill-active-fg" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <WifiOff className="size-3.5 shrink-0 text-ink-3" strokeWidth={1.75} aria-hidden="true" />
+                )}
                 <span className="shrink-0">{space.computer.online ? "connected" : "off right now"}</span>
               </p>
             )}
@@ -242,7 +246,7 @@ function Chat({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string | n
           {messages.map((m) => <Message key={m.id} m={m} space={st} nameOf={nameOf} act={act} />)}
           {working.length > 0 && (
             <li role="status" className="flex items-center gap-2 text-sm text-ink-2">
-              <span className="size-2 shrink-0 rounded-full bg-dot-green motion-safe:animate-pulse" aria-hidden="true" />
+              <LoaderCircle className="size-3.5 shrink-0 animate-spin text-blue motion-reduce:animate-none" strokeWidth={1.75} aria-hidden="true" />
               {working.map((w) => (w.person === space.you ? "Your agent" : `${w.name}'s agent`)).join(" and ")} {working.length > 1 ? "are" : "is"} working…
             </li>
           )}
@@ -272,7 +276,7 @@ function Chat({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string | n
 
 type Mode = "ask" | "suggest" | "note";
 const MODE_LOOK: Record<Mode, { Icon: LucideIcon; ask: string }> = {
-  ask: { Icon: Sparkles, ask: "Ask your agent…" },
+  ask: { Icon: Bot, ask: "Ask your agent…" },
   suggest: { Icon: Lightbulb, ask: "Suggest a change…" },
   note: { Icon: StickyNote, ask: "Leave a note…" },
 };
@@ -347,7 +351,7 @@ function Changes({ st, nameOf, refresh, open, undo }: { st: SpaceState; nameOf: 
             {changes.map((c) => (
               <li key={c.id} className="px-4 py-3">
                 <p className={cn("text-sm text-ink", c.undone_by && "text-ink-2 line-through decoration-hairline")}>
-                  <span className="font-medium">{c.name === "outside Ergon" ? "Someone outside Ergon" : nameOf(c.by)}</span> {VERB[c.op]} {c.op === "delete" ? <span className="break-all">{c.path}</span> : <button type="button" onClick={() => open(c.path, c.op === "revert" ? "" : c.id)} className="focus-ring break-all rounded-sm text-left underline decoration-hairline underline-offset-2 hover:decoration-ink">{c.path}</button>}
+                  <span className="font-medium">{c.name === "outside Ergon" ? "Someone outside Ergon" : nameOf(c.by)}</span> {VERB[c.op]} {c.op === "delete" ? <span className="break-all">{c.path}</span> : <button type="button" onClick={() => open(c.path, c.op === "revert" ? "" : c.id)} className="focus-ring tactile-control break-all rounded-sm text-left underline decoration-hairline underline-offset-2 hover:decoration-ink">{c.path}</button>}
                 </p>
                 <p className="flex min-h-6 items-center gap-1 text-xs text-ink-2">
                   <span>{c.undone_by ? "Put back · " : ""}{ago(c.ts)}</span>
@@ -414,10 +418,10 @@ function Files({ st, nameOf, open }: { st: SpaceState; nameOf: (id: string | nul
             return (
             <li key={f.path} className="flex items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
-                <button type="button" onClick={() => open(f.path)} className="focus-ring block max-w-full truncate rounded-sm text-left text-sm font-medium text-ink hover:underline" title={f.path}>{name}</button>
+                <button type="button" onClick={() => open(f.path)} className="focus-ring tactile-control block max-w-full truncate rounded-sm text-left text-sm font-medium text-ink hover:underline" title={f.path}>{name}</button>
                 <p className="text-xs text-ink-2 tabular-nums [overflow-wrap:anywhere]" title={f.path}>{where ? `${where} · ` : ""}{kb(f.size)}{last.get(f.path) ? ` · changed by ${said(nameOf(last.get(f.path)!.by))}` : ""}</p>
               </div>
-              <a href={`/api/spaces/${st.space.id}/file?path=${encodeURIComponent(f.path)}`} download={f.path.split("/").pop()} className="focus-ring shrink-0 rounded-md px-2 py-1 text-sm text-ink-2 hover:bg-board hover:text-ink">Download</a>
+              <a href={`/api/spaces/${st.space.id}/file?path=${encodeURIComponent(f.path)}`} download={f.path.split("/").pop()} className="focus-ring tactile-control shrink-0 rounded-md px-2 py-1 text-sm text-ink-2 hover:bg-board hover:text-ink">Download</a>
             </li>
             );
           })}

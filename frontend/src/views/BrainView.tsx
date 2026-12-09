@@ -104,7 +104,7 @@ function Map({ brain, visible, lit, sel, onSel }: { brain: Brain; visible: Set<s
     return () => el.removeEventListener("wheel", wheel);
   }, [zoom]);
 
-  const tool = "grid size-9 place-items-center rounded-lg border border-hairline bg-surface text-ink-2 hover:bg-board hover:text-ink focus-visible:outline-2 focus-visible:outline-ring";
+  const tool = "tactile-control grid size-9 place-items-center rounded-lg border border-hairline bg-surface text-ink-2 hover:bg-board hover:text-ink focus-visible:outline-2 focus-visible:outline-ring";
   return (
     <div ref={box} data-vaul-no-drag className="relative h-full min-h-64 overflow-hidden rounded-xl border border-hairline bg-board">
       <svg
@@ -146,7 +146,11 @@ function Map({ brain, visible, lit, sel, onSel }: { brain: Brain; visible: Set<s
 }
 
 function Dot({ color, ring }: { color: string; ring?: boolean }) {
-  return <span aria-hidden="true" className="inline-block size-2.5 shrink-0 rounded-full border-2" style={{ borderColor: color, background: ring ? "transparent" : color }} />;
+  return (
+    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className="shrink-0">
+      <circle cx="5" cy="5" r="3.5" fill={ring ? "none" : color} stroke={color} strokeWidth="2" />
+    </svg>
+  );
 }
 
 /** One list for what is on the map: the matches while searching, otherwise everything, newest first. */
@@ -155,7 +159,7 @@ function Rows({ brain, nodes, onSel }: { brain: Brain; nodes: GNode[]; onSel: (i
     <ul className="divide-y divide-hairline" data-testid="brain-list">
       {nodes.slice(0, 80).map((n) => (
         <li key={n.id}>
-          <button type="button" data-row={n.id} onClick={() => onSel(n.id)} className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left hover:bg-board focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+          <button type="button" data-row={n.id} onClick={() => onSel(n.id)} className="tactile-control flex w-full items-start gap-2.5 px-3 py-2.5 text-left hover:bg-board focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
             <span className="mt-1.5"><Dot color={colorOf(brain, n)} ring={n.thing} /></span>
             <span className="min-w-0 flex-1">
               <span className="line-clamp-2 text-sm text-ink">{n.label}</span>
@@ -281,7 +285,7 @@ function Detail({ brain, n, onSel, onChanged }: { brain: Brain; n: GNode; onSel:
               const o = other(l);
               return (
                 <li key={i}>
-                  <button type="button" onClick={() => onSel(o.id)} className="flex w-full items-start gap-2.5 px-2.5 py-2 text-left hover:bg-board focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+                  <button type="button" onClick={() => onSel(o.id)} className="tactile-control flex w-full items-start gap-2.5 px-2.5 py-2 text-left hover:bg-board focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
                     <span className="mt-1.5"><Dot color={colorOf(brain, o)} ring={o.thing} /></span>
                     <span className="min-w-0 flex-1">
                       <span className="line-clamp-2 text-sm text-ink">{o.label}</span>
@@ -370,7 +374,7 @@ export function BrainView({ agentName }: { agentName: string }) {
           {brain.kinds.filter((k) => counts.get(k.id)).map((k) => (
             <li key={k.id}>
               <button type="button" aria-pressed={!hidden.has(k.id)} onClick={() => setHidden((h) => { const x = new Set(h); if (!x.delete(k.id)) x.add(k.id); return x; })}
-                className={cn("flex h-8 items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 text-xs text-ink-2 hover:bg-board focus-visible:outline-2 focus-visible:outline-ring", hidden.has(k.id) && "opacity-50")}>
+                className={cn("tactile-control flex h-8 items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 text-xs text-ink-2 hover:bg-board focus-visible:outline-2 focus-visible:outline-ring", hidden.has(k.id) && "opacity-50")}>
                 <Dot color={k.color} ring={k.thing} />
                 {k.label}
                 <span className="tabular-nums text-ink">{counts.get(k.id)}</span>

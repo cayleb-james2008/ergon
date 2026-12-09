@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarClock, Check, ChevronDown, Clock, FolderOpen, PanelsTopLeft, Paperclip, Play, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, Clock, Compass, FolderOpen, PanelsTopLeft, Paperclip, Play, Send, Share2, Square, Target, Users, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import type { WorkspaceFile } from "@/lib/api";
@@ -89,7 +89,7 @@ type OutcomeGroupId = "save_time" | "interactive_page" | "try_new";
 const OUTCOME_GROUPS: Array<{ id: OutcomeGroupId; label: string; icon: LucideIcon }> = [
   { id: "save_time", label: "Save time", icon: Clock },
   { id: "interactive_page", label: "Turn into an interactive page", icon: PanelsTopLeft },
-  { id: "try_new", label: "Try something new", icon: Sparkles },
+  { id: "try_new", label: "Try something new", icon: Compass },
 ];
 
 function classifyOutcomeGroup(item: PlaybookRecommendation): OutcomeGroupId {
@@ -146,7 +146,7 @@ function FoldedAnswer({ raw, folded }: { raw: string; folded: boolean }) {
     <>
       <Prose text={first} />
       {note && <Prose text={note} />}
-      <button type="button" onClick={() => setMore(true)} className="focus-ring mt-1 rounded text-sm text-ink-2 underline underline-offset-2 hover:text-ink">More detail</button>
+      <button type="button" onClick={() => setMore(true)} className="focus-ring tactile-control mt-1 rounded text-sm text-ink-2 underline underline-offset-2 hover:text-ink">More detail</button>
       {chip}
     </>
   );
@@ -373,14 +373,14 @@ export function ChatSpine({
           {messages.length === 0 && !busy ? (
             <div className="flex w-full min-w-0 flex-col items-start gap-2 pb-2 sm:gap-4 sm:pt-4">
               <h1 className="text-title font-medium text-ink">What can {agentName} do for you?</h1>
-              <p className="max-w-lg text-ui text-ink-2">
+              <p className="max-w-[65ch] text-ui text-ink-2">
                 {identity.greeting || "Ask in plain words."}
               </p>
               <div className="mt-2 flex w-full min-w-0 flex-col gap-6">
                 {groupedSuggestions.map((group) => (
                   <div key={group.id} className="flex w-full min-w-0 flex-col gap-2.5">
                     <h3 className="flex items-center gap-2 text-ui font-medium text-ink">
-                      <group.icon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+                      <group.icon className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
                       {group.label}
                     </h3>
                     <div className="grid w-full min-w-0 gap-2 sm:grid-cols-3">
@@ -807,14 +807,14 @@ export function ChatSpine({
                 type="button"
                 aria-expanded={trayOpen ?? anyGoalActive}
                 onClick={() => setTrayOpen(!(trayOpen ?? anyGoalActive))}
-                className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[15px] font-medium text-ink transition-colors hover:bg-board focus-visible:outline-2 focus-visible:outline-ring"
+                className="tactile-control flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[15px] font-medium text-ink hover:bg-board focus-visible:outline-2 focus-visible:outline-ring"
               >
-                <Target className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+                <Target className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
                 Background goals
                 <span className="rounded-full bg-board px-2 text-[13px] font-normal tabular-nums text-ink-2">
                   {goals.filter((g) => g.status === "active").length} running · {goals.filter((g) => g.status !== "active").length} done
                 </span>
-                <ChevronDown className={cn("ml-auto size-4 text-icon transition-transform", (trayOpen ?? anyGoalActive) && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
+                <ChevronDown className={cn("ml-auto size-4 shrink-0 text-icon transition-transform duration-(--dur-press) ease-(--ease-house) motion-reduce:transition-none", (trayOpen ?? anyGoalActive) && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
               </button>
               {(trayOpen ?? anyGoalActive) && (
                 <ul className="flex max-h-40 flex-col divide-y sm:max-h-56 divide-hairline overflow-y-auto border-t border-hairline">

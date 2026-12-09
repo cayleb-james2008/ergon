@@ -18,7 +18,7 @@ export function Prose({ text, headings = false }: { text: string; headings?: boo
     if (!list) return;
     const Tag = list.ordered ? "ol" : "ul";
     blocks.push(
-      <Tag key={blocks.length} {...(list.ordered ? { start: list.start } : {})} className={`${list.ordered ? "list-decimal" : "list-disc"} flex flex-col gap-1 pl-5`}>
+      <Tag key={blocks.length} {...(list.ordered ? { start: list.start } : {})} className={`${list.ordered ? "list-decimal" : "list-disc"} flex max-w-[65ch] flex-col gap-1 pl-5`}>
         {list.items.map((it, i) => <li key={i}>{bold(it)}</li>)}
       </Tag>,
     );
@@ -42,7 +42,7 @@ export function Prose({ text, headings = false }: { text: string; headings?: boo
   const endPara = () => {
     // The "From: ..." line Ergon adds at the end of an answer: where its facts came from.
     const source = para.length === 1 && para[0].startsWith("From: ");
-    if (para.length) blocks.push(<p key={blocks.length} className={source ? "text-xs text-ink-2" : "whitespace-pre-wrap"}>{bold(para.join("\n"))}</p>);
+    if (para.length) blocks.push(<p key={blocks.length} className={source ? "text-xs text-ink-2" : "max-w-[65ch] whitespace-pre-wrap"}>{bold(para.join("\n"))}</p>);
     para = [];
   };
   for (const line of text.split("\n")) {

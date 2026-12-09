@@ -1,6 +1,6 @@
 import { PLACES } from "@/shell/PhoneNav";
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Globe, Menu, MessageSquare, Plus, Share2, Users, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
+import { BookOpen, CheckCircle2, ChevronDown, ChevronRight, FolderOpen, Globe, LoaderCircle, Menu, MessageSquare, Plus, Share2, Users, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Wrench } from "lucide-react";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -68,10 +68,10 @@ function useFolded(key: string) {
 function FoldTitle({ icon: Icon, title, folded, onToggle }: { icon: typeof Globe; title: string; folded: boolean; onToggle: () => void }) {
   return (
     <h2 className="pb-1">
-      <button type="button" aria-expanded={!folded} onClick={onToggle} className="focus-ring flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm font-medium text-ink hover:bg-board">
-        <Icon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+      <button type="button" aria-expanded={!folded} onClick={onToggle} className="focus-ring tactile-control flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm font-medium text-ink hover:bg-board">
+        <Icon className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
         <span className="flex-1">{title}</span>
-        {folded ? <ChevronRight className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" /> : <ChevronDown className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />}
+        {folded ? <ChevronRight className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /> : <ChevronDown className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />}
       </button>
     </h2>
   );
@@ -147,7 +147,7 @@ function Teams({ teams, onOpenTeam, close }: { teams: SwarmSummary[]; onOpenTeam
   if (teams.length === 0) return null;
   return (
     <section aria-label="Your teams" className="mt-4">
-      <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><Users className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Teams</h2>
+      <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><Users className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />Teams</h2>
       <ul>
         {teams.slice(0, 6).map((t) => {
           const total = t.member_count ?? 0;
@@ -155,10 +155,14 @@ function Teams({ teams, onOpenTeam, close }: { teams: SwarmSummary[]; onOpenTeam
           return (
             <li key={t.id}>
               <Button variant="ghost" size="sm" onClick={() => { close?.(); onOpenTeam(t.id); }} className="h-auto min-h-9 w-full justify-start gap-2.5 py-1.5 text-left text-sm font-normal text-ink-2">
-                <span className={cn("size-2 shrink-0 rounded-full", busy > 0 ? "bg-blue" : "bg-track")} aria-hidden="true" />
+                {busy > 0 ? (
+                  <LoaderCircle className="size-3.5 shrink-0 animate-spin text-blue motion-reduce:animate-none" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="size-3.5 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+                )}
                 <span className="min-w-0">
                   <span className="block truncate text-ink">{scrubUserText(t.title) || "Team"}</span>
-                  <span className="block text-[13px] text-ink-2">{busy > 0 ? `${busy} of ${total} working` : `${total} helpers, done`}</span>
+                  <span className="block text-[13px] tabular-nums text-ink-2">{busy > 0 ? `${busy} of ${total} working` : `${total} helpers, done`}</span>
                 </span>
               </Button>
             </li>
@@ -197,10 +201,10 @@ function SpacesRail({ activeId, onOpen, onNew, close }: { activeId: string | nul
   const busy = rows.some((s) => s.working.length > 0);
   return (
     <section aria-label="Spaces" className="mt-4">
-      <Button variant="ghost" size="sm" aria-label="Spaces" title="Spaces" aria-current={activeId ? "page" : undefined} onClick={() => { close?.(); const go = rows.find((s) => s.id === activeId) ?? rows[0]; if (go) onOpen(go.id); else onNew(); }}
+      <Button variant="ghost" size="sm" aria-label="Spaces" title={busy ? "Spaces — agent working" : "Spaces"} aria-current={activeId ? "page" : undefined} onClick={() => { close?.(); const go = rows.find((s) => s.id === activeId) ?? rows[0]; if (go) onOpen(go.id); else onNew(); }}
         className={cn("relative h-10 w-full justify-center px-0 text-sm font-normal text-ink-2 sm:h-10", activeId && "bg-board text-ink")}>
-        <Share2 className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
-        {busy && <span className="absolute right-2.5 top-2 size-2 rounded-full bg-blue" aria-hidden="true" />}
+        <Share2 className={cn("size-4 shrink-0", busy ? "text-blue" : "text-icon")} strokeWidth={1.5} aria-hidden="true" />
+        {busy && <LoaderCircle className="absolute right-2 top-2 size-3 shrink-0 animate-spin text-blue motion-reduce:animate-none" strokeWidth={1.75} aria-hidden="true" />}
       </Button>
     </section>
   );
@@ -218,7 +222,13 @@ function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; o
           <li key={s.id}>
             <Button variant="ghost" size="sm" aria-current={activeId === s.id ? "page" : undefined} onClick={() => { close?.(); onOpen(s.id); }}
               className={cn("h-auto min-h-10 w-full justify-start gap-2.5 py-1.5 text-left text-sm font-normal text-ink-2 sm:h-auto", activeId === s.id && "bg-board font-medium text-ink")}>
-              <span className={cn("size-2 shrink-0 rounded-full", s.working.length > 0 ? "bg-blue" : s.here.length > 0 ? "bg-dot-green" : "bg-track")} aria-hidden="true" />
+              {s.working.length > 0 ? (
+                <LoaderCircle className="size-3.5 shrink-0 animate-spin text-blue motion-reduce:animate-none" strokeWidth={1.75} aria-hidden="true" />
+              ) : s.here.length > 0 ? (
+                <Users className="size-3.5 shrink-0 text-dot-green" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <FolderOpen className="size-3.5 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+              )}
               <span className="min-w-0">
                 <span className="block truncate text-ink">{s.title}</span>
                 <span className="block truncate text-[13px] text-ink-2">{s.working.length > 0 ? (s.working[0] === "You" ? "Your agent is working" : `${s.working[0]}'s agent is working`) : s.computer && !s.computer.online ? `${s.computer.name} is off` : s.here.length > 0 ? (s.here.every((n) => n === "You") ? "Just you here" : `${s.here.map(said).join(", ")} here`) : `Shared by ${said(s.host_name)}`}</span>
@@ -252,7 +262,7 @@ function Skills({ onAsk, close }: { onAsk: (text: string) => void; close?: () =>
         {skills.map((k) => (
           <li key={k.id}>
             <Button variant="ghost" size="sm" onClick={() => { close?.(); onAsk(`Use my ${k.name} skill.`); }} className="h-9 w-full justify-start gap-2.5 text-sm font-normal text-ink-2">
-              <Sparkles className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+              <BookOpen className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">{k.name}</span>
             </Button>
           </li>
@@ -348,7 +358,7 @@ function SidebarInner({
               </Button>
               {id === "chat" && !collapsed && (
                 <>
-                  <button type="button" aria-label={chatsFolded ? "Show your chats" : "Hide your chats"} aria-expanded={!chatsFolded} onClick={toggleChats} className="focus-ring absolute right-1 top-1.5 flex size-7 items-center justify-center rounded-md text-icon hover:bg-track">
+                  <button type="button" aria-label={chatsFolded ? "Show your chats" : "Hide your chats"} aria-expanded={!chatsFolded} onClick={toggleChats} className="focus-ring tactile-control absolute right-1 top-1.5 flex size-7 items-center justify-center rounded-md text-icon hover:bg-track">
                     {chatsFolded ? <ChevronRight className="size-4" strokeWidth={1.75} aria-hidden="true" /> : <ChevronDown className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                   </button>
                   <Chats activeId={threadId} onOpen={onOpenThread} onNew={onNewChat} folded={chatsFolded} />

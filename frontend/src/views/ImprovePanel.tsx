@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BookOpen, Sparkles } from "lucide-react";
+import { BookOpen, Lightbulb } from "lucide-react";
 import { SectionTitle } from "@/parts";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -90,11 +90,11 @@ export function ImprovePanel() {
   const title = data.report.adopted ? "Ergon got better this week" : "Ergon this week";
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-2" data-testid="improve-panel">
-      <SectionTitle icon={Sparkles} title={title} />
+      <SectionTitle icon={Lightbulb} title={title} />
       <div className="min-w-0 rounded-xl border border-hairline bg-surface p-4">
-        <p className="whitespace-pre-line text-[15px] leading-[22px] text-ink">{tidy(data.report.text)}</p>
+        <p className="max-w-[65ch] whitespace-pre-line text-[15px] leading-[22px] text-ink">{tidy(data.report.text)}</p>
         {data.report.paused && <p className="mt-2 text-sm text-ink-2">Improvements are paused.</p>}
-        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-2">
+        <p className="mt-2 flex max-w-[65ch] flex-wrap items-center gap-2 text-sm text-ink-2">
           {data.report.auto_propose ? "Ergon looks for improvements by itself. It asks before changing its own wording, and lists what it changed in the shared library." : "Ergon is not looking for improvements by itself."}
           <Button size="sm" variant="outline" onClick={() => void setAutoPropose(!data.report.auto_propose).then(load)}>
             {data.report.auto_propose ? "Turn off" : "Turn on"}

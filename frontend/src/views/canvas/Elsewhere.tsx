@@ -6,7 +6,7 @@ import { kindOf } from "./kinds";
 const NAMES: Record<string, string> = { docx: "Word document", doc: "Word document", xlsx: "Excel workbook", xls: "Excel workbook", pdf: "PDF", pptx: "PowerPoint deck", ppt: "PowerPoint deck", dwg: "Drawing", zip: "Compressed folder", mp3: "Audio", mp4: "Video", mov: "Video" };
 
 /** A picture shown in the page. */
-export function Picture({ src, name }: { src: string; name: string }) {
+export function CanvasPicture({ src, name }: { src: string; name: string }) {
   const [broken, setBroken] = useState(false);
   if (broken) return <p className="rounded-lg bg-board px-4 py-3 text-sm text-ink-2">This picture cannot be shown here. Download it to open it.</p>;
   return (

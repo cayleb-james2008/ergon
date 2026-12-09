@@ -56,9 +56,42 @@
   h3,
   h4 {
     text-wrap: balance;
+    letter-spacing: -0.02em;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  a {
+    text-underline-offset: 0.18em;
   }
   #root {
     min-height: 100dvh;
+  }
+}
+
+/* Consistent focus ring for native buttons, links, and selects */
+.focus-ring:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Tactile press micro-interaction for custom native interactive controls */
+.tactile-control {
+  transition:
+    transform var(--dur-press) var(--ease-house),
+    background-color var(--dur-press) var(--ease-house),
+    border-color var(--dur-press) var(--ease-house),
+    color var(--dur-press) var(--ease-house);
+}
+.tactile-control:active {
+  transform: scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tactile-control {
+    transition: none;
+  }
+  .tactile-control:active {
+    transform: none;
   }
 }
 
@@ -144,8 +177,11 @@ dialog.ergon-native-dialog::backdrop {
   }
 }
 
-/* Vaul reduced-motion safety */
+/* Vaul & theme reduced-motion safety */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
   [data-vaul-drawer],
   [data-vaul-overlay] {
     animation-duration: 0.01ms !important;

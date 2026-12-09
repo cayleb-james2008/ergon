@@ -207,7 +207,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
       <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-8">
         <header>
           <h1 className="text-title font-medium text-ink">{title}</h1>
-          <p className="mt-1 text-sm text-ink-2" role="status">
+          <p className="mt-1 max-w-[65ch] text-sm text-ink-2" role="status">
             {failed ? "Can't reach the library right now." : intro}
           </p>
         </header>

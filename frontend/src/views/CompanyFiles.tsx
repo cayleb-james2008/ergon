@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { Calculator, ChartColumn, Check, ChevronRight, Database, FilePlus2, Folder, FolderInput, FolderOpen, IdCard, Image, Inbox, Lock, Mail, Receipt, Scale, ShoppingCart, Sparkles, Tag, Trash2, Truck, Undo2, Users, type LucideIcon } from "lucide-react";
+import { Bot, Calculator, ChartColumn, Check, ChevronRight, Database, FilePlus2, Folder, FolderInput, FolderOpen, IdCard, Image, Inbox, Lock, Mail, Receipt, Scale, ShoppingCart, Tag, Trash2, Truck, Undo2, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { PinButton } from "@/components/PinButton";
 import { Button } from "@/components/ui/button";
@@ -169,7 +169,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
           {groups.map((g) => (
             <details key={g.name} open className="group" data-testid="company-files-group">
               <summary className="flex cursor-pointer list-none items-center gap-1 rounded-lg [&::-webkit-details-marker]:hidden">
-                <ChevronRight className="size-4 shrink-0 text-icon transition-transform group-open:rotate-90 motion-reduce:transition-none" strokeWidth={1.75} aria-hidden="true" />
+                <ChevronRight className="size-4 shrink-0 text-icon transition-transform duration-(--dur-press) ease-(--ease-house) group-open:rotate-90 motion-reduce:transition-none" strokeWidth={1.75} aria-hidden="true" />
                 <SectionTitle icon={g.name === NEW ? Inbox : (ICONS[g.name] ?? Folder)} title={g.name} count={g.files.length + g.tables.length} as="h3" />
               </summary>
               <ul className="mt-2.5 divide-y divide-hairline rounded-xl border border-hairline bg-surface">
@@ -190,7 +190,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
                                 </span>
                               )}
                             </span>
-                            <span className="whitespace-normal break-words text-sm text-ink-2 sm:truncate">
+                            <span className="whitespace-normal break-words text-sm tabular-nums text-ink-2 sm:truncate">
                               {f.path.includes("/") ? `${f.path.slice(0, f.path.lastIndexOf("/"))} · ` : ""}
                               {size(f.size)} · {new Date(f.mtime_ms).toLocaleDateString()}
                             </span>
@@ -212,7 +212,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
                         <Database className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
                         <span className="min-w-0 whitespace-normal break-words sm:truncate">{t.source}</span>
                       </span>
-                      <span className="whitespace-normal break-words text-sm text-ink-2 sm:truncate">
+                      <span className="whitespace-normal break-words text-sm tabular-nums text-ink-2 sm:truncate">
                         Table in the company database · {t.rows.toLocaleString()} {t.rows === 1 ? "row" : "rows"}
                         {t.imported_ms ? ` · ${new Date(t.imported_ms).toLocaleDateString()}` : ""}
                       </span>
@@ -233,7 +233,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
       {removed.length > 0 && !q && (
         <details className="group mt-2" data-testid="company-files-removed" onToggle={(e) => e.currentTarget.open && e.currentTarget.scrollIntoView({ block: "nearest", behavior: "smooth" })}>
           <summary className="flex cursor-pointer list-none items-center gap-1 rounded-lg [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="size-4 shrink-0 text-icon transition-transform group-open:rotate-90 motion-reduce:transition-none" strokeWidth={1.75} aria-hidden="true" />
+            <ChevronRight className="size-4 shrink-0 text-icon transition-transform duration-(--dur-press) ease-(--ease-house) group-open:rotate-90 motion-reduce:transition-none" strokeWidth={1.75} aria-hidden="true" />
             <SectionTitle icon={Undo2} title="Recently removed" count={removed.length} as="h3" />
           </summary>
           <ul className="mt-2.5 divide-y divide-hairline rounded-xl border border-hairline bg-surface">
@@ -241,7 +241,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
               <li key={`${f.path}:${f.removed_ms}`} className="flex items-center gap-2 py-2 pl-4 pr-2">
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="whitespace-normal break-words text-ui font-medium text-ink sm:truncate">{f.name}</span>
-                  <span className="text-sm text-ink-2">Removed {new Date(f.removed_ms).toLocaleDateString()} · kept for 30 days</span>
+                  <span className="text-sm tabular-nums text-ink-2">Removed {new Date(f.removed_ms).toLocaleDateString()} · kept for 30 days</span>
                 </span>
                 <Button variant="outline" size="sm" aria-label={`Put back ${f.name}`} onClick={() => void putBack(f.name, f.path, f.removed_ms)}>
                   <Undo2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -263,7 +263,7 @@ function MoveTo({ label, now, categories, onPick }: { label: string; now?: strin
     setOpen(false);
     onPick(c);
   };
-  const row = "flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-ui text-ink hover:bg-board focus-visible:bg-board focus-visible:outline-none";
+  const row = "tactile-control flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-ui text-ink hover:bg-board focus-visible:bg-board focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -272,7 +272,7 @@ function MoveTo({ label, now, categories, onPick }: { label: string; now?: strin
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content side="left" align="center" sideOffset={6} collisionPadding={8} className="z-50 max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto rounded-xl border border-hairline bg-surface p-1 shadow-lg"
+        <Popover.Content side="left" align="center" sideOffset={6} collisionPadding={8} className="z-50 max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto rounded-xl border border-hairline bg-surface p-1 shadow-lift"
           onKeyDown={(e) => {
             if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
             const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
@@ -292,7 +292,7 @@ function MoveTo({ label, now, categories, onPick }: { label: string; now?: strin
             );
           })}
           <button type="button" className={`${row} mt-1 border-t border-hairline`} onClick={() => pick("auto")}>
-            <Sparkles className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+            <Bot className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
             Let Ergon decide
           </button>
         </Popover.Content>

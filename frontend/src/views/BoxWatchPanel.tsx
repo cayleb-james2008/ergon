@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Activity, ChevronDown, ArchiveRestore, DatabaseBackup, EyeOff, HardDrive, KeyRound, Lock, MemoryStick, RefreshCw, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Activity, AlertTriangle, ArchiveRestore, CheckCircle2, ChevronDown, DatabaseBackup, EyeOff, HardDrive, KeyRound, Lock, MemoryStick, MinusCircle, RefreshCw, ShieldCheck, XCircle, type LucideIcon } from "lucide-react";
 import { confirmProviderNoTraining, confirmRecoverySaved, getBoxWatch, type BoxWatch, type WatchStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const DOT: Record<WatchStatus, string> = { ok: "bg-dot-green", warn: "bg-dot-amber", bad: "bg-dot-red", na: "bg-track" };
+const STATUS_ICON: Record<WatchStatus, { Icon: LucideIcon; tone: string }> = {
+  ok: { Icon: CheckCircle2, tone: "text-pill-active-fg" },
+  warn: { Icon: AlertTriangle, tone: "text-pill-warn-fg" },
+  bad: { Icon: XCircle, tone: "text-destructive-foreground" },
+  na: { Icon: MinusCircle, tone: "text-ink-3" },
+};
 const WORD: Record<WatchStatus, string> = { ok: "All good", warn: "Needs a look", bad: "Needs attention", na: "Not covered" };
-const COVER = { covered: ["Covered", "bg-dot-green"], partly: ["Partly", "bg-dot-amber"], not_covered: ["Not covered", "bg-track"] } as const;
+const COVER = {
+  covered: { label: "Covered", Icon: CheckCircle2, tone: "text-pill-active-fg" },
+  partly: { label: "Partly", Icon: AlertTriangle, tone: "text-pill-warn-fg" },
+  not_covered: { label: "Not covered", Icon: MinusCircle, tone: "text-ink-3" },
+} as const;
 const ICON: Record<string, LucideIcon> = { backup: DatabaseBackup, restore: ArchiveRestore, disk: HardDrive, memory: MemoryStick, update: RefreshCw, signins: KeyRound, cert: Lock, recovery: ShieldCheck, provider: EyeOff };
 const HEADLINE: Record<WatchStatus, string> = {
   ok: "The box is healthy",
@@ -64,7 +73,7 @@ export function BoxWatchPanel() {
         <div className="flex items-center gap-2">
           <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
             {expanded ? "Hide details" : "See details"}
-            <ChevronDown aria-hidden className={cn("size-4 transition-transform", expanded && "rotate-180")} strokeWidth={1.75} />
+            <ChevronDown aria-hidden className={cn("size-4 transition-transform duration-(--dur-press) ease-(--ease-house) motion-reduce:transition-none", expanded && "rotate-180")} strokeWidth={1.75} />
           </Button>
           <Button size="sm" variant="outline" loading={busy} onClick={() => void load()}>Check now</Button>
         </div>
@@ -75,12 +84,13 @@ export function BoxWatchPanel() {
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {seen.map((c) => {
           const Icon = ICON[c.id] ?? Activity;
+          const StatusIcon = STATUS_ICON[c.status].Icon;
           return (
           <li key={c.id} data-check={c.id} data-status={c.status} className="flex min-w-0 flex-col gap-1 rounded-xl border border-hairline bg-surface p-4">
             <div className="flex items-center justify-between gap-2 text-sm text-ink-2">
               <span className="flex min-w-0 items-center gap-2"><Icon className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />{c.title}</span>
-              <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden className={cn("size-2 rounded-full", DOT[c.status])} />
+              <span className="inline-flex shrink-0 items-center gap-1.5">
+                <StatusIcon aria-hidden="true" className={cn("size-3.5 shrink-0", STATUS_ICON[c.status].tone)} strokeWidth={1.75} />
                 {WORD[c.status]}
               </span>
             </div>
@@ -107,16 +117,20 @@ export function BoxWatchPanel() {
           <p className="text-sm text-ink-2">Area by area. Nothing is marked covered unless it really is.</p>
         </div>
         <ul className="flex flex-col divide-y divide-hairline">
-          {watch.it_desk.map((r) => (
-            <li key={r.area} data-area={r.area} data-cover={r.status} className="flex flex-wrap items-start gap-x-4 gap-y-1 py-2 text-sm">
-              <span className="w-56 shrink-0 font-medium text-ink">{r.area}</span>
-              <span className="inline-flex w-28 shrink-0 items-center gap-1.5 text-sm text-ink-2">
-                <span aria-hidden className={cn("size-2 rounded-full", COVER[r.status][1])} />
-                {COVER[r.status][0]}
-              </span>
-              <span className="min-w-0 flex-1 text-ink-2">{r.detail}</span>
-            </li>
-          ))}
+          {watch.it_desk.map((r) => {
+            const cover = COVER[r.status];
+            const CoverIcon = cover.Icon;
+            return (
+              <li key={r.area} data-area={r.area} data-cover={r.status} className="flex flex-wrap items-start gap-x-4 gap-y-1 py-2 text-sm">
+                <span className="w-56 shrink-0 font-medium text-ink">{r.area}</span>
+                <span className="inline-flex w-28 shrink-0 items-center gap-1.5 text-sm text-ink-2">
+                  <CoverIcon aria-hidden="true" className={cn("size-3.5 shrink-0", cover.tone)} strokeWidth={1.75} />
+                  {cover.label}
+                </span>
+                <span className="min-w-0 flex-1 text-ink-2">{r.detail}</span>
+              </li>
+            );
+          })}
         </ul>
       </div>
 

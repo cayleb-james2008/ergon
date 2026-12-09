@@ -35,7 +35,7 @@ export function AgentMenu({ at, identity, onSave, onClose }: { at: { x: number; 
         <div className="grid grid-cols-5 gap-1">
           {Object.keys(AGENT_ICONS).map((k) => (
             <button key={k} type="button" aria-label={k} aria-pressed={identity.icon === k} onClick={() => { void onSave({ icon: k }); onClose(); }}
-              className={cn("flex size-10 items-center justify-center rounded-lg text-icon hover:bg-board", identity.icon === k && "bg-board text-ink")}>
+              className={cn("focus-ring tactile-control flex size-10 items-center justify-center rounded-lg text-icon hover:bg-board", identity.icon === k && "bg-board text-ink")}>
               <AgentIcon name={k} className="size-5" />
             </button>
           ))}
@@ -46,7 +46,7 @@ export function AgentMenu({ at, identity, onSave, onClose }: { at: { x: number; 
         <div className="flex justify-between">
           {TONES.map(([id, text]) => (
             <button key={id} type="button" aria-pressed={identity.tone === id} onClick={() => { void onSave({ tone: id }); onClose(); }}
-              className={cn("h-8 rounded-lg px-1.5 text-sm text-ink-2 hover:bg-board", identity.tone === id && "bg-board font-medium text-ink")}>{text}</button>
+              className={cn("focus-ring tactile-control h-8 rounded-lg px-1.5 text-sm text-ink-2 hover:bg-board", identity.tone === id && "bg-board font-medium text-ink")}>{text}</button>
           ))}
         </div>
       </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Mic, MicOff, Phone, PhoneOff, X } from "lucide-react";
+import { AudioLines, Download, LoaderCircle, Mic, MicOff, Phone, PhoneOff, Volume2, X } from "lucide-react";
 import { Drawer, VaulBottomDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -284,10 +284,15 @@ export function VoiceCall({
           data-voice-call-active="1"
           className="inline-flex h-8 items-center gap-1 rounded-full border border-hairline bg-board pl-2.5 pr-1"
         >
-          <span
-            aria-hidden="true"
-            className={`size-2 rounded-full ${phase === "muted" ? "bg-ink-3" : "bg-success"} ${phase === "listening" ? "animate-pulse" : ""}`}
-          />
+          {phase === "muted" ? (
+            <MicOff className="size-3.5 shrink-0 text-ink-3" strokeWidth={1.75} aria-hidden="true" />
+          ) : phase === "speaking" ? (
+            <Volume2 className="size-3.5 shrink-0 text-success-foreground" strokeWidth={1.75} aria-hidden="true" />
+          ) : phase === "thinking" || phase === "checking" ? (
+            <LoaderCircle className="size-3.5 shrink-0 animate-spin text-blue motion-reduce:animate-none" strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <AudioLines className="size-3.5 shrink-0 text-success-foreground" strokeWidth={1.75} aria-hidden="true" />
+          )}
           <PhasePill phase={PHASE_LABEL[phase]} tone={phase === "muted" ? "warn" : phase === "thinking" || phase === "checking" ? "info" : "active"} />
           <Button variant="ghost" size="icon-sm" aria-label={muted ? "Unmute" : "Mute"} onClick={toggleMute}>
             {muted ? <MicOff className="size-4" strokeWidth={1.5} /> : <Mic className="size-4" strokeWidth={1.5} />}
@@ -372,7 +377,7 @@ export function VoiceCall({
                   aria-valuenow={pct}
                   className="h-2 flex-1 overflow-hidden rounded-full bg-track"
                 >
-                  <div className="h-full rounded-full bg-blue transition-[width] duration-500" style={{ width: `${Math.min(100, Math.max(2, pct))}%` }} />
+                  <div className="h-full rounded-full bg-blue transition-[width] duration-(--dur-sheet) ease-(--ease-house) motion-reduce:transition-none" style={{ width: `${Math.min(100, Math.max(2, pct))}%` }} />
                 </div>
                 <span className="w-10 text-right text-sm tabular-nums text-ink-2">{pct}%</span>
               </div>

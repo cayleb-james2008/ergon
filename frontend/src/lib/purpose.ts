@@ -1,6 +1,6 @@
-import { BarChart3, Bot, Globe, LayoutGrid, Mail, Receipt, Sparkles, Users, Wrench, type LucideIcon } from "lucide-react";
+import { BarChart3, BookOpen, Bot, Globe, LayoutGrid, Mail, Receipt, Users, Wrench, type LucideIcon } from "lucide-react";
 
-const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench, subagent: Bot };
+const ICONS: Record<string, LucideIcon> = { app: Globe, skill: BookOpen, tool: Wrench, subagent: Bot };
 
 // What an item is for, read from its words, so the library scans by colour and shape instead of by reading.
 const PURPOSES: { re: RegExp; Icon: LucideIcon; tone: string }[] = [
@@ -13,4 +13,4 @@ const PURPOSES: { re: RegExp; Icon: LucideIcon; tone: string }[] = [
 ];
 const KIND_TONE: Record<string, string> = { app: "bg-tag-neutral-bg text-tag-neutral-fg", skill: "bg-tag-dev-bg text-tag-dev-fg", tool: "bg-tag-ops-bg text-tag-ops-fg", subagent: "bg-tag-design-bg text-tag-design-fg" };
 export const purposeOf = (i: { kind: string; name: string; description: string }) =>
-  PURPOSES.find((p) => p.re.test(`${i.name} ${i.description}`)) ?? { Icon: ICONS[i.kind] ?? Sparkles, tone: KIND_TONE[i.kind] ?? KIND_TONE.tool! };
+  PURPOSES.find((p) => p.re.test(`${i.name} ${i.description}`)) ?? { Icon: ICONS[i.kind] ?? BookOpen, tone: KIND_TONE[i.kind] ?? KIND_TONE.tool! };

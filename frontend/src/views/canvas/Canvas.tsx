@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Download, Eye, FileText, FolderOpen, History, ListTree, Undo2, type LucideIcon } from "lucide-react";
+import { Download, Eye, FileText, FolderOpen, History, ListTree, LoaderCircle, Radio, Undo2, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PopItem, PopMenu } from "@/components/PopMenu";
 import { Empty, initialsOf, PersonAvatar, TONES } from "@/parts";
@@ -7,7 +7,7 @@ import { ago, said, type SpaceChange, type SpaceMember, type SpaceState } from "
 import { cn } from "@/lib/utils";
 import { CodeLines } from "./CodeLines";
 import { DocPage } from "./DocPage";
-import { Elsewhere, Picture } from "./Elsewhere";
+import { CanvasPicture, Elsewhere } from "./Elsewhere";
 import { SheetGrid } from "./SheetGrid";
 import { headingsOf, kb, kindOf, showable } from "./kinds";
 
@@ -129,7 +129,7 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
     if (kind === "picture") {
       const old = compare && side === "before";
       const src = version || old ? `${url}&view=1&change=${(compare ?? version)!.id}${old ? "&side=before" : ""}` : `${url}&view=1&v=${stamp}`;
-      return <Picture src={src} name={focus} />;
+      return <CanvasPicture src={src} name={focus} />;
     }
     if (!words || shown === null) return <Elsewhere path={focus} size={kb(entry.size)} href={url} computer={space.computer?.name} />;
     if (shown === undefined) return <p className="text-sm text-ink-2" role="status">Opening…</p>;
@@ -155,12 +155,15 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
               <div className="flex items-center gap-2">
                 <h2 className="flex min-w-0 items-center gap-2 text-ui font-medium text-ink" title={focus}><FileText className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{focus}</span></h2>
                 {here.length > 0 && (
-                  <span className="flex shrink-0 -space-x-1.5">
-                    {here.map((m) => (
-                      <span key={m.person} className="relative motion-safe:animate-pulse" title={sentence(m)}>
-                        <PersonAvatar p={{ initials: m.person === space.you ? "ME" : initialsOf(m.name), name: m.name, tone: TONES[Math.max(0, members.indexOf(m)) % TONES.length] }} size={22} />
-                      </span>
-                    ))}
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <span className="flex shrink-0 -space-x-1.5">
+                      {here.map((m) => (
+                        <span key={m.person} className="relative rounded-full ring-2 ring-blue/40" title={sentence(m)}>
+                          <PersonAvatar p={{ initials: m.person === space.you ? "ME" : initialsOf(m.name), name: m.name, tone: TONES[Math.max(0, members.indexOf(m)) % TONES.length] }} size={22} />
+                        </span>
+                      ))}
+                    </span>
+                    <LoaderCircle className="size-3.5 shrink-0 animate-spin text-blue motion-reduce:animate-none" strokeWidth={1.75} aria-hidden="true" />
                   </span>
                 )}
               </div>
@@ -180,7 +183,7 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
               {compare && (
                 <div role="group" aria-label="Which picture" className="flex h-8 items-center rounded-lg border border-hairline p-0.5 text-sm">
                   {([["Before", "before"], ["After", "after"]] as const).map(([label, to]) => (
-                    <button key={to} type="button" aria-pressed={side === to} onClick={() => setSide(to)} className={cn("focus-ring h-full rounded-md px-2 text-ink-2 hover:text-ink", side === to && "bg-board font-medium text-ink")}>{label}</button>
+                    <button key={to} type="button" aria-pressed={side === to} onClick={() => setSide(to)} className={cn("focus-ring tactile-control h-full rounded-md px-2 text-ink-2 hover:text-ink", side === to && "bg-board font-medium text-ink")}>{label}</button>
                   ))}
                 </div>
               )}
@@ -189,18 +192,18 @@ export function Canvas({ st, nameOf, pinned, setPinned, picked, back, open, hist
                   {(close) => outline.map((h) => <PopItem key={h.line} role="menuitem" title={h.title} checked={false} onSelect={() => { jump(h.title); close(); }} />)}
                 </Tool>
               )}
-              <button type="button" onClick={history} className="focus-ring flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-ink-2 hover:bg-board hover:text-ink"><History className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />History</button>
+              <button type="button" onClick={history} className="focus-ring tactile-control flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-ink-2 hover:bg-board hover:text-ink"><History className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />History</button>
               <button type="button" aria-pressed={following} title="Follow the agent from file to file, or stay on this one" onClick={() => { back(); setPinned(following ? focus : ""); }}
-                className={cn("focus-ring flex h-8 items-center gap-1.5 rounded-lg border border-hairline px-2.5 text-sm text-ink-2 hover:text-ink", following && "bg-board text-ink")}>
-                <span className={cn("size-2 rounded-full", following ? "bg-dot-green" : "bg-track")} aria-hidden="true" />Follow the work
+                className={cn("focus-ring tactile-control flex h-8 items-center gap-1.5 rounded-lg border border-hairline px-2.5 text-sm text-ink-2 hover:text-ink", following && "bg-board text-ink")}>
+                <Radio className={cn("size-3.5 shrink-0", following ? "text-blue" : "text-icon")} strokeWidth={1.75} aria-hidden="true" />Follow the work
               </button>
-              <a href={url} download={focus.split("/").pop()} aria-label="Download this file" title="Download this file" className="focus-ring flex size-8 shrink-0 items-center justify-center rounded-lg text-icon hover:bg-board hover:text-ink"><Download className="size-4" strokeWidth={1.75} aria-hidden="true" /></a>
+              <a href={url} download={focus.split("/").pop()} aria-label="Download this file" title="Download this file" className="focus-ring tactile-control flex size-8 shrink-0 items-center justify-center rounded-lg text-icon hover:bg-board hover:text-ink"><Download className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" /></a>
             </div>
           </div>
           {version && (
             <p role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 bg-board px-5 py-2 text-sm text-ink">
               <span>You are looking at the change {by(version)} made {ago(version.ts)}.</span>
-              <button type="button" onClick={back} className="focus-ring rounded-sm font-medium underline underline-offset-2">Back to now</button>
+              <button type="button" onClick={back} className="focus-ring tactile-control rounded-sm font-medium underline underline-offset-2">Back to now</button>
               {version.op !== "revert" && !version.undone_by && version.kept !== false && undo.may(version) && (
                 <Button variant="outline" size="xs" disabled={!!undo.off} title={undo.off} onClick={() => undo.run(version)} aria-label={`Put back ${version.path}`}><Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />Put back</Button>
               )}

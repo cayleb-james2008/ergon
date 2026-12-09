@@ -181,7 +181,7 @@ function ConnectMail({ agentName }: { agentName: string }) {
       <Mail className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
       <div className="min-w-0 flex-1 basis-56">
         <h2 className="text-ui font-medium text-ink">Connect your mail and calendar</h2>
-        <p className="mt-0.5 text-sm text-ink-2">Sign in once with your work account so {agentName} can help with them. Nothing is sent without your yes.</p>
+        <p className="mt-0.5 max-w-[65ch] text-sm text-ink-2">Sign in once with your work account so {agentName} can help with them. Nothing is sent without your yes.</p>
       </div>
       {providers.map((p) => (
         <Button key={p} loading={busy} onClick={() => void go(p)}>Sign in with {ACCOUNT[p]}</Button>
@@ -297,7 +297,7 @@ export function Today({
               {greeting}
               {personName === "You" ? "" : `, ${personName.split(" ")[0]}`}
             </h1>
-            <p className="mt-1 text-sm text-ink-2" role="status">
+            <p className="mt-1 max-w-[65ch] text-sm text-ink-2" role="status">
               {failed
                 ? "Can't reach Ergon right now. Trying again."
                 : !brief

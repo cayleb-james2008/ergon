@@ -12,8 +12,8 @@ export function HelperAvatar({ name, role, size = 30, working }: { name: string;
       aria-hidden="true"
     >
       {String(name || "?").slice(0, 2).toUpperCase()}
-      <span className="absolute -bottom-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full border border-hairline bg-surface text-icon">
-        <Icon className="size-2.5" strokeWidth={1.75} />
+      <span className="absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full border border-hairline bg-surface text-icon">
+        <Icon className="size-2.5 shrink-0" strokeWidth={1.75} />
       </span>
     </span>
   );

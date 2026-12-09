@@ -446,6 +446,7 @@
   }
   ::selection {
     background: var(--blue-soft);
+    background: color-mix(in srgb, var(--blue) 16%, transparent);
     color: var(--ink);
   }
   input, textarea, [contenteditable] {

@@ -142,7 +142,7 @@ function AddDevice({ user, network }: { user: AuthUserRecord; network: string | 
 }
 
 /** One "Manage" button that opens a short list of actions; closes after a pick, on Escape or on a click elsewhere. */
-function Manage({ name, children }: { name: string; children: ReactNode }) {
+function Manage({ name, children }: { name: string; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -160,8 +160,8 @@ function Manage({ name, children }: { name: string; children: ReactNode }) {
         Manage
       </Button>
       {open && (
-        <div onClick={() => setOpen(false)} className="absolute right-0 z-20 mt-1 flex min-w-44 flex-col rounded-lg border border-hairline bg-surface p-1 shadow-lg [&>button]:justify-start [&>button]:border-transparent">
-          {children}
+        <div role="menu" aria-label={`Actions for ${name}`} className="absolute right-0 z-20 mt-1 flex min-w-44 flex-col rounded-lg border border-hairline bg-surface p-1 shadow-lift [&>button]:justify-start [&>button]:border-transparent">
+          {children(() => setOpen(false))}
         </div>
       )}
     </div>
@@ -353,7 +353,7 @@ export function PeoplePanel() {
     <div className="mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-8" data-testid="people-page">
       <header>
         <h1 id="people-heading" className="text-title font-medium text-ink">People</h1>
-        <p className="mt-1 text-sm text-ink-2">
+        <p className="mt-1 max-w-[65ch] text-sm text-ink-2">
           Everyone who can sign in to Ergon. Setting someone up or seeing them out shows you a checklist first. AI keys are stored encrypted and never shown again.
         </p>
       </header>
@@ -392,20 +392,24 @@ export function PeoplePanel() {
                         )
                       )}
                       <Manage name={u.display_name}>
-                        {!u.disabled && (
-                          <Button variant="ghost" size="sm" aria-label={`Add a device for ${u.display_name}`} onClick={() => setDeviceFor(deviceFor === u.id ? null : u.id)}>Add a device</Button>
-                        )}
-                        {!u.disabled && (
-                          <Button variant="ghost" size="sm" onClick={() => { setKeyFor(keyFor === u.id ? null : u.id); setKeyDraft(""); }}>AI key</Button>
-                        )}
-                        {!u.disabled && u.role !== "admin" && (!u.has_password || !u.last_login_ms) && (
-                          <Button variant="ghost" size="sm" aria-label={`New sign-in link for ${u.display_name}`} onClick={() => void newLink(u)}>New sign-in link</Button>
-                        )}
-                        <Button variant="ghost" size="sm" aria-label={`Set a new password for ${u.display_name}`} onClick={() => void resetPassword(u)}>New password</Button>
-                        {u.role !== "admin" && !u.disabled && (
+                        {(close) => (
                           <>
-                            <Button variant="ghost" size="sm" aria-label={`Turn off the account for ${u.display_name}`} onClick={() => void toggleDisabled(u)}>Turn off</Button>
-                            <Button variant="ghost" size="sm" onClick={() => { setLeaving(leaving === u.id ? null : u.id); setSuccessor(""); }}>Leaving</Button>
+                            {!u.disabled && (
+                              <Button variant="ghost" size="sm" aria-label={`Add a device for ${u.display_name}`} onClick={() => { setDeviceFor(deviceFor === u.id ? null : u.id); close(); }}>Add a device</Button>
+                            )}
+                            {!u.disabled && (
+                              <Button variant="ghost" size="sm" onClick={() => { setKeyFor(keyFor === u.id ? null : u.id); setKeyDraft(""); close(); }}>AI key</Button>
+                            )}
+                            {!u.disabled && u.role !== "admin" && (!u.has_password || !u.last_login_ms) && (
+                              <Button variant="ghost" size="sm" aria-label={`New sign-in link for ${u.display_name}`} onClick={() => { close(); void newLink(u); }}>New sign-in link</Button>
+                            )}
+                            <Button variant="ghost" size="sm" aria-label={`Set a new password for ${u.display_name}`} onClick={() => { close(); void resetPassword(u); }}>New password</Button>
+                            {u.role !== "admin" && !u.disabled && (
+                              <>
+                                <Button variant="ghost" size="sm" aria-label={`Turn off the account for ${u.display_name}`} onClick={() => { close(); void toggleDisabled(u); }}>Turn off</Button>
+                                <Button variant="ghost" size="sm" onClick={() => { setLeaving(leaving === u.id ? null : u.id); setSuccessor(""); close(); }}>Leaving</Button>
+                              </>
+                            )}
                           </>
                         )}
                       </Manage>
