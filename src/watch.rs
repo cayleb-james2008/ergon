@@ -485,7 +485,7 @@ pub fn collect(i: &Inputs, now: u64) -> Value {
     ];
     checks.extend(not_covered());
     let worst = ["bad", "warn"].into_iter().find(|w| checks.iter().any(|c| c["status"] == *w)).unwrap_or("ok");
-    let live = crate::it_duties::coverage(&i.data_dir, now);
+    let live: Vec<_> = crate::it_duties::coverage(&i.data_dir, now).into_iter().chain(crate::update_rings::coverage(&i.data_dir)).collect();
     let it_desk: Vec<Value> = IT_DESK
         .iter()
         .map(|(area, status, detail)| match live.iter().find(|(a, _, _)| a == area) {

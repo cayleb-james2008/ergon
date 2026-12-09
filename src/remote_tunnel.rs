@@ -1765,6 +1765,10 @@ pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
                             crate::pc_inventory::on_patch_report(&root_data_dir, &node.id, &msg["params"]);
                             json!({ "jsonrpc": "2.0", "id": rpc_id, "result": { "ok": true } })
                         }
+                        "update.report" => {
+                            crate::update_rings::on_report(&root_data_dir, &node, &msg["params"]);
+                            json!({ "jsonrpc": "2.0", "id": rpc_id, "result": { "ok": true } })
+                        }
                         "audit.append" => {
                             let p = &msg["params"];
                             let _ = desktop_control::record_audit_entry(
@@ -2126,6 +2130,7 @@ pub fn handle_node_rpc_request(
             crate::support_tickets::apply_hub_ticket_sync(data_dir, params, None)
                 .map(|t| json!({ "ok": true, "ticket": t.to_json() }))
         }
+        "update.install" => crate::update_rings::node_install(data_dir, params),
         other => Err(format!("unsupported node RPC method '{other}'")),
     };
 
@@ -2302,7 +2307,9 @@ pub fn connect_and_serve_node_once(
     let sim_state = Arc::new(Mutex::new(desktop_driver::sim::VirtualDesktop::default()));
     let (out_tx, out_rx) = mpsc::channel::<Value>();
     // This PC tells the box what is on it now, and again every few hours, until the connection ends.
-    let _reporting = crate::pc_inventory::spawn_reporter(stop_flag.clone(), out_tx.clone());
+    let _inv_reporting = crate::pc_inventory::spawn_reporter(stop_flag.clone(), out_tx.clone());
+    // This PC tells the box how its Ergon is doing (version, a newer one, put back) until the connection ends.
+    let _update_reporting = crate::update_rings::spawn_reporter(data_dir.to_path_buf(), stop_flag.clone(), out_tx.clone());
     let mut last_hb_sent = std::time::Instant::now();
 
     while !stop_flag.load(Ordering::Acquire) {

@@ -1252,6 +1252,16 @@ pub fn query_company_db_for_person(
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "prices", "total": total, "limit": limit, "rows": rows, "rules": book["rules"], "note": "Dollar amounts. Quote from these; if an item is missing, say so and ask." }))
         }
+        // Which PCs run which Ergon version and why the others wait: administrators only.
+        "pc_updates" => {
+            if !role.is_admin() {
+                return Err((403, "forbidden: only an administrator can see the PCs' updates".to_string()));
+            }
+            let admins: std::collections::HashSet<&str> = people.people.iter().filter(|p| p.role == "admin").map(|p| p.id.as_str()).collect();
+            let rows = crate::update_rings::rows(root_data_dir, crate::records::now_millis(), &|id| admins.contains(id));
+            let (total, rows) = filter_and_cap(rows, q, limit);
+            Ok(json!({ "table": "pc_updates", "total": total, "limit": limit, "rows": rows }))
+        }
         "summary" => {
             let allowed_clients =
                 allowed_client_ids_for_memory_for_person(root_data_dir, principal_person_id, role_name);
@@ -1306,7 +1316,7 @@ pub fn query_company_db_for_person(
         _ => Err((
             400,
             format!(
-                "unknown table '{table}': expected people, roles, org, clients, work, receipts, tools, outcomes, memory, workflows, mail, apps, imports, imported, pcs, or summary"
+                "unknown table '{table}': expected people, roles, org, clients, work, receipts, tools, outcomes, memory, workflows, mail, apps, imports, imported, pcs, pc_updates, or summary"
             ),
         )),
     }

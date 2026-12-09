@@ -753,6 +753,8 @@ fn run_pair_desktop_cli(opts: &CliOpts) -> i32 {
 
 #[cold]
 fn run_node_agent_cli(opts: &CliOpts) -> i32 {
+    // Taken now: once an update has replaced this file, the system no longer names it.
+    let exe = std::env::current_exe().ok();
     let data_dir = resolve_cli_data_dir(opts);
     let existing_hub = ergon_rs::remote_tunnel::NodeIdentity::load(&data_dir).map(|i| i.hub_url);
     let hub_url = opts
@@ -849,7 +851,11 @@ fn run_node_agent_cli(opts: &CliOpts) -> i32 {
                     serde_json::json!({"ok": true, "hub": hub, "name": workstation_name})
                 );
             }
-            0
+            // This PC's Ergon has moved on to a newer version: start over as that one.
+            match exe.filter(|_| ergon_rs::update_rings::restart_wanted()) {
+                Some(exe) => ergon_rs::update::restart_node_agent(&exe, &std::env::args().skip(1).collect::<Vec<_>>()),
+                None => 0,
+            }
         }
         Err(e) => {
             if opts.json_output {

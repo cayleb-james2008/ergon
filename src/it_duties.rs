@@ -150,6 +150,7 @@ pub(crate) fn raise_finding(dir: &std::path::Path, title: &str, summary: &str, l
 pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
     let mut ran = Vec::new();
     crate::pc_inventory::duty(ctx, now, &mut notify);
+    crate::update_rings::duty(ctx, now, &mut notify);
     let last = state(ctx.root)["duties"]["access_review"]["last_run_ms"].as_u64().unwrap_or(0);
     if !ctx.auth.has_users() || now.saturating_sub(last) < ACCESS_REVIEW_EVERY {
         return ran;

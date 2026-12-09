@@ -563,6 +563,7 @@ impl Updater {
             "error": s.error,
             "staged": s.applied,
             "undone": read_record(&self.cfg.exe).undone,
+            "on_trial": read_record(&self.cfg.exe).trial.is_some(),
             "checking": s.checking.map(|(done, of)| json!({"done": done, "of": of})),
             "held": self.held_line(&s),
             "tried": s.tried,
@@ -593,6 +594,7 @@ impl Updater {
             "error": s.error,
             "staged": s.applied,
             "undone": read_record(&self.cfg.exe).undone,
+            "on_trial": read_record(&self.cfg.exe).trial.is_some(),
             "is_admin": is_admin,
             "can_manage": is_admin,
             "gated": gated,
@@ -937,6 +939,16 @@ fn cleanup_leftovers(exe: &Path) {
     let _ = std::fs::remove_file(exe.with_extension("old"));
     let _ = std::fs::remove_file(beside(exe, "new"));
     let _ = std::fs::remove_file(beside(exe, "prev.new"));
+}
+
+/// The node agent starts over so that it runs the build now on disk: in place on Unix. On Windows it ends with
+/// a failure, which the scheduled task that runs it answers by starting it again within a minute.
+pub fn restart_node_agent(exe: &Path, args: &[String]) -> i32 {
+    #[cfg(unix)]
+    let _ = relaunch(exe, args);
+    #[cfg(not(unix))]
+    let _ = (exe, args);
+    1
 }
 
 #[cfg(unix)]
