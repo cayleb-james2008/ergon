@@ -105,7 +105,7 @@ fn wake_all(dir: &Path) {
 
 /// Decisions a person may answer straight from the lock screen: a plain yes or no, where the question says it all.
 /// A question the agent asked in its own words ("checkpoint") counts too, but only when the alert shows all of it.
-const ANSWERABLE: &[&str] = &["question", "checkpoint", "tool_offer", "connector_delivery", "plugin_action", "cli_adapter", "mcp_tool_call", "pc_work", "memory_note", "repeat_task", "install_app"];
+const ANSWERABLE: &[&str] = &["question", "checkpoint", "tool_offer", "chain_offer", "connector_delivery", "plugin_action", "cli_adapter", "mcp_tool_call", "pc_work", "memory_note", "repeat_task", "install_app"];
 /// How much of a question the alert shows. A Yes is only offered on what the person can read in full.
 const SHOWN: usize = 240;
 

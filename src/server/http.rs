@@ -1878,7 +1878,11 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
         };
     }
 
-    if path == "/api/company/handoffs" || path.starts_with("/api/company/handoffs/") {
+    if path == "/api/company/handoffs"
+        || path.starts_with("/api/company/handoffs/")
+        || path == "/api/company/pipelines"
+        || path.starts_with("/api/company/pipelines/")
+    {
         return if method == "GET" {
             if p.has_scope("read") || p.has_scope("company_db") {
                 Ok(())

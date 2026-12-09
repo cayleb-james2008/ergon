@@ -47,6 +47,9 @@ pub(super) const SUBPIPELINE_STACK_KEY: &str = "__ergon_subpipeline_stack";
 pub(super) const ROUTINE_TRIGGER_KEY: &str = "__ergon_routine_trigger";
 pub(super) const ITEM_INPUT_KEY: &str = "__ergon_item";
 pub(super) const ITEM_INDEX_INPUT_KEY: &str = "__ergon_item_index";
+pub(super) const COMPANY_PIPELINE_ID_KEY: &str = "__ergon_company_pipeline_id";
+pub(super) const INITIATOR_PERSON_KEY: &str = "__ergon_initiator_person_id";
+pub(super) const PARTICIPANTS_KEY: &str = "__ergon_participants";
 
 pub(super) static PIPELINE_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) static CANCEL_GEN_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -78,6 +81,22 @@ pub(super) fn recovered_dirs() -> &'static Mutex<HashSet<PathBuf>> {
 
 pub fn pipeline_runs_path(person_data_dir: &Path) -> PathBuf {
     person_data_dir.join("pipeline_runs.json")
+}
+
+pub fn company_pipelines_dir(root_data_dir: &Path) -> PathBuf {
+    root_data_dir.join("company").join("pipelines")
+}
+
+pub fn company_pipelines_path(root_data_dir: &Path) -> PathBuf {
+    company_pipelines_dir(root_data_dir).join("pipelines.json")
+}
+
+pub fn company_pipeline_runs_path(root_data_dir: &Path) -> PathBuf {
+    company_pipelines_dir(root_data_dir).join("runs.json")
+}
+
+pub fn is_company_run_id(run_id: &str) -> bool {
+    run_id.starts_with("cprun-")
 }
 
 

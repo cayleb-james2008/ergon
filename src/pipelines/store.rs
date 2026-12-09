@@ -396,6 +396,9 @@ impl PipelineRun {
                         | ROUTINE_TRIGGER_KEY
                         | ITEM_INPUT_KEY
                         | ITEM_INDEX_INPUT_KEY
+                        | COMPANY_PIPELINE_ID_KEY
+                        | INITIATOR_PERSON_KEY
+                        | PARTICIPANTS_KEY
                 )
             })
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -455,6 +458,15 @@ impl PipelineRun {
         if let Some(stack) = self.inputs.get(SUBPIPELINE_STACK_KEY) {
             out["subpipeline_stack"] = json!(stack);
         }
+        if let Some(cp_id) = self.inputs.get(COMPANY_PIPELINE_ID_KEY) {
+            out["company_pipeline_id"] = json!(cp_id);
+        }
+        if let Some(init) = self.inputs.get(INITIATOR_PERSON_KEY) {
+            out["initiator_person_id"] = json!(init);
+        }
+        if let Some(parts) = self.inputs.get(PARTICIPANTS_KEY) {
+            out["participants"] = serde_json::from_str::<Value>(parts).unwrap_or_else(|_| json!([]));
+        }
         out
     }
 
@@ -473,6 +485,9 @@ impl PipelineRun {
                         | ROUTINE_TRIGGER_KEY
                         | ITEM_INPUT_KEY
                         | ITEM_INDEX_INPUT_KEY
+                        | COMPANY_PIPELINE_ID_KEY
+                        | INITIATOR_PERSON_KEY
+                        | PARTICIPANTS_KEY
                 ) {
                     continue;
                 }
@@ -522,6 +537,23 @@ impl PipelineRun {
             .filter(|s| !s.is_empty())
         {
             inputs.insert(SUBPIPELINE_STACK_KEY.to_string(), stack.to_string());
+        }
+        if let Some(cp_id) = v
+            .get("company_pipeline_id")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            inputs.insert(COMPANY_PIPELINE_ID_KEY.to_string(), cp_id.to_string());
+        }
+        if let Some(init) = v
+            .get("initiator_person_id")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            inputs.insert(INITIATOR_PERSON_KEY.to_string(), init.to_string());
+        }
+        if let Some(parts) = v.get("participants").filter(|p| p.is_array()) {
+            inputs.insert(PARTICIPANTS_KEY.to_string(), parts.to_string());
         }
         let steps: Vec<PipelineStepSpec> = v["steps"]
             .as_array()
@@ -833,5 +865,355 @@ pub fn force_recover_stale_runs(person_data_dir: &Path) -> usize {
         }
         changed
     })
+}
+
+// ---------------------------------------------------------------------------
+// Company-level Cross-Person Pipelines (`company/pipelines/`)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompanyPipeline {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub source: String, // "manual" | "noticed" | "workflow"
+    pub created_by: String,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    pub steps: Vec<PipelineStepSpec>,
+    pub owners: Vec<String>, // resolved person_ids
+}
+
+impl CompanyPipeline {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "source": self.source,
+            "created_by": self.created_by,
+            "created_ms": self.created_ms,
+            "updated_ms": self.updated_ms,
+            "steps": self.steps.iter().map(|s| s.to_json()).collect::<Vec<_>>(),
+            "owners": self.owners,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let id = v["id"].as_str()?.trim().to_string();
+        if id.is_empty() {
+            return None;
+        }
+        let steps: Vec<PipelineStepSpec> = v["steps"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| PipelineStepSpec::from_json(s, i).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let owners: Vec<String> = v["owners"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Self {
+            id,
+            name: v["name"].as_str().unwrap_or("Company Pipeline").to_string(),
+            description: v["description"].as_str().unwrap_or("").to_string(),
+            source: v["source"].as_str().unwrap_or("manual").to_string(),
+            created_by: v["created_by"].as_str().unwrap_or("").to_string(),
+            created_ms: v["created_ms"].as_u64().unwrap_or(0),
+            updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
+            steps,
+            owners,
+        })
+    }
+}
+
+pub fn with_company_pipelines_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(company_pipelines_path(root_data_dir));
+    f()
+}
+
+pub fn with_company_runs_lock<T>(root_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(company_pipeline_runs_path(root_data_dir));
+    f()
+}
+
+fn load_company_pipelines_unlocked(root_data_dir: &Path) -> Vec<CompanyPipeline> {
+    let path = company_pipelines_path(root_data_dir);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+        let _ = crate::backup_corrupt(&path);
+        return Vec::new();
+    };
+    v["pipelines"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(CompanyPipeline::from_json).collect())
+        .unwrap_or_default()
+}
+
+fn save_company_pipelines_unlocked(root_data_dir: &Path, items: &[CompanyPipeline]) -> Result<(), String> {
+    let path = company_pipelines_path(root_data_dir);
+    let payload = json!({
+        "pipelines": items.iter().map(CompanyPipeline::to_json).collect::<Vec<_>>()
+    });
+    let bytes = serde_json::to_vec_pretty(&payload).map_err(|e| format!("serialize company pipelines: {e}"))?;
+    atomic_write_bytes_with_mode(&path, &bytes, Some(0o600))
+        .map_err(|e| format!("save company pipelines: {e}"))
+}
+
+pub fn resolve_pipeline_owners(root_cfg: &Config, actor_id: &str, steps: &[PipelineStepSpec]) -> Vec<String> {
+    let mut owners = Vec::new();
+    for step in steps {
+        if let Some(spec) = step.owner() {
+            if let Ok(p) = crate::agent_handoff::resolve_target_for_pipeline(root_cfg, actor_id, &spec) {
+                if !owners.contains(&p.id) {
+                    owners.push(p.id);
+                }
+            }
+        }
+    }
+    owners
+}
+
+pub fn load_company_pipelines(root_data_dir: &Path) -> Vec<CompanyPipeline> {
+    with_company_pipelines_lock(root_data_dir, || load_company_pipelines_unlocked(root_data_dir))
+}
+
+pub fn get_company_pipeline(root_data_dir: &Path, id: &str) -> Option<CompanyPipeline> {
+    load_company_pipelines(root_data_dir)
+        .into_iter()
+        .find(|p| p.id == id)
+}
+
+pub fn save_company_pipeline(root_data_dir: &Path, pipeline: CompanyPipeline) -> Result<CompanyPipeline, String> {
+    with_company_pipelines_lock(root_data_dir, || {
+        let mut items = load_company_pipelines_unlocked(root_data_dir);
+        if let Some(pos) = items.iter().position(|p| p.id == pipeline.id) {
+            items[pos] = pipeline.clone();
+        } else {
+            items.push(pipeline.clone());
+        }
+        save_company_pipelines_unlocked(root_data_dir, &items)?;
+        Ok(pipeline)
+    })
+}
+
+pub fn delete_company_pipeline(root_data_dir: &Path, id: &str) -> Result<bool, String> {
+    with_company_pipelines_lock(root_data_dir, || {
+        let mut items = load_company_pipelines_unlocked(root_data_dir);
+        let before = items.len();
+        items.retain(|p| p.id != id);
+        if items.len() == before {
+            return Ok(false);
+        }
+        save_company_pipelines_unlocked(root_data_dir, &items)?;
+        Ok(true)
+    })
+}
+
+pub fn company_pipeline_visible_to(
+    root_cfg: &Config,
+    pipeline: &CompanyPipeline,
+    viewer_person_id: &str,
+    is_admin: bool,
+) -> bool {
+    if is_admin || pipeline.created_by == viewer_person_id || pipeline.owners.iter().any(|o| o == viewer_person_id) {
+        return true;
+    }
+    resolve_pipeline_owners(root_cfg, viewer_person_id, &pipeline.steps)
+        .iter()
+        .any(|id| id == viewer_person_id)
+}
+
+pub fn list_company_pipelines_for(
+    root_cfg: &Config,
+    viewer_person_id: &str,
+    is_admin: bool,
+) -> Vec<CompanyPipeline> {
+    load_company_pipelines(&root_cfg.data_dir)
+        .into_iter()
+        .filter(|p| company_pipeline_visible_to(root_cfg, p, viewer_person_id, is_admin))
+        .collect()
+}
+
+pub fn sanitize_run_for_company(root_data_dir: &Path, run: &mut PipelineRun) {
+    let scrub = |raw: &str| -> String {
+        let r1 = crate::tripwire::redact(raw);
+        let r2 = crate::connectors::redact_for_person(root_data_dir, &r1);
+        crate::redact_host_paths(&crate::logging::redact_secrets(&r2))
+    };
+    if let Some(ref err) = run.error {
+        run.error = Some(scrub(err));
+    }
+    for st in &mut run.step_states {
+        st.output = scrub(&st.output);
+        if let Some(ref err) = st.error {
+            st.error = Some(scrub(err));
+        }
+    }
+}
+
+fn load_company_runs_unlocked(root_data_dir: &Path) -> Vec<PipelineRun> {
+    let path = company_pipeline_runs_path(root_data_dir);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+        let _ = crate::backup_corrupt(&path);
+        return Vec::new();
+    };
+    v["runs"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(PipelineRun::from_json).collect())
+        .unwrap_or_default()
+}
+
+fn save_company_runs_unlocked(root_data_dir: &Path, runs: &[PipelineRun]) -> Result<(), String> {
+    let path = company_pipeline_runs_path(root_data_dir);
+    let start = runs.len().saturating_sub(MAX_STORED_RUNS);
+    let slice: Vec<Value> = runs[start..]
+        .iter()
+        .map(|r| {
+            let mut copy = r.clone();
+            sanitize_run_for_company(root_data_dir, &mut copy);
+            let mut obj = copy.to_json();
+            if copy.cancel_requested {
+                obj["cancel_requested"] = json!(true);
+            }
+            obj
+        })
+        .collect();
+    let body = json!({ "runs": slice }).to_string();
+    atomic_write_bytes_with_mode(&path, body.as_bytes(), Some(0o600))
+        .map_err(|e| format!("write company pipeline runs: {e}"))
+}
+
+pub fn load_company_runs(root_data_dir: &Path) -> Vec<PipelineRun> {
+    with_company_runs_lock(root_data_dir, || load_company_runs_unlocked(root_data_dir))
+}
+
+pub fn get_company_run(root_data_dir: &Path, run_id: &str) -> Option<PipelineRun> {
+    load_company_runs(root_data_dir)
+        .into_iter()
+        .find(|r| r.run_id == run_id)
+}
+
+pub fn save_company_run(root_data_dir: &Path, run: &PipelineRun) -> Result<(), String> {
+    with_company_runs_lock(root_data_dir, || {
+        let mut runs = load_company_runs_unlocked(root_data_dir);
+        if let Some(pos) = runs.iter().position(|r| r.run_id == run.run_id) {
+            runs[pos] = run.clone();
+        } else {
+            runs.push(run.clone());
+        }
+        save_company_runs_unlocked(root_data_dir, &runs)
+    })
+}
+
+pub(super) fn mutate_company_run<F, R>(root_data_dir: &Path, run_id: &str, f: F) -> Result<R, String>
+where
+    F: FnOnce(&mut PipelineRun) -> Result<R, String>,
+{
+    with_company_runs_lock(root_data_dir, || {
+        let mut runs = load_company_runs_unlocked(root_data_dir);
+        let Some(pos) = runs.iter().position(|r| r.run_id == run_id) else {
+            return Err("company pipeline run not found".to_string());
+        };
+        let out = f(&mut runs[pos])?;
+        save_company_runs_unlocked(root_data_dir, &runs)?;
+        Ok(out)
+    })
+}
+
+pub(super) fn mutate_company_run_http<F, R>(root_data_dir: &Path, run_id: &str, f: F) -> Result<R, (u16, String)>
+where
+    F: FnOnce(&mut PipelineRun) -> Result<R, (u16, String)>,
+{
+    with_company_runs_lock(root_data_dir, || {
+        let mut runs = load_company_runs_unlocked(root_data_dir);
+        let Some(pos) = runs.iter().position(|r| r.run_id == run_id) else {
+            return Err((404, "company pipeline run not found".to_string()));
+        };
+        let out = f(&mut runs[pos])?;
+        save_company_runs_unlocked(root_data_dir, &runs).map_err(|e| (500, e))?;
+        Ok(out)
+    })
+}
+
+pub fn find_company_run_by_checkpoint_id(root_data_dir: &Path, checkpoint_id: &str) -> Option<PipelineRun> {
+    with_company_runs_lock(root_data_dir, || {
+        load_company_runs_unlocked(root_data_dir)
+            .into_iter()
+            .rev()
+            .find(|r| {
+                (r.status == "paused_checkpoint" || r.status == "running")
+                    && (r
+                        .pending_checkpoints()
+                        .iter()
+                        .any(|cp| cp.checkpoint_id == checkpoint_id)
+                        || r.pending_checkpoint
+                            .as_ref()
+                            .is_some_and(|cp| cp.checkpoint_id == checkpoint_id))
+            })
+    })
+}
+
+pub fn company_run_visible_to(
+    root_cfg: &Config,
+    run: &PipelineRun,
+    viewer_person_id: &str,
+    is_admin: bool,
+) -> bool {
+    if is_admin {
+        return true;
+    }
+    if run.inputs.get(INITIATOR_PERSON_KEY).map(String::as_str) == Some(viewer_person_id) {
+        return true;
+    }
+    if let Some(parts) = run
+        .inputs
+        .get(PARTICIPANTS_KEY)
+        .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+    {
+        if parts.iter().any(|p| p == viewer_person_id) {
+            return true;
+        }
+    }
+    if run.step_states.iter().any(|st| {
+        st.metrics.get("owner_person_id").and_then(|v| v.as_str()) == Some(viewer_person_id)
+    }) {
+        return true;
+    }
+    resolve_pipeline_owners(root_cfg, viewer_person_id, &run.steps)
+        .iter()
+        .any(|id| id == viewer_person_id)
+}
+
+pub fn list_company_runs_for(
+    root_cfg: &Config,
+    viewer_person_id: &str,
+    is_admin: bool,
+    status_filter: Option<&str>,
+    limit: usize,
+) -> Vec<PipelineRun> {
+    let mut runs: Vec<PipelineRun> = load_company_runs(&root_cfg.data_dir)
+        .into_iter()
+        .filter(|r| company_run_visible_to(root_cfg, r, viewer_person_id, is_admin))
+        .collect();
+    if let Some(st) = status_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        runs.retain(|r| r.status == st);
+    }
+    runs.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms).then_with(|| b.created_ms.cmp(&a.created_ms)));
+    runs.truncate(limit.clamp(1, 200));
+    runs
 }
 

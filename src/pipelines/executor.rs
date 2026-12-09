@@ -66,6 +66,74 @@ pub(super) fn extract_step_metrics(cfg: &Config, files: &[String], output: &str)
     })
 }
 
+pub(super) fn load_run_by_id(env: &PipelineExecEnv, run_id: &str) -> Option<PipelineRun> {
+    if is_company_run_id(run_id) {
+        get_company_run(&env.ctx.root_data_dir, run_id)
+    } else {
+        get_run(&env.cfg.data_dir, run_id)
+    }
+}
+
+pub(super) fn mutate_run_by_id<F, R>(env: &PipelineExecEnv, run_id: &str, f: F) -> Result<R, String>
+where
+    F: FnOnce(&mut PipelineRun) -> Result<R, String>,
+{
+    if is_company_run_id(run_id) {
+        mutate_company_run(&env.ctx.root_data_dir, run_id, f)
+    } else {
+        mutate_run(&env.cfg.data_dir, run_id, f)
+    }
+}
+
+pub(super) fn mutate_run_http_by_id<F, R>(env: &PipelineExecEnv, run_id: &str, f: F) -> Result<R, (u16, String)>
+where
+    F: FnOnce(&mut PipelineRun) -> Result<R, (u16, String)>,
+{
+    if is_company_run_id(run_id) {
+        mutate_company_run_http(&env.ctx.root_data_dir, run_id, f)
+    } else {
+        mutate_run_http(&env.cfg.data_dir, run_id, f)
+    }
+}
+
+pub(super) fn is_run_cancelled_by_id(env: &PipelineExecEnv, run_id: &str, flag: &AtomicBool) -> bool {
+    if flag.load(Ordering::SeqCst) {
+        return true;
+    }
+    load_run_by_id(env, run_id)
+        .map(|r| r.cancel_requested || r.status == "cancelled")
+        .unwrap_or(false)
+}
+
+fn step_owner_cfg_and_id(env: &PipelineExecEnv, run: &PipelineRun, step_idx: usize) -> (Config, String) {
+    let root_cfg = crate::agent_handoff::root_config_for(&env.ctx.root_data_dir, &env.cfg);
+    if let Some(pid) = run
+        .step_states
+        .get(step_idx)
+        .and_then(|st| st.metrics.get("owner_person_id"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        let person = crate::PeopleState::load(&root_cfg)
+            .people
+            .into_iter()
+            .find(|p| p.id == pid)
+            .unwrap_or(crate::Person {
+                id: pid.to_string(),
+                name: pid.to_string(),
+                role: String::new(),
+            });
+        return (crate::agent_handoff::recipient_config_for(&root_cfg, &person), person.id);
+    }
+    if let Some(owner_spec) = run.steps.get(step_idx).and_then(|s| s.owner()) {
+        let resolved = resolve_template_str(&owner_spec, run);
+        if let Ok(person) = crate::agent_handoff::resolve_target_for_pipeline(&root_cfg, &env.ctx.person_id, &resolved) {
+            return (crate::agent_handoff::recipient_config_for(&root_cfg, &person), person.id);
+        }
+    }
+    (env.cfg.clone(), env.ctx.person_id.clone())
+}
+
 #[derive(Clone)]
 pub struct PipelineExecEnv {
     pub cfg: Config,
@@ -355,8 +423,27 @@ pub(super) fn park_pipeline_checkpoint_inner(
         .filter(|p| sandbox_path(&env.cfg.workspace_dir, p).is_ok())
         .cloned()
         .collect();
-    let run_snapshot = get_run(&env.cfg.data_dir, run_id)
+    let run_snapshot = load_run_by_id(env, run_id)
         .ok_or_else(|| "pipeline run not found".to_string())?;
+    let (owner_cfg, owner_person_id) = step_owner_cfg_and_id(env, &run_snapshot, step_idx);
+    let safe_inspect = if safe_inspect.is_empty() && !cp_spec.inspect_files.is_empty() {
+        cp_spec
+            .inspect_files
+            .iter()
+            .filter(|p| sandbox_path(&owner_cfg.workspace_dir, p).is_ok())
+            .cloned()
+            .collect()
+    } else {
+        safe_inspect
+    };
+    let owner_thread_id = run_snapshot
+        .step_states
+        .get(step_idx)
+        .and_then(|st| st.metrics.get("owner_thread_id"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&run_snapshot.thread_id)
+        .to_string();
     let step_id = run_snapshot
         .steps
         .get(step_idx)
@@ -366,21 +453,39 @@ pub(super) fn park_pipeline_checkpoint_inner(
     let decision_id = match existing_decision_id {
         Some(did) if !did.is_empty() => did,
         _ => records::add_decision_with(
-            &env.cfg.data_dir,
+            &owner_cfg.data_dir,
             "checkpoint",
             &cp_spec.prompt,
             safe_inspect.first().map(String::as_str),
-            &run_snapshot.thread_id,
+            &owner_thread_id,
             json!({
                 "pipeline_run_id": run_id,
                 "step_index": step_idx,
                 "step_id": step_id,
+                "owner_person_id": owner_person_id,
                 "input_mode": cp_spec.input_mode,
                 "choices": cp_spec.choices,
                 "inspect_files": safe_inspect,
             }),
         ),
     };
+
+    if let Some(hid) = run_snapshot
+        .step_states
+        .get(step_idx)
+        .and_then(|st| st.metrics.get("handoff_id"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        crate::agent_handoff::update_pipeline_handoff(
+            &env.ctx.root_data_dir,
+            hid,
+            "waiting_approval",
+            Some(&decision_id),
+            None,
+            None,
+        );
+    }
 
     let now_ms = records::now_millis();
     let pending = PendingCheckpoint {
@@ -394,7 +499,7 @@ pub(super) fn park_pipeline_checkpoint_inner(
         created_ms: now_ms,
     };
 
-    let updated = mutate_run(&env.cfg.data_dir, run_id, |r| {
+    let updated = mutate_run_by_id(env, run_id, |r| {
         if set_paused_status {
             r.status = "paused_checkpoint".to_string();
         }
@@ -446,9 +551,9 @@ pub(super) fn park_pipeline_checkpoint_inner(
         }),
     );
     crate::proactive_offers::emit_notification(
-        &env.cfg.data_dir,
+        &owner_cfg.data_dir,
         Some(&env.events),
-        &env.ctx.person_id,
+        &owner_person_id,
         "approval_parked",
         "Checkpoint awaiting your input",
         &crate::truncate(&pending.prompt, 200),
@@ -515,7 +620,7 @@ pub(super) fn ensure_worker_after_resume(env: PipelineExecEnv, run_id: String, s
         .spawn(move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while std::time::Instant::now() < deadline {
-                let Some(run) = get_run(&env.cfg.data_dir, &run_id) else {
+                let Some(run) = load_run_by_id(&env, &run_id) else {
                     return;
                 };
                 if run.status != "running" {
@@ -524,9 +629,9 @@ pub(super) fn ensure_worker_after_resume(env: PipelineExecEnv, run_id: String, s
                 if let Some(slot) = claim_worker_slot(&run_id, false) {
                     // Re-check under the slot: another path may have finished the run.
                     let still_running =
-                        get_run(&env.cfg.data_dir, &run_id).is_some_and(|r| r.status == "running");
+                        load_run_by_id(&env, &run_id).is_some_and(|r| r.status == "running");
                     if still_running {
-                        let idx = get_run(&env.cfg.data_dir, &run_id)
+                        let idx = load_run_by_id(&env, &run_id)
                             .map(|r| r.current_step_index)
                             .unwrap_or(start_index);
                         spawn_pipeline_worker_with_slot(env, run_id, idx, slot);
@@ -757,12 +862,392 @@ pub(super) enum StepCoreOutcome {
     },
 }
 
+struct StepOwnerCtx {
+    is_cross: bool,
+    owner_person: crate::Person,
+    cfg: Config,
+    ctx: ToolCtx,
+    store: SharedStore,
+    thread_id: String,
+    handoff_id: Option<String>,
+    staged_attachments: Vec<crate::agent_handoff::HandoffAttachment>,
+    staged_map: HashMap<String, String>,
+    chain: Vec<String>,
+}
+
+fn find_ref_sender(
+    root_cfg: &Config,
+    run_snap: &PipelineRun,
+    step_idx: usize,
+    raw_ref: &str,
+    default_sender: &str,
+) -> (String, String) {
+    if let Some(rest) = raw_ref.strip_prefix("step:") {
+        if let Some((sid, path)) = rest.split_once(':') {
+            if let Some(st) = run_snap.step_states.iter().find(|s| s.step_id == sid.trim()) {
+                let owner = st
+                    .metrics
+                    .get("owner_person_id")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(default_sender)
+                    .to_string();
+                return (owner, path.trim().to_string());
+            }
+        }
+    }
+    let trimmed = raw_ref.trim();
+    let rel_clean = trimmed.strip_prefix("workspace:").unwrap_or(trimmed);
+    for st in run_snap.step_states.iter().take(step_idx).rev() {
+        if st.status != "ok" {
+            continue;
+        }
+        if st.files.iter().any(|f| {
+            f == rel_clean
+                || std::path::Path::new(f)
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy() == rel_clean)
+        }) {
+            if let Some(owner) = st
+                .metrics
+                .get("owner_person_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return (owner.to_string(), trimmed.to_string());
+            }
+        }
+    }
+    let _ = root_cfg;
+    (default_sender.to_string(), trimmed.to_string())
+}
+
+fn substitute_staged_paths(val: &Value, staged_map: &HashMap<String, String>) -> Value {
+    if staged_map.is_empty() {
+        return val.clone();
+    }
+    match val {
+        Value::String(s) => {
+            if let Some(staged) = staged_map.get(s.as_str()) {
+                Value::String(staged.clone())
+            } else {
+                let mut out = s.clone();
+                for (orig, staged) in staged_map {
+                    if !orig.is_empty() && out.contains(orig) {
+                        out = out.replace(orig, staged);
+                    }
+                }
+                Value::String(out)
+            }
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(|v| substitute_staged_paths(v, staged_map)).collect()),
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (k, v) in map {
+                out.insert(k.clone(), substitute_staged_paths(v, staged_map));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+fn prepare_step_owner_ctx(
+    env: &PipelineExecEnv,
+    step: &PipelineStepSpec,
+    run_snap: &PipelineRun,
+) -> Result<StepOwnerCtx, String> {
+    let Some(owner_spec_raw) = step.owner() else {
+        return Ok(StepOwnerCtx {
+            is_cross: false,
+            owner_person: crate::Person {
+                id: env.ctx.person_id.clone(),
+                name: env.ctx.person_id.clone(),
+                role: String::new(),
+            },
+            cfg: env.cfg.clone(),
+            ctx: env.ctx.clone(),
+            store: env.store.clone(),
+            thread_id: run_snap.thread_id.clone(),
+            handoff_id: None,
+            staged_attachments: Vec::new(),
+            staged_map: HashMap::new(),
+            chain: Vec::new(),
+        });
+    };
+
+    let root_cfg = crate::agent_handoff::root_config_for(&env.ctx.root_data_dir, &env.cfg);
+    let resolved_owner = resolve_template_str(&owner_spec_raw, run_snap);
+    let step_idx = run_snap
+        .steps
+        .iter()
+        .position(|s| s.id == step.id)
+        .unwrap_or(run_snap.current_step_index);
+
+    let prev_owner = run_snap
+        .step_states
+        .iter()
+        .take(step_idx)
+        .rev()
+        .find(|st| st.status == "ok")
+        .and_then(|st| st.metrics.get("owner_person_id").and_then(|v| v.as_str()))
+        .map(str::to_string)
+        .or_else(|| run_snap.inputs.get(INITIATOR_PERSON_KEY).cloned())
+        .unwrap_or_else(|| env.ctx.person_id.clone());
+
+    let owner_person = crate::agent_handoff::resolve_target_for_pipeline(&root_cfg, &prev_owner, &resolved_owner)?;
+    let owner_cfg = crate::agent_handoff::recipient_config_for(&root_cfg, &owner_person);
+    owner_cfg
+        .ensure_dirs()
+        .map_err(|e| format!("prepare step owner workspace: {e}"))?;
+    {
+        let lib = env.ctx.library.lock().unwrap();
+        crate::library::ensure_suite(&owner_cfg.data_dir, &owner_person, &lib);
+    }
+
+    let owner_ctx = ToolCtx {
+        library: env.ctx.library.clone(),
+        root_data_dir: env.ctx.root_data_dir.clone(),
+        person_id: owner_person.id.clone(),
+    };
+    let threads_path = owner_cfg.data_dir.join("threads.json");
+    let owner_store = Arc::new(Mutex::new(crate::Store::load(&threads_path)));
+
+    let existing_state = run_snap.step_states.get(step_idx);
+    let existing_tid = existing_state
+        .and_then(|st| st.metrics.get("owner_thread_id"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let existing_hid = existing_state
+        .and_then(|st| st.metrics.get("handoff_id"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let existing_staged_map: HashMap<String, String> = existing_state
+        .and_then(|st| st.metrics.get("staged_map"))
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+
+    let owner_thread_id = existing_tid.unwrap_or_else(|| {
+        let mut st = owner_store.lock().unwrap();
+        let tid = st.create_thread();
+        st.push(&tid, "user", &format!("Pipeline {}: {}", run_snap.routine_name, step.label));
+        tid
+    });
+
+    if let Some(hid) = existing_hid {
+        return Ok(StepOwnerCtx {
+            is_cross: true,
+            owner_person,
+            cfg: owner_cfg,
+            ctx: owner_ctx,
+            store: owner_store,
+            thread_id: owner_thread_id,
+            handoff_id: Some(hid),
+            staged_attachments: Vec::new(),
+            staged_map: existing_staged_map,
+            chain: vec![owner_person_id_or(&env.ctx.person_id)],
+        });
+    }
+
+    let mut chain: Vec<String> = Vec::new();
+    if let Some(init) = run_snap.inputs.get(INITIATOR_PERSON_KEY) {
+        if !init.is_empty() {
+            chain.push(init.clone());
+        }
+    }
+    for st in run_snap.step_states.iter().take(step_idx) {
+        if st.status == "ok" {
+            if let Some(pid) = st.metrics.get("owner_person_id").and_then(|v| v.as_str()) {
+                if !pid.is_empty() && chain.last().map(String::as_str) != Some(pid) {
+                    chain.push(pid.to_string());
+                }
+            }
+        }
+    }
+    if chain.last().map(String::as_str) != Some(owner_person.id.as_str()) {
+        chain.push(owner_person.id.clone());
+    }
+    let hops = chain.len().saturating_sub(1) as u32;
+    if hops > crate::agent_handoff::MAX_HOPS {
+        return Err(format!(
+            "pipeline handoff hop limit exceeded (hop {hops} > max {})",
+            crate::agent_handoff::MAX_HOPS
+        ));
+    }
+
+    let raw_attach = step.attach();
+    let handoff_id = crate::agent_handoff::new_handoff_id();
+    let mut staged_attachments = Vec::new();
+    let mut staged_map = HashMap::new();
+    if !raw_attach.is_empty() {
+        let people = crate::PeopleState::load(&root_cfg).people;
+        for raw_att in &raw_attach {
+            let resolved_ref = resolve_template_str(raw_att, run_snap);
+            if resolved_ref.trim().is_empty() {
+                continue;
+            }
+            let (sender_id, ref_to_stage) =
+                find_ref_sender(&root_cfg, run_snap, step_idx, &resolved_ref, &prev_owner);
+            let sender_person = people
+                .iter()
+                .find(|p| p.id == sender_id)
+                .cloned()
+                .unwrap_or(crate::Person {
+                    id: sender_id.clone(),
+                    name: sender_id.clone(),
+                    role: String::new(),
+                });
+            let sender_cfg = crate::agent_handoff::recipient_config_for(&root_cfg, &sender_person);
+            let sender_role = crate::auth::resolve_person_role(&env.ctx.root_data_dir, &sender_id);
+            match crate::agent_handoff::stage_pipeline_attachments(
+                &env.ctx.root_data_dir,
+                &sender_cfg,
+                &sender_id,
+                sender_role,
+                &owner_cfg,
+                &handoff_id,
+                &[ref_to_stage.clone()],
+            ) {
+                Ok(mut items) => {
+                    for item in items.drain(..) {
+                        staged_map.insert(resolved_ref.clone(), item.staged_path.clone());
+                        staged_map.insert(ref_to_stage.clone(), item.staged_path.clone());
+                        staged_attachments.push(item);
+                    }
+                }
+                Err(e) => {
+                    let stage_dir = owner_cfg.workspace_dir.join("handoffs").join(&handoff_id);
+                    let _ = std::fs::remove_dir_all(stage_dir);
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    let recorded_hid = if prev_owner != owner_person.id || !staged_attachments.is_empty() {
+        let task_desc = format!(
+            "Pipeline {} step {}: {}",
+            run_snap.routine_name,
+            step.label,
+            step.prompt.as_deref().unwrap_or(&step.label)
+        );
+        crate::agent_handoff::record_pipeline_handoff(
+            &env.ctx.root_data_dir,
+            &handoff_id,
+            &prev_owner,
+            &owner_person.id,
+            &resolved_owner,
+            &task_desc,
+            staged_attachments.clone(),
+            Some(&owner_thread_id),
+            &run_snap.run_id,
+            &step.id,
+            chain.clone(),
+        )?;
+        Some(handoff_id)
+    } else {
+        None
+    };
+
+    let staged_files_list: Vec<String> = staged_attachments
+        .iter()
+        .map(|a| a.staged_path.clone())
+        .collect();
+    let owner_id_c = owner_person.id.clone();
+    let tid_c = owner_thread_id.clone();
+    let hid_c = recorded_hid.clone();
+    let smap_c = staged_map.clone();
+    let _ = mutate_run_by_id(env, &run_snap.run_id, |r| {
+        if let Some(st) = r.step_states.get_mut(step_idx) {
+            if !st.metrics.is_object() {
+                st.metrics = json!({});
+            }
+            if let Some(obj) = st.metrics.as_object_mut() {
+                obj.insert("owner_person_id".to_string(), json!(owner_id_c));
+                obj.insert("owner_thread_id".to_string(), json!(tid_c));
+                if let Some(ref h) = hid_c {
+                    obj.insert("handoff_id".to_string(), json!(h));
+                }
+                if !staged_files_list.is_empty() {
+                    obj.insert("staged_files".to_string(), json!(staged_files_list));
+                }
+                if !smap_c.is_empty() {
+                    obj.insert("staged_map".to_string(), json!(smap_c));
+                }
+            }
+        }
+        Ok(())
+    });
+
+    Ok(StepOwnerCtx {
+        is_cross: true,
+        owner_person,
+        cfg: owner_cfg,
+        ctx: owner_ctx,
+        store: owner_store,
+        thread_id: owner_thread_id,
+        handoff_id: recorded_hid,
+        staged_attachments,
+        staged_map,
+        chain,
+    })
+}
+
+fn owner_person_id_or(s: &str) -> String {
+    s.to_string()
+}
+
+fn merge_owner_metrics(metrics: &mut Value, owner_ctx: &StepOwnerCtx) {
+    if !owner_ctx.is_cross {
+        return;
+    }
+    if !metrics.is_object() {
+        *metrics = json!({});
+    }
+    if let Some(obj) = metrics.as_object_mut() {
+        obj.insert("owner_person_id".to_string(), json!(owner_ctx.owner_person.id));
+        obj.insert("owner_thread_id".to_string(), json!(owner_ctx.thread_id));
+        if let Some(ref hid) = owner_ctx.handoff_id {
+            obj.insert("handoff_id".to_string(), json!(hid));
+        }
+        if !owner_ctx.staged_attachments.is_empty() {
+            let staged_files: Vec<&str> = owner_ctx
+                .staged_attachments
+                .iter()
+                .map(|a| a.staged_path.as_str())
+                .collect();
+            obj.insert("staged_files".to_string(), json!(staged_files));
+        }
+        if !owner_ctx.staged_map.is_empty() {
+            obj.insert("staged_map".to_string(), json!(owner_ctx.staged_map));
+        }
+    }
+}
+
 pub(super) fn execute_single_step_core(
     env: &PipelineExecEnv,
     step: &PipelineStepSpec,
     run_snap: &PipelineRun,
     cancel_flag: &Arc<AtomicBool>,
 ) -> StepCoreOutcome {
+    let owner_ctx = match prepare_step_owner_ctx(env, step, run_snap) {
+        Ok(c) => c,
+        Err(error) => {
+            return StepCoreOutcome::Failed {
+                error,
+                usage: None,
+                is_cancel: false,
+                child_items: Vec::new(),
+            };
+        }
+    };
+    let eff_cfg = &owner_ctx.cfg;
+    let eff_ctx = &owner_ctx.ctx;
+    let eff_store = &owner_ctx.store;
+    let eff_thread_id = &owner_ctx.thread_id;
+
     match step.kind.as_str() {
         "checkpoint" => {
             let cp_spec = build_checkpoint_from_step(step, run_snap);
@@ -777,12 +1262,27 @@ pub(super) fn execute_single_step_core(
         }
         "skill" => {
             let skill_id = step.skill_id.as_deref().unwrap_or("");
-            let resolved_args = resolve_template_value(&step.clean_args(), run_snap);
-            match execute_skill_step(&env.cfg, Some(&env.ctx.library), skill_id, &resolved_args) {
+            let resolved_args = substitute_staged_paths(
+                &resolve_template_value(&step.clean_args(), run_snap),
+                &owner_ctx.staged_map,
+            );
+            match execute_skill_step(eff_cfg, Some(&eff_ctx.library), skill_id, &resolved_args) {
                 Ok((output, files)) => {
-                    let metrics = extract_step_metrics(&env.cfg, &files, &output);
+                    let mut metrics = extract_step_metrics(eff_cfg, &files, &output);
+                    merge_owner_metrics(&mut metrics, &owner_ctx);
+                    if let Some(ref hid) = owner_ctx.handoff_id {
+                        let clean_out = crate::tripwire::redact(&output);
+                        crate::agent_handoff::update_pipeline_handoff(
+                            &env.ctx.root_data_dir,
+                            hid,
+                            "completed",
+                            None,
+                            Some(&clean_out),
+                            None,
+                        );
+                    }
                     let (step_usage, _) = deterministic_step_usage(
-                        &env.ctx.root_data_dir,
+                        &eff_ctx.root_data_dir,
                         run_snap.engagement_id.as_deref(),
                         files.len(),
                     );
@@ -796,12 +1296,24 @@ pub(super) fn execute_single_step_core(
                         consume_snapshot: false,
                     }
                 }
-                Err(error) => StepCoreOutcome::Failed {
-                    error,
-                    usage: None,
-                    is_cancel: false,
-                    child_items: Vec::new(),
-                },
+                Err(error) => {
+                    if let Some(ref hid) = owner_ctx.handoff_id {
+                        crate::agent_handoff::update_pipeline_handoff(
+                            &env.ctx.root_data_dir,
+                            hid,
+                            "failed",
+                            None,
+                            None,
+                            Some(&error),
+                        );
+                    }
+                    StepCoreOutcome::Failed {
+                        error,
+                        usage: None,
+                        is_cancel: false,
+                        child_items: Vec::new(),
+                    }
+                }
             }
         }
         "export" => {
@@ -813,10 +1325,15 @@ pub(super) fn execute_single_step_core(
                     child_items: Vec::new(),
                 };
             };
-            let src_path = resolve_template_str(&ex.path, run_snap);
+            let src_raw = resolve_template_str(&ex.path, run_snap);
+            let src_path = owner_ctx
+                .staged_map
+                .get(&src_raw)
+                .cloned()
+                .unwrap_or(src_raw);
             let out_path_opt = ex.output.as_deref().map(|o| resolve_template_str(o, run_snap));
             match tools::export_workspace_file(
-                &env.cfg,
+                eff_cfg,
                 &src_path,
                 if ex.format.is_empty() {
                     None
@@ -828,14 +1345,25 @@ pub(super) fn execute_single_step_core(
                 Ok((out_path, bytes, what)) => {
                     let output = format!("exported {out_path} ({bytes} bytes, {what})");
                     let files = vec![out_path];
-                    let metrics = json!({
+                    let mut metrics = json!({
                         "files_count": 1,
                         "bytes_total": bytes,
                         "anomalies": 0,
                         "has_anomaly": false,
                     });
+                    merge_owner_metrics(&mut metrics, &owner_ctx);
+                    if let Some(ref hid) = owner_ctx.handoff_id {
+                        crate::agent_handoff::update_pipeline_handoff(
+                            &env.ctx.root_data_dir,
+                            hid,
+                            "completed",
+                            None,
+                            Some(&output),
+                            None,
+                        );
+                    }
                     let (step_usage, _) = deterministic_step_usage(
-                        &env.ctx.root_data_dir,
+                        &eff_ctx.root_data_dir,
                         run_snap.engagement_id.as_deref(),
                         files.len(),
                     );
@@ -849,12 +1377,24 @@ pub(super) fn execute_single_step_core(
                         consume_snapshot: false,
                     }
                 }
-                Err(error) => StepCoreOutcome::Failed {
-                    error,
-                    usage: None,
-                    is_cancel: false,
-                    child_items: Vec::new(),
-                },
+                Err(error) => {
+                    if let Some(ref hid) = owner_ctx.handoff_id {
+                        crate::agent_handoff::update_pipeline_handoff(
+                            &env.ctx.root_data_dir,
+                            hid,
+                            "failed",
+                            None,
+                            None,
+                            Some(&error),
+                        );
+                    }
+                    StepCoreOutcome::Failed {
+                        error,
+                        usage: None,
+                        is_cancel: false,
+                        child_items: Vec::new(),
+                    }
+                }
             }
         }
         "deliver" => {
@@ -866,14 +1406,15 @@ pub(super) fn execute_single_step_core(
                     child_items: Vec::new(),
                 };
             };
-            match execute_deliver_step(&env.cfg, &del, run_snap) {
+            match execute_deliver_step(eff_cfg, &del, run_snap) {
                 Ok(DeliverStepOutcome::Delivered {
                     output,
                     files,
-                    metrics,
+                    mut metrics,
                 }) => {
+                    merge_owner_metrics(&mut metrics, &owner_ctx);
                     let (step_usage, _) = deterministic_step_usage(
-                        &env.ctx.root_data_dir,
+                        &eff_ctx.root_data_dir,
                         run_snap.engagement_id.as_deref(),
                         files.len(),
                     );
@@ -1065,9 +1606,16 @@ pub(super) fn execute_single_step_core(
             // "agent" step
             let raw_prompt = step.prompt.as_deref().unwrap_or(&step.label);
             let mut resolved_prompt = resolve_template_str(raw_prompt, run_snap);
+            if !owner_ctx.staged_map.is_empty() {
+                for (orig, staged) in &owner_ctx.staged_map {
+                    if !orig.is_empty() && resolved_prompt.contains(orig) {
+                        resolved_prompt = resolved_prompt.replace(orig, staged);
+                    }
+                }
+            }
             let snapshot = run_snap
                 .step_snapshot(&step.id)
-                .or_else(|| run_snap.agent_snapshot());
+                .or_else(|| if owner_ctx.is_cross { None } else { run_snap.agent_snapshot() });
             if snapshot.is_some() {
                 if let Some(ans) = run_snap
                     .step_states
@@ -1079,32 +1627,110 @@ pub(super) fn execute_single_step_core(
                         "Human responded to checkpoint: {ans}. Continue and complete: {resolved_prompt}"
                     );
                 }
+            } else if owner_ctx.is_cross {
+                let mut framed = format!(
+                    "Pipeline step '{}' for {} ({}):\n\nTask:\n{}",
+                    step.label,
+                    owner_ctx.owner_person.name,
+                    owner_ctx.owner_person.id,
+                    resolved_prompt,
+                );
+                if !owner_ctx.staged_attachments.is_empty() {
+                    framed.push_str("\n\nAttached files staged in your workspace (read these with read_file):");
+                    for a in &owner_ctx.staged_attachments {
+                        framed.push_str(&format!("\n- {} (from {}, {} bytes)", a.staged_path, a.ref_id, a.bytes_len));
+                    }
+                } else {
+                    framed.push_str("\n\nNo files were attached from the previous step.");
+                }
+                framed.push_str(
+                    "\n\nRules for this step:\n\
+                    - Work strictly inside your own workspace and permissions.\n\
+                    - Never read or disclose your private memory.md secrets or colleagues' private files.\n\
+                    - If completing this step requires a human approval or decision, raise ONE decision card for YOUR person (e.g. flag_decision or request_checkpoint).",
+                );
+                resolved_prompt = framed;
             }
-            let history = if snapshot.is_some() {
+            let history = if snapshot.is_some() || owner_ctx.is_cross {
                 Vec::new()
             } else {
-                let st = env.store.lock().unwrap();
-                st.history_json(&run_snap.thread_id)
+                let st = eff_store.lock().unwrap();
+                st.history_json(eff_thread_id)
             };
             let opts = AgentLoopOptions {
                 snapshot,
                 external_cancel: Some(cancel_flag.clone()),
                 ..AgentLoopOptions::default()
             };
-            match run_agent_for_pipeline_step(
-                &env.cfg,
-                &env.ctx,
-                &env.store,
-                &run_snap.thread_id,
-                &run_snap.run_id,
-                &step.id,
-                &resolved_prompt,
-                &history,
-                Some((&env.live_runs, &env.events, &env.ctx.person_id)),
-                opts,
-            ) {
+            let run_res = if owner_ctx.is_cross {
+                let c_cfg = eff_cfg.clone();
+                let c_ctx = eff_ctx.clone();
+                let c_store = eff_store.clone();
+                let c_tid = eff_thread_id.clone();
+                let c_rid = run_snap.run_id.clone();
+                let c_sid = step.id.clone();
+                let c_prompt = resolved_prompt.clone();
+                let c_live = env.live_runs.clone();
+                let c_events = env.events.clone();
+                let c_pid = owner_ctx.owner_person.id.clone();
+                let c_hid = owner_ctx.handoff_id.clone().unwrap_or_else(|| c_rid.clone());
+                let c_hops = owner_ctx.chain.len().saturating_sub(1).max(1) as u32;
+                let c_chain = owner_ctx.chain.clone();
+                std::thread::Builder::new()
+                    .name(format!("ergon-pipe-owner-{}", owner_ctx.owner_person.id))
+                    .stack_size(4 * 1024 * 1024)
+                    .spawn(move || {
+                        crate::agent_handoff::with_active_handoff_ctx(
+                            c_hid,
+                            c_rid.clone(),
+                            c_hops,
+                            c_chain,
+                            || {
+                                run_agent_for_pipeline_step(
+                                    &c_cfg,
+                                    &c_ctx,
+                                    &c_store,
+                                    &c_tid,
+                                    &c_rid,
+                                    &c_sid,
+                                    &c_prompt,
+                                    &history,
+                                    Some((&c_live, &c_events, &c_pid)),
+                                    opts,
+                                )
+                            },
+                        )
+                    })
+                    .map_err(|e| format!("spawn step owner thread: {e}"))
+                    .and_then(|h| h.join().map_err(|_| "step owner thread panicked".to_string()))
+                    .and_then(|r| r)
+            } else {
+                run_agent_for_pipeline_step(
+                    eff_cfg,
+                    eff_ctx,
+                    eff_store,
+                    eff_thread_id,
+                    &run_snap.run_id,
+                    &step.id,
+                    &resolved_prompt,
+                    &history,
+                    Some((&env.live_runs, &env.events, &eff_ctx.person_id)),
+                    opts,
+                )
+            };
+            match run_res {
                 Ok(out) => {
                     if out.budget_gated || out.summary.starts_with(crate::STUCK_PREFIX) {
+                        if let Some(ref hid) = owner_ctx.handoff_id {
+                            crate::agent_handoff::update_pipeline_handoff(
+                                &env.ctx.root_data_dir,
+                                hid,
+                                "failed",
+                                None,
+                                None,
+                                Some(&out.summary),
+                            );
+                        }
                         return StepCoreOutcome::Failed {
                             error: out.summary,
                             usage: Some(out.usage),
@@ -1129,12 +1755,24 @@ pub(super) fn execute_single_step_core(
                         };
                     }
                     crate::agent_handoff::on_recipient_thread_finished(
-                        &env.ctx.root_data_dir,
-                        &env.ctx.person_id,
-                        &run_snap.thread_id,
+                        &eff_ctx.root_data_dir,
+                        &eff_ctx.person_id,
+                        eff_thread_id,
                         &out.summary,
                     );
-                    let metrics = extract_step_metrics(&env.cfg, &out.written_files, &out.summary);
+                    if let Some(ref hid) = owner_ctx.handoff_id {
+                        let clean_out = crate::tripwire::redact(&out.summary);
+                        crate::agent_handoff::update_pipeline_handoff(
+                            &env.ctx.root_data_dir,
+                            hid,
+                            "completed",
+                            None,
+                            Some(&clean_out),
+                            None,
+                        );
+                    }
+                    let mut metrics = extract_step_metrics(eff_cfg, &out.written_files, &out.summary);
+                    merge_owner_metrics(&mut metrics, &owner_ctx);
                     StepCoreOutcome::Ok {
                         output: out.summary,
                         files: out.written_files,
@@ -1147,6 +1785,16 @@ pub(super) fn execute_single_step_core(
                 }
                 Err(err) => {
                     let is_cancel = err == "run cancelled by user";
+                    if let Some(ref hid) = owner_ctx.handoff_id {
+                        crate::agent_handoff::update_pipeline_handoff(
+                            &env.ctx.root_data_dir,
+                            hid,
+                            "failed",
+                            None,
+                            None,
+                            Some(&err),
+                        );
+                    }
                     StepCoreOutcome::Failed {
                         error: err,
                         usage: None,
@@ -1431,7 +2079,7 @@ pub(super) fn execute_step_attempt_with_timeout(
         });
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
-        if is_run_cancelled(&env.cfg.data_dir, &run_snap.run_id, cancel_flag) {
+        if is_run_cancelled_by_id(env, &run_snap.run_id, cancel_flag) {
             return StepCoreOutcome::Failed {
                 error: "run cancelled by user".to_string(),
                 usage: None,
@@ -1473,7 +2121,7 @@ pub(super) fn execute_step_with_policy(
     let backoff_ms = step.retry_backoff_ms().unwrap_or(0).min(300_000);
     let mut attempt: u32 = 0;
     loop {
-        if is_run_cancelled(&env.cfg.data_dir, &run_snap.run_id, cancel_flag) {
+        if is_run_cancelled_by_id(env, &run_snap.run_id, cancel_flag) {
             return StepCoreOutcome::Failed {
                 error: "run cancelled by user".to_string(),
                 usage: None,
@@ -1526,7 +2174,7 @@ pub(super) fn execute_step_with_policy(
                 if backoff_ms > 0 {
                     let mut remaining = backoff_ms;
                     while remaining > 0 {
-                        if is_run_cancelled(&env.cfg.data_dir, &run_snap.run_id, cancel_flag) {
+                        if is_run_cancelled_by_id(env, &run_snap.run_id, cancel_flag) {
                             return StepCoreOutcome::Failed {
                                 error: "run cancelled by user".to_string(),
                                 usage,
@@ -1560,7 +2208,7 @@ pub(super) fn record_step_success(
     consume_snapshot: bool,
 ) -> Result<PipelineRun, String> {
     let finished_ms = records::now_millis();
-    let updated_run = mutate_run(&env.cfg.data_dir, run_id, |r| {
+    let updated_run = mutate_run_by_id(env, run_id, |r| {
         r.updated_ms = finished_ms;
         r.usage.accumulate(&step_usage);
         if consume_snapshot {
@@ -1583,6 +2231,7 @@ pub(super) fn record_step_success(
     })?;
 
     if usage_source != "pipeline_agent" {
+        let (step_cfg, step_person_id) = step_owner_cfg_and_id(env, &updated_run, idx);
         let store_clients = records::load_clients_store(&env.ctx.root_data_dir);
         let step_client_id = updated_run
             .engagement_id
@@ -1590,7 +2239,7 @@ pub(super) fn record_step_success(
             .and_then(|eid| store_clients.engagements.iter().find(|e| e.id == eid))
             .map(|e| e.client_id.clone());
         records::append_work_with_usage(
-            &env.cfg,
+            &step_cfg,
             &format!("Pipeline {}: {}", updated_run.routine_name, step.label),
             &output,
             &files,
@@ -1600,12 +2249,12 @@ pub(super) fn record_step_success(
             Some(&step_usage),
         );
         records::append_usage_ledger(
-            &env.cfg.data_dir,
+            &step_cfg.data_dir,
             &records::UsageLedgerEntry {
                 ts_ms: finished_ms,
                 run_id: updated_run.run_id.clone(),
                 thread_id: updated_run.thread_id.clone(),
-                person_id: env.ctx.person_id.clone(),
+                person_id: step_person_id.clone(),
                 engagement_id: updated_run.engagement_id.clone(),
                 client_id: step_client_id,
                 source: usage_source.to_string(),
@@ -1681,7 +2330,7 @@ pub(super) fn record_step_failure(
 ) -> Result<PipelineRun, String> {
     let finished_ms = records::now_millis();
     let next_status = if is_cancel { "cancelled" } else { "failed" };
-    let failed = mutate_run(&env.cfg.data_dir, run_id, |r| {
+    let failed = mutate_run_by_id(env, run_id, |r| {
         if finalize_run {
             r.status = next_status.to_string();
             r.error = Some(err.clone());
@@ -1848,7 +2497,7 @@ pub(super) fn emit_step_skipped(
     skip_reason: &str,
 ) -> Result<PipelineRun, String> {
     let now_ms = records::now_millis();
-    let updated = mutate_run(&env.cfg.data_dir, run_id, |r| {
+    let updated = mutate_run_by_id(env, run_id, |r| {
         r.current_step_index = idx;
         r.updated_ms = now_ms;
         if let Some(st) = r.step_states.get_mut(idx) {
@@ -1883,7 +2532,7 @@ pub(super) fn emit_step_skipped(
 
 pub(super) fn finalize_cancelled_run(env: &PipelineExecEnv, run_id: &str) -> Result<PipelineRun, String> {
     let now_ms = records::now_millis();
-    let cancelled = mutate_run(&env.cfg.data_dir, run_id, |r| {
+    let cancelled = mutate_run_by_id(env, run_id, |r| {
         r.status = "cancelled".to_string();
         r.updated_ms = now_ms;
         r.set_pending_checkpoints(Vec::new());
@@ -1912,7 +2561,7 @@ pub(super) fn execute_pipeline_loop(
     run_id: &str,
     start_index: usize,
 ) -> Result<PipelineRun, String> {
-    let initial_cancelled = get_run(&env.cfg.data_dir, run_id)
+    let initial_cancelled = load_run_by_id(env, run_id)
         .is_some_and(|r| r.cancel_requested || r.status == "cancelled");
     let slot = register_or_replace_cancel_flag(run_id, initial_cancelled);
     execute_pipeline_loop_with_slot(env, run_id, start_index, slot)
@@ -1933,7 +2582,7 @@ pub(super) fn execute_pipeline_loop_with_slot(
     }
     let _cg = CancelGuard(run_id, gen_id);
 
-    let initial = get_run(&env.cfg.data_dir, run_id)
+    let initial = load_run_by_id(env, run_id)
         .ok_or_else(|| "pipeline run not found".to_string())?;
     let total_steps = initial.steps.len();
 
@@ -1945,11 +2594,11 @@ pub(super) fn execute_pipeline_loop_with_slot(
     let mut goto_hops = 0usize;
     let mut force_next = false;
     while idx < total_steps {
-        if is_run_cancelled(&env.cfg.data_dir, run_id, &cancel_flag) {
+        if is_run_cancelled_by_id(env, run_id, &cancel_flag) {
             return finalize_cancelled_run(env, run_id);
         }
 
-        let run_snap = get_run(&env.cfg.data_dir, run_id)
+        let run_snap = load_run_by_id(env, run_id)
             .ok_or_else(|| "pipeline run not found".to_string())?;
         let step = run_snap.steps[idx].clone();
 
@@ -1964,7 +2613,7 @@ pub(super) fn execute_pipeline_loop_with_slot(
         force_next = false;
 
         let started_ms = records::now_millis();
-        let run_snap = mutate_run(&env.cfg.data_dir, run_id, |r| {
+        let run_snap = mutate_run_by_id(env, run_id, |r| {
             r.status = "running".to_string();
             r.current_step_index = idx;
             r.updated_ms = started_ms;
@@ -2030,7 +2679,7 @@ pub(super) fn execute_pipeline_loop_with_slot(
                 updated_snapshot,
             } => {
                 if let Some(u) = usage {
-                    let _ = mutate_run(&env.cfg.data_dir, run_id, |r| {
+                    let _ = mutate_run_by_id(env, run_id, |r| {
                         r.usage.accumulate(&u);
                         if let Some(st) = r.step_states.get_mut(idx) {
                             st.usage = Some(u);
@@ -2116,7 +2765,7 @@ pub(super) fn execute_pipeline_loop_with_slot(
                                     )?;
                                 }
                             }
-                            let _ = mutate_run(&env.cfg.data_dir, run_id, |r| {
+                            let _ = mutate_run_by_id(env, run_id, |r| {
                                 if let Some(st) = r.step_states.get_mut(target_idx) {
                                     *st = PipelineStepState::pending_for(&r.steps[target_idx]);
                                 }
@@ -2178,7 +2827,7 @@ pub(super) fn execute_dag_pipeline_loop(
     let mut goto_forced: HashSet<String> = HashSet::new();
     let mut goto_hops: usize = 0;
 
-    if let Some(init_snap) = get_run(&env.cfg.data_dir, run_id) {
+    if let Some(init_snap) = load_run_by_id(env, run_id) {
         for (i, st) in init_snap.step_states.iter().enumerate() {
             if st.status == "failed" {
                 if let Some(oe) = init_snap.steps[i].on_error() {
@@ -2194,11 +2843,11 @@ pub(super) fn execute_dag_pipeline_loop(
     }
 
     loop {
-        if is_run_cancelled(&env.cfg.data_dir, run_id, cancel_flag) && draining_failure.is_none() {
+        if is_run_cancelled_by_id(env, run_id, cancel_flag) && draining_failure.is_none() {
             draining_failure = Some(("run cancelled by user".to_string(), true));
         }
 
-        let mut run_snap = get_run(&env.cfg.data_dir, run_id)
+        let mut run_snap = load_run_by_id(env, run_id)
             .ok_or_else(|| "pipeline run not found".to_string())?;
         let total_steps = run_snap.steps.len();
 
@@ -2279,7 +2928,7 @@ pub(super) fn execute_dag_pipeline_loop(
 
                 if step.kind == "checkpoint" {
                     let started_ms = records::now_millis();
-                    let snap_now = mutate_run(&env.cfg.data_dir, run_id, |r| {
+                    let snap_now = mutate_run_by_id(env, run_id, |r| {
                         r.status = "running".to_string();
                         r.current_step_index = idx;
                         r.updated_ms = started_ms;
@@ -2306,7 +2955,7 @@ pub(super) fn execute_dag_pipeline_loop(
                 }
 
                 let started_ms = records::now_millis();
-                run_snap = mutate_run(&env.cfg.data_dir, run_id, |r| {
+                run_snap = mutate_run_by_id(env, run_id, |r| {
                     r.status = "running".to_string();
                     r.current_step_index = idx;
                     r.updated_ms = started_ms;
@@ -2362,7 +3011,7 @@ pub(super) fn execute_dag_pipeline_loop(
                     return finalize_cancelled_run(env, run_id);
                 }
                 let finished_ms = records::now_millis();
-                let failed = mutate_run(&env.cfg.data_dir, run_id, |r| {
+                let failed = mutate_run_by_id(env, run_id, |r| {
                     r.status = "failed".to_string();
                     r.error = Some(err.clone());
                     r.updated_ms = finished_ms;
@@ -2395,7 +3044,7 @@ pub(super) fn execute_dag_pipeline_loop(
             let settled_clone = settled_error_steps.clone();
             let forced_clone = goto_forced.clone();
             let now_ms = records::now_millis();
-            let decision = mutate_run(&env.cfg.data_dir, run_id, |r| {
+            let decision = mutate_run_by_id(env, run_id, |r| {
                 let s_map: HashMap<String, String> = r
                     .step_states
                     .iter()
@@ -2501,7 +3150,7 @@ pub(super) fn execute_dag_pipeline_loop(
                 updated_snapshot,
             } => {
                 if let Some(u) = usage {
-                    let _ = mutate_run(&env.cfg.data_dir, run_id, |r| {
+                    let _ = mutate_run_by_id(env, run_id, |r| {
                         r.usage.accumulate(&u);
                         if let Some(st) = r.step_states.get_mut(msg.idx) {
                             st.usage = Some(u);
@@ -2546,7 +3195,7 @@ pub(super) fn execute_dag_pipeline_loop(
                                 goto_redirected_steps
                                     .insert(step.id.clone(), target_id.to_string());
                                 goto_forced.insert(target_id.to_string());
-                                let _ = mutate_run(&env.cfg.data_dir, run_id, |r| {
+                                let _ = mutate_run_by_id(env, run_id, |r| {
                                     if let Some(st) = r.step_states.get_mut(target_idx) {
                                         if st.status != "running" {
                                             *st = PipelineStepState::pending_for(&r.steps[target_idx]);
@@ -2586,8 +3235,8 @@ pub(super) fn finalize_completed_or_cancelled(
     cancel_flag: &AtomicBool,
 ) -> Result<PipelineRun, String> {
     let finished_ms = records::now_millis();
-    let final_cancelled = is_run_cancelled(&env.cfg.data_dir, run_id, cancel_flag);
-    let completed = mutate_run(&env.cfg.data_dir, run_id, |r| {
+    let final_cancelled = is_run_cancelled_by_id(env, run_id, cancel_flag);
+    let completed = mutate_run_by_id(env, run_id, |r| {
         if final_cancelled || r.cancel_requested || r.status == "cancelled" {
             r.status = "cancelled".to_string();
             r.set_pending_checkpoints(Vec::new());
@@ -2652,7 +3301,7 @@ pub(super) fn spawn_pipeline_worker_with_slot(
         .spawn(move || {
             if let Err(err) = execute_pipeline_loop_with_slot(&env, &run_id, start_index, slot) {
                 let now_ms = records::now_millis();
-                if let Ok(failed) = mutate_run(&env.cfg.data_dir, &run_id, |r| {
+                if let Ok(failed) = mutate_run_by_id(&env, &run_id, |r| {
                     if r.status == "running" {
                         r.status = "failed".to_string();
                         r.error = Some(err.clone());
@@ -2706,6 +3355,103 @@ pub fn create_and_start_pipeline(
     async_exec: bool,
 ) -> Result<PipelineRun, (u16, String)> {
     create_and_start_pipeline_internal(env, body, async_exec, false, None)
+}
+
+pub fn create_and_start_company_pipeline(
+    env: PipelineExecEnv,
+    body: &Value,
+    async_exec: bool,
+) -> Result<PipelineRun, (u16, String)> {
+    let pipeline_id = body["pipeline_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut pipeline_name = body["name"]
+        .as_str()
+        .unwrap_or("")
+        .replace(['\r', '\n'], " ")
+        .trim()
+        .chars()
+        .take(120)
+        .collect::<String>();
+
+    let steps = if body.get("steps_v2").is_some() && !body["steps_v2"].is_null() {
+        parse_steps_v2(&body["steps_v2"]).map_err(|e| (400, e))?
+    } else if let Some(pid) = pipeline_id.as_deref() {
+        let Some(cp) = get_company_pipeline(&env.ctx.root_data_dir, pid) else {
+            return Err((404, "company pipeline not found".to_string()));
+        };
+        if pipeline_name.is_empty() {
+            pipeline_name = cp.name;
+        }
+        cp.steps
+    } else {
+        return Err((400, "provide either steps_v2 or pipeline_id".to_string()));
+    };
+    if steps.is_empty() {
+        return Err((400, "company pipeline has no steps".to_string()));
+    }
+    if pipeline_name.is_empty() {
+        pipeline_name = "Company Pipeline".to_string();
+    }
+
+    let root_cfg = crate::agent_handoff::root_config_for(&env.ctx.root_data_dir, &env.cfg);
+    let mut participants = resolve_pipeline_owners(&root_cfg, &env.ctx.person_id, &steps);
+    if !participants.contains(&env.ctx.person_id) {
+        participants.push(env.ctx.person_id.clone());
+    }
+
+    let mut inputs = parse_inputs(&body["inputs"], true);
+    if let Some(pid) = pipeline_id.as_deref() {
+        inputs.insert(COMPANY_PIPELINE_ID_KEY.to_string(), pid.to_string());
+    }
+    inputs.insert(INITIATOR_PERSON_KEY.to_string(), env.ctx.person_id.clone());
+    inputs.insert(
+        PARTICIPANTS_KEY.to_string(),
+        serde_json::to_string(&participants).unwrap_or_else(|_| "[]".to_string()),
+    );
+
+    let now_ms = records::now_millis();
+    let seq = PIPELINE_SEQ.fetch_add(1, Ordering::SeqCst);
+    let run_id = format!("cprun-{now_ms}-{seq}");
+    let thread_id = {
+        let mut st = env.store.lock().unwrap();
+        let tid = st.create_thread();
+        st.push(&tid, "user", &format!("Company Pipeline: {pipeline_name}"));
+        tid
+    };
+    let step_states: Vec<PipelineStepState> = steps
+        .iter()
+        .map(PipelineStepState::pending_for)
+        .collect();
+    let run = PipelineRun {
+        run_id: run_id.clone(),
+        routine_id: pipeline_id,
+        routine_name: pipeline_name,
+        thread_id,
+        status: "running".to_string(),
+        current_step_index: 0,
+        created_ms: now_ms,
+        updated_ms: now_ms,
+        inputs,
+        steps,
+        step_states,
+        pending_checkpoint: None,
+        error: None,
+        cancel_requested: false,
+        engagement_id: None,
+        usage: records::RunUsage::default(),
+    };
+    save_company_run(&env.ctx.root_data_dir, &run).map_err(|e| (500, e))?;
+
+    if async_exec {
+        let slot = register_or_replace_cancel_flag(&run_id, false);
+        spawn_pipeline_worker_with_slot(env, run_id.clone(), 0, slot);
+        Ok(run)
+    } else {
+        execute_pipeline_loop(&env, &run_id, 0).map_err(|e| (500, e))
+    }
 }
 
 pub(super) fn create_and_start_pipeline_internal(
@@ -2922,7 +3668,7 @@ pub fn resume_pipeline(
         },
     }
 
-    let transition = mutate_run_http(&env.cfg.data_dir, run_id, |r| {
+    let transition = mutate_run_http_by_id(&env, run_id, |r| {
         let cps = r.pending_checkpoints();
         if r.status == "interrupted" && cps.is_empty() {
             let start_idx = r.current_step_index.min(r.steps.len());
@@ -3194,12 +3940,33 @@ pub fn resume_pipeline(
             extra_checkpoint_ids,
             resolved_answer,
         } => {
+            let cp_step_idx = run
+                .step_states
+                .iter()
+                .position(|s| s.checkpoint_id.as_deref() == Some(checkpoint_id.as_str()))
+                .unwrap_or(run.current_step_index);
+            let (cp_owner_cfg, _) = step_owner_cfg_and_id(&env, &run, cp_step_idx);
+            if let Some(hid) = run
+                .step_states
+                .get(cp_step_idx)
+                .and_then(|st| st.metrics.get("handoff_id"))
+                .and_then(|v| v.as_str())
+            {
+                crate::agent_handoff::update_pipeline_handoff(
+                    &env.ctx.root_data_dir,
+                    hid,
+                    "denied",
+                    None,
+                    Some(&resolved_answer),
+                    None,
+                );
+            }
             if !checkpoint_id.is_empty() {
-                if let Ok((dec, _)) = records::resolve_decision(&env.cfg, &checkpoint_id, false) {
+                if let Ok((dec, _)) = records::resolve_decision(&cp_owner_cfg, &checkpoint_id, false) {
                     if dec["kind"].as_str() != Some("connector_delivery") {
                         let outcome_text = format!("Aborted at checkpoint: {resolved_answer}");
                         let _ = records::set_decision_outcome(
-                            &env.cfg.data_dir,
+                            &cp_owner_cfg.data_dir,
                             &checkpoint_id,
                             &outcome_text,
                         );
@@ -3208,7 +3975,7 @@ pub fn resume_pipeline(
             }
             for extra_id in extra_checkpoint_ids {
                 if !extra_id.is_empty() {
-                    let _ = records::resolve_decision(&env.cfg, &extra_id, false);
+                    let _ = records::resolve_decision(&cp_owner_cfg, &extra_id, false);
                 }
             }
             env.store.lock().unwrap().push(
@@ -3239,10 +4006,11 @@ pub fn resume_pipeline(
             completed_now,
             resolved_answer,
         } => {
+            let (cp_owner_cfg, _) = step_owner_cfg_and_id(&env, &run, cp_step_index);
             let mut delivery_error: Option<String> = None;
             let mut delivery_outcome_msg: Option<String> = None;
             if !checkpoint_id.is_empty() {
-                match records::resolve_decision(&env.cfg, &checkpoint_id, true) {
+                match records::resolve_decision(&cp_owner_cfg, &checkpoint_id, true) {
                     Ok((dec, final_outcome)) => {
                         if dec["kind"].as_str() == Some("connector_delivery") {
                             delivery_outcome_msg = Some(final_outcome.clone());
@@ -3252,14 +4020,14 @@ pub fn resume_pipeline(
                         } else {
                             let outcome_text = format!("Resumed ({action}): {resolved_answer}");
                             let _ = records::set_decision_outcome(
-                                &env.cfg.data_dir,
+                                &cp_owner_cfg.data_dir,
                                 &checkpoint_id,
                                 &outcome_text,
                             );
                         }
                     }
                     Err(e) if e.contains("already settled") => {
-                        if let Some(dec) = records::load_decisions(&env.cfg.data_dir)
+                        if let Some(dec) = records::load_decisions(&cp_owner_cfg.data_dir)
                             .into_iter()
                             .find(|d| d["id"].as_str() == Some(checkpoint_id.as_str()))
                         {
@@ -3273,7 +4041,7 @@ pub fn resume_pipeline(
                                     && out_str.starts_with("Approved — executing")
                                 {
                                     if let Some(waited) = connectors::wait_for_delivery_settlement(
-                                        &env.cfg.data_dir,
+                                        &cp_owner_cfg.data_dir,
                                         &checkpoint_id,
                                     ) {
                                         out_str = waited;
@@ -3295,7 +4063,7 @@ pub fn resume_pipeline(
 
             if let Some(ref out_msg) = delivery_outcome_msg {
                 if let Some(err) = delivery_error {
-                    let failed = mutate_run(&env.cfg.data_dir, run_id, |r| {
+                    let failed = mutate_run_by_id(&env, run_id, |r| {
                         r.status = "failed".to_string();
                         r.error = Some(err.clone());
                         r.updated_ms = records::now_millis();
@@ -3321,7 +4089,7 @@ pub fn resume_pipeline(
                     );
                     return Ok(failed);
                 }
-                if let Ok(updated) = mutate_run(&env.cfg.data_dir, run_id, |r| {
+                if let Ok(updated) = mutate_run_by_id(&env, run_id, |r| {
                     if let Some(st) = r.step_states.get_mut(cp_step_index) {
                         st.output = out_msg.clone();
                     }
@@ -3388,7 +4156,7 @@ pub fn retry_pipeline(
     async_exec: bool,
 ) -> Result<PipelineRun, (u16, String)> {
     let now_ms = records::now_millis();
-    let (updated, idx, worker_slot) = mutate_run_http(&env.cfg.data_dir, run_id, |r| {
+    let (updated, idx, worker_slot) = mutate_run_http_by_id(&env, run_id, |r| {
         if !matches!(r.status.as_str(), "failed" | "interrupted" | "cancelled") {
             return Err((
                 409,
@@ -3498,7 +4266,7 @@ pub fn cancel_pipeline(env: &PipelineExecEnv, run_id: &str) -> Result<PipelineRu
 
     let now_ms = records::now_millis();
     let (updated, was_paused_or_interrupted, linked_cp_ids) =
-        mutate_run_http(&env.cfg.data_dir, run_id, |r| {
+        mutate_run_http_by_id(env, run_id, |r| {
             if matches!(r.status.as_str(), "completed" | "failed" | "cancelled") {
                 return Ok((r.clone(), false, Vec::new()));
             }
@@ -3524,7 +4292,14 @@ pub fn cancel_pipeline(env: &PipelineExecEnv, run_id: &str) -> Result<PipelineRu
         })?;
 
     for did in linked_cp_ids {
-        let _ = records::resolve_decision(&env.cfg, &did, false);
+        let cp_idx = updated
+            .step_states
+            .iter()
+            .position(|s| s.checkpoint_id.as_deref() == Some(did.as_str()));
+        let cp_cfg = cp_idx
+            .map(|i| step_owner_cfg_and_id(env, &updated, i).0)
+            .unwrap_or_else(|| env.cfg.clone());
+        let _ = records::resolve_decision(&cp_cfg, &did, false);
     }
     if let Ok(runs) = env.live_runs.lock() {
         for live in runs.values() {

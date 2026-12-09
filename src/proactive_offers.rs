@@ -9,7 +9,7 @@ use crate::sse::RunEventBus;
 use crate::tools::atomic_write_bytes_with_mode;
 use crate::{call_model_with_usage, slugify, truncate, Config};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -607,8 +607,25 @@ pub fn analyze_proactive_offers(
     library: &Library,
     events: Option<&RunEventBus>,
 ) -> ProactiveOfferAnalysis {
+    analyze_proactive_offers_excluding(cfg, person_id, suite, library, events, &[])
+}
+
+pub fn analyze_proactive_offers_excluding(
+    cfg: &Config,
+    person_id: &str,
+    suite: &Suite,
+    library: &Library,
+    events: Option<&RunEventBus>,
+    excluded_tasks: &[String],
+) -> ProactiveOfferAnalysis {
     let work_all = load_work(&cfg.data_dir);
-    let recent = recent_finished_work(&work_all);
+    let recent: Vec<&Value> = recent_finished_work(&work_all)
+        .into_iter()
+        .filter(|e| {
+            let t = e["task"].as_str().unwrap_or("");
+            !excluded_tasks.iter().any(|ex| ex == t)
+        })
+        .collect();
     let work_tokens: Vec<HashSet<String>> = recent
         .iter()
         .map(|e| {
@@ -815,6 +832,1026 @@ pub fn analyze_proactive_offers(
         all_offers,
         proposed_tool,
     }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Company-Wide Notice-and-Build (Shared Parameterized Tools & Chains)
+// ---------------------------------------------------------------------------
+
+const DOC_EXTS: &[&str] = &["csv", "tsv", "xlsx", "md", "txt", "json", "pdf", "docx"];
+
+const GENERIC_JOB_STOPWORDS: &[&str] = &[
+    "the", "and", "for", "with", "from", "this", "that", "into", "your", "our", "are", "was",
+    "were", "will", "can", "all", "any", "not", "but", "use", "using", "used", "tool", "skill",
+    "helper", "task", "tasks", "work", "file", "files", "data", "make", "create", "build", "run",
+    "runs", "step", "steps", "output", "input", "save", "saved", "write", "read", "please",
+    "columns", "column", "weekly", "daily", "monthly", "check", "order", "harbor", "beacon",
+    "cedar", "north", "south", "west", "east", "branch", "each", "plus", "same", "usual",
+];
+
+#[derive(Clone, Debug)]
+pub struct WorkItemMeta {
+    pub person_id: String,
+    pub person_name: String,
+    pub person_role: String,
+    pub person_data_dir: PathBuf,
+    pub ts: u64,
+    pub task: String,
+    pub summary: String,
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SharedToolBuildPlan {
+    pub key: String,
+    pub builder_person_id: String,
+    pub builder_cfg: Config,
+    pub owners: Vec<(String, PathBuf)>,
+    pub tool_name: String,
+    pub tool_description: String,
+    pub params_hint: Vec<String>,
+    pub diff_summary: String,
+    pub jobs: Vec<Value>,
+    pub own_results: Vec<String>,
+    pub covered_tasks: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CompanyOfferAnalysis {
+    pub chain_cards: Vec<Value>,
+    pub shared_plans: Vec<SharedToolBuildPlan>,
+    pub same_job_groups: Vec<SameJobCandidate>,
+    pub covered_people: HashSet<String>,
+    pub covered_tasks_by_person: HashMap<String, Vec<String>>,
+}
+
+#[derive(Clone, Debug)]
+struct FileSig {
+    basename: String,
+    ext: String,
+    tokens: Vec<String>,
+}
+
+fn is_date_or_num_token(tok: &str) -> bool {
+    if tok.is_empty() {
+        return true;
+    }
+    if tok.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    if (tok.starts_with('v') || tok.starts_with('r'))
+        && tok[1..].chars().all(|c| c.is_ascii_digit())
+    {
+        return true;
+    }
+    false
+}
+
+fn parse_file_signature(path: &str) -> Option<FileSig> {
+    let clean = path.trim().replace('\\', "/");
+    let base = clean.rsplit('/').next()?.trim();
+    if base.is_empty() {
+        return None;
+    }
+    let low = base.to_ascii_lowercase();
+    let (stem, ext) = low.rsplit_once('.')?;
+    if !DOC_EXTS.contains(&ext) {
+        return None;
+    }
+    let tokens: Vec<String> = stem
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !is_date_or_num_token(t) && t.len() >= 2)
+        .map(str::to_string)
+        .collect();
+    let ext_s = ext.to_string();
+    Some(FileSig {
+        basename: low,
+        ext: ext_s,
+        tokens,
+    })
+}
+
+pub fn extract_file_refs(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\'' | '`')) {
+        let trimmed = raw.trim_matches(|c: char| matches!(c, '.' | ':' | ',' | ';' | '!' | '?'));
+        if trimmed.is_empty() || trimmed.contains("..") {
+            continue;
+        }
+        if let Some((_, ext)) = trimmed.rsplit_once('.') {
+            if DOC_EXTS.contains(&ext.to_ascii_lowercase().as_str()) {
+                let base = trimmed.rsplit('/').next().unwrap_or(trimmed).to_string();
+                if !out.iter().any(|x: &String| x.eq_ignore_ascii_case(&base)) {
+                    out.push(base);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn files_match_producer_consumer(f_out: &str, f_in: &str) -> bool {
+    let Some(s_out) = parse_file_signature(f_out) else {
+        return false;
+    };
+    let Some(s_in) = parse_file_signature(f_in) else {
+        return false;
+    };
+    if s_out.basename == s_in.basename {
+        return true;
+    }
+    if s_out.ext != s_in.ext || s_out.tokens.is_empty() || s_in.tokens.is_empty() {
+        return false;
+    }
+    let out_set: HashSet<&str> = s_out.tokens.iter().map(String::as_str).collect();
+    let in_set: HashSet<&str> = s_in.tokens.iter().map(String::as_str).collect();
+    let shared = out_set.intersection(&in_set).count();
+    shared >= 2 && shared == out_set.len().min(in_set.len())
+}
+
+fn shared_kind_tokens(files: &[String]) -> Vec<String> {
+    let mut sets: Vec<HashSet<String>> = files
+        .iter()
+        .filter_map(|f| parse_file_signature(f))
+        .map(|s| s.tokens.into_iter().collect())
+        .collect();
+    if sets.is_empty() {
+        return Vec::new();
+    }
+    let first = sets.remove(0);
+    let mut common: Vec<String> = first
+        .into_iter()
+        .filter(|t| sets.iter().all(|s| s.contains(t)))
+        .collect();
+    common.sort();
+    common
+}
+
+fn file_ext_of(files: &[String]) -> String {
+    files
+        .iter()
+        .filter_map(|f| parse_file_signature(f).map(|s| s.ext))
+        .next()
+        .unwrap_or_default()
+}
+
+#[derive(Clone, Debug)]
+struct ProducerEdge {
+    to_idx: usize,
+    matched_file: String,
+}
+
+fn collect_company_work(people: &[(crate::Person, Config)]) -> Vec<WorkItemMeta> {
+    let mut all = Vec::new();
+    for (p, p_cfg) in people {
+        if p.id == "default" {
+            continue;
+        }
+        let work_all = load_work(&p_cfg.data_dir);
+        for entry in recent_finished_work(&work_all) {
+            let task = entry["task"].as_str().unwrap_or("").trim().to_string();
+            if task.is_empty() || task.starts_with(UNASKED) {
+                continue;
+            }
+            let summary = entry["summary"].as_str().unwrap_or("").trim().to_string();
+            let outputs: Vec<String> = entry["files"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut inputs = extract_file_refs(&task);
+            inputs.retain(|inf| !outputs.iter().any(|outf| outf.eq_ignore_ascii_case(inf)));
+            all.push(WorkItemMeta {
+                person_id: p.id.clone(),
+                person_name: p.name.clone(),
+                person_role: p.role.clone(),
+                person_data_dir: p_cfg.data_dir.clone(),
+                ts: entry["ts"].as_u64().unwrap_or(0),
+                task,
+                summary,
+                inputs,
+                outputs,
+            });
+        }
+    }
+    all.sort_by_key(|w| w.ts);
+    all
+}
+
+fn generalize_chain_prompt(tasks: &[&str], fixed_input: Option<&str>, step_input_expr: Option<&str>) -> String {
+    let Some(first) = tasks.first().copied() else {
+        return String::new();
+    };
+    let mut out = first.to_string();
+    if tasks.len() >= 2 {
+        // Find differing file refs and replace with template expr
+        let refs0 = extract_file_refs(tasks[0]);
+        let refs1 = extract_file_refs(tasks[1]);
+        if let Some(expr) = step_input_expr {
+            if let Some(in_f) = fixed_input {
+                out = out.replace(in_f, expr);
+            }
+        } else if let (Some(r0), Some(r1)) = (refs0.first(), refs1.first()) {
+            if r0 != r1 {
+                out = out.replace(r0.as_str(), "{{inputs.file}}");
+            }
+        }
+        // Replace differing file outputs / client / date tokens across examples
+        let sigs0: Vec<FileSig> = refs0.iter().filter_map(|r| parse_file_signature(r)).collect();
+        let sigs1: Vec<FileSig> = refs1.iter().filter_map(|r| parse_file_signature(r)).collect();
+        if let (Some(s0), Some(s1)) = (sigs0.last(), sigs1.last()) {
+            let s1_set: HashSet<&str> = s1.tokens.iter().map(String::as_str).collect();
+            for tok in &s0.tokens {
+                if !s1_set.contains(tok.as_str()) {
+                    out = replace_ci_token(&out, tok, "{{inputs.client}}");
+                }
+            }
+        }
+        // Replace YYYY-MM-DD dates with {{inputs.date}}
+        let bytes = out.as_bytes();
+        let mut date_found = None;
+        for i in 0..bytes.len().saturating_sub(9) {
+            let sl = &out[i..i + 10];
+            if sl.len() == 10
+                && sl.as_bytes()[4] == b'-'
+                && sl.as_bytes()[7] == b'-'
+                && sl[0..4].chars().all(|c| c.is_ascii_digit())
+                && sl[5..7].chars().all(|c| c.is_ascii_digit())
+                && sl[8..10].chars().all(|c| c.is_ascii_digit())
+            {
+                date_found = Some(sl.to_string());
+                break;
+            }
+        }
+        if let Some(d) = date_found {
+            out = out.replace(&d, "{{inputs.date}}");
+        }
+    }
+    out
+}
+
+fn replace_ci_token(text: &str, token: &str, replacement: &str) -> String {
+    if token.len() < 3 {
+        return text.to_string();
+    }
+    let low_text = text.to_ascii_lowercase();
+    let low_tok = token.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut idx = 0usize;
+    while let Some(pos) = low_text[idx..].find(&low_tok) {
+        let abs = idx + pos;
+        let before_ok = abs == 0
+            || !text.as_bytes()[abs - 1].is_ascii_alphanumeric();
+        let end = abs + low_tok.len();
+        let after_ok = end >= text.len()
+            || !text.as_bytes()[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            out.push_str(&text[idx..abs]);
+            out.push_str(replacement);
+            idx = end;
+        } else {
+            out.push_str(&text[idx..abs + 1]);
+            idx = abs + 1;
+        }
+    }
+    out.push_str(&text[idx..]);
+    out
+}
+
+#[derive(Clone, Debug)]
+pub struct DetectedChain {
+    pub key: String,
+    pub title: String,
+    pub detail: String,
+    pub pipeline_name: String,
+    pub owners: Vec<(String, PathBuf)>,
+    pub steps_v2: Vec<Value>,
+    pub covered_tasks: Vec<(String, String)>,
+}
+
+pub fn detect_chain_candidates(people: &[(crate::Person, Config)]) -> Vec<DetectedChain> {
+    const MAX_CHAIN_GAP_MS: u64 = 7 * 86_400_000;
+    let items = collect_company_work(people);
+    if items.len() < 2 {
+        return Vec::new();
+    }
+
+    // Build producer -> consumer edges across distinct people
+    let mut edges_from: HashMap<usize, Vec<ProducerEdge>> = HashMap::new();
+    for (i, prod) in items.iter().enumerate() {
+        if prod.outputs.is_empty() {
+            continue;
+        }
+        for (j, cons) in items.iter().enumerate() {
+            if i == j || prod.person_id == cons.person_id {
+                continue;
+            }
+            if prod.ts > 0 && cons.ts > 0 {
+                if cons.ts < prod.ts || cons.ts.saturating_sub(prod.ts) > MAX_CHAIN_GAP_MS {
+                    continue;
+                }
+            }
+            let mut matched = None;
+            'outer: for f_out in &prod.outputs {
+                for f_in in &cons.inputs {
+                    if files_match_producer_consumer(f_out, f_in) {
+                        matched = Some((f_in.clone(), f_out.clone()));
+                        break 'outer;
+                    }
+                }
+            }
+            if let Some((f_in, _)) = matched {
+                edges_from.entry(i).or_default().push(ProducerEdge {
+                    to_idx: j,
+                    matched_file: f_in,
+                });
+            }
+        }
+    }
+
+    let mut has_incoming: HashSet<usize> = HashSet::new();
+    for list in edges_from.values() {
+        for e in list {
+            has_incoming.insert(e.to_idx);
+        }
+    }
+
+    // Enumerate maximal chains starting from nodes without incoming edges (or any node if needed)
+    let mut raw_paths: Vec<Vec<(usize, Option<String>)>> = Vec::new();
+    fn dfs_chain(
+        cur: usize,
+        cur_matched: Option<String>,
+        edges_from: &HashMap<usize, Vec<ProducerEdge>>,
+        items: &[WorkItemMeta],
+        seen_people: &mut HashSet<String>,
+        path: &mut Vec<(usize, Option<String>)>,
+        out: &mut Vec<Vec<(usize, Option<String>)>>,
+    ) {
+        path.push((cur, cur_matched));
+        let mut extended = false;
+        if path.len() < 6 {
+            if let Some(nexts) = edges_from.get(&cur) {
+                for edge in nexts {
+                    let next_pid = &items[edge.to_idx].person_id;
+                    if seen_people.insert(next_pid.clone()) {
+                        extended = true;
+                        dfs_chain(
+                            edge.to_idx,
+                            Some(edge.matched_file.clone()),
+                            edges_from,
+                            items,
+                            seen_people,
+                            path,
+                            out,
+                        );
+                        seen_people.remove(next_pid);
+                    }
+                }
+            }
+        }
+        if !extended && path.len() >= 2 {
+            out.push(path.clone());
+        }
+        path.pop();
+    }
+
+    for i in 0..items.len() {
+        if has_incoming.contains(&i) || !edges_from.contains_key(&i) {
+            continue;
+        }
+        let mut seen = HashSet::new();
+        seen.insert(items[i].person_id.clone());
+        let mut path = Vec::new();
+        dfs_chain(i, None, &edges_from, &items, &mut seen, &mut path, &mut raw_paths);
+    }
+
+    // Group paths by person sequence + output extensions
+    let mut by_sig: BTreeMap<String, Vec<Vec<(usize, Option<String>)>>> = BTreeMap::new();
+    for p in raw_paths {
+        let sig_parts: Vec<String> = p
+            .iter()
+            .map(|(idx, _)| {
+                let it = &items[*idx];
+                format!("{}:{}", it.person_id, file_ext_of(&it.outputs))
+            })
+            .collect();
+        by_sig.entry(sig_parts.join("->")).or_default().push(p);
+    }
+
+    let mut chains = Vec::new();
+    for (_sig, instances) in by_sig {
+        if instances.len() < 2 {
+            continue;
+        }
+        // Verify each step has consistent file kind across instances
+        let n_steps = instances[0].len();
+        let mut kind_ok = true;
+        let mut step_kinds = Vec::with_capacity(n_steps);
+        for s in 0..n_steps {
+            let outs: Vec<String> = instances
+                .iter()
+                .filter_map(|inst| items[inst[s].0].outputs.first().cloned())
+                .collect();
+            let common = shared_kind_tokens(&outs);
+            if common.is_empty() && outs.len() >= 2 {
+                kind_ok = false;
+                break;
+            }
+            step_kinds.push(common.join("-"));
+        }
+        if !kind_ok {
+            continue;
+        }
+
+        let mut owners: Vec<(String, PathBuf)> = Vec::new();
+        let mut owner_names: Vec<String> = Vec::new();
+        let mut covered_tasks: Vec<(String, String)> = Vec::new();
+        let mut steps_v2: Vec<Value> = Vec::new();
+
+        for s in 0..n_steps {
+            let sample = &items[instances[0][s].0];
+            if !owners.iter().any(|(id, _)| id == &sample.person_id) {
+                owners.push((sample.person_id.clone(), sample.person_data_dir.clone()));
+                owner_names.push(if sample.person_name.trim().is_empty() {
+                    sample.person_id.clone()
+                } else {
+                    sample.person_name.clone()
+                });
+            }
+            let tasks_for_step: Vec<&str> = instances
+                .iter()
+                .map(|inst| items[inst[s].0].task.as_str())
+                .collect();
+            for inst in &instances {
+                let it = &items[inst[s].0];
+                covered_tasks.push((it.person_id.clone(), it.task.clone()));
+            }
+            let step_id = format!("step_{}", s + 1);
+            let matched_in = instances[0][s].1.as_deref();
+            let prev_expr = if s > 0 {
+                Some(format!("{{{{steps.step_{s}.files[0]}}}}"))
+            } else {
+                None
+            };
+            let prompt = generalize_chain_prompt(&tasks_for_step, matched_in, prev_expr.as_deref());
+            let mut step_obj = json!({
+                "id": step_id,
+                "label": if step_kinds[s].is_empty() {
+                    format!("Step {} ({})", s + 1, sample.person_id)
+                } else {
+                    format!("{} ({})", step_kinds[s], sample.person_id)
+                },
+                "kind": "agent",
+                "owner": sample.person_id,
+                "prompt": prompt,
+            });
+            if let Some(expr) = prev_expr {
+                step_obj["attach"] = json!([expr]);
+            }
+            steps_v2.push(step_obj);
+        }
+
+        let key = format!(
+            "chain:{}",
+            owners
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>()
+                .join("-")
+        );
+        let pipeline_name = format!("{} handoff workflow", owner_names.join(" -> "));
+        let title = format!("Would this help? Connect your {n_steps}-step workflow: {pipeline_name}");
+        let detail = format!(
+            "{} pass work along this same {n_steps}-step chain ({} times). Approve once to connect it as a shared cross-person workflow.",
+            owner_names.join(", "),
+            instances.len(),
+        );
+        chains.push(DetectedChain {
+            key,
+            title,
+            detail,
+            pipeline_name,
+            owners,
+            steps_v2,
+            covered_tasks,
+        });
+    }
+    chains
+}
+
+#[derive(Clone, Debug)]
+struct JobSig {
+    input_exts: Vec<String>,
+    output_exts: Vec<String>,
+    input_header: Option<String>,
+    output_header: Option<String>,
+    op_tokens: BTreeSet<String>,
+}
+
+fn read_csv_header(workspace_dir: &Path, filename: &str) -> Option<String> {
+    let lower = filename.to_ascii_lowercase();
+    if !lower.ends_with(".csv") && !lower.ends_with(".tsv") {
+        return None;
+    }
+    let full = crate::tools::sandbox_path(workspace_dir, filename).ok()?;
+    let content = std::fs::read_to_string(full).ok()?;
+    let first = content.lines().next()?.trim();
+    if first.is_empty() {
+        return None;
+    }
+    Some(
+        first
+            .split([',', '\t'])
+            .map(|c| c.trim().to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
+fn job_signature_of(item: &WorkItemMeta) -> JobSig {
+    let mut input_exts: Vec<String> = item
+        .inputs
+        .iter()
+        .filter_map(|f| parse_file_signature(f).map(|s| s.ext))
+        .collect();
+    input_exts.sort();
+    input_exts.dedup();
+    let mut output_exts: Vec<String> = item
+        .outputs
+        .iter()
+        .filter_map(|f| parse_file_signature(f).map(|s| s.ext))
+        .collect();
+    output_exts.sort();
+    output_exts.dedup();
+
+    let ws = item.person_data_dir.join("workspace");
+    let input_header = item
+        .inputs
+        .iter()
+        .find_map(|f| read_csv_header(&ws, f));
+    let output_header = item
+        .outputs
+        .iter()
+        .find_map(|f| read_csv_header(&ws, f));
+
+    // Strip filenames and numbers from task before tokenizing operation words
+    let mut stripped = item.task.to_ascii_lowercase();
+    for f in item.inputs.iter().chain(item.outputs.iter()) {
+        stripped = stripped.replace(&f.to_ascii_lowercase(), " ");
+    }
+    let op_tokens: BTreeSet<String> = stripped
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 3 && !w.chars().all(|c| c.is_ascii_digit()) && !GENERIC_JOB_STOPWORDS.contains(w))
+        .map(str::to_string)
+        .collect();
+
+    JobSig {
+        input_exts,
+        output_exts,
+        input_header,
+        output_header,
+        op_tokens,
+    }
+}
+
+fn sigs_compatible(a: &JobSig, b: &JobSig) -> bool {
+    if a.input_exts.is_empty() || a.output_exts.is_empty() {
+        return false;
+    }
+    if a.input_exts != b.input_exts || a.output_exts != b.output_exts {
+        return false;
+    }
+    match (&a.input_header, &b.input_header) {
+        (Some(ha), Some(hb)) if ha != hb => return false,
+        (Some(_), None) | (None, Some(_)) => return false,
+        _ => {}
+    }
+    match (&a.output_header, &b.output_header) {
+        (Some(ha), Some(hb)) if ha != hb => return false,
+        (Some(_), None) | (None, Some(_)) => return false,
+        _ => {}
+    }
+    let inter = a.op_tokens.intersection(&b.op_tokens).count();
+    let union = a.op_tokens.union(&b.op_tokens).count();
+    if union == 0 {
+        return false;
+    }
+    let jaccard = inter as f64 / union as f64;
+    if a.input_header.is_some() && a.output_header.is_some() {
+        inter >= 2 && jaccard >= 0.35
+    } else {
+        inter >= 3 && jaccard >= 0.55
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SameJobCandidate {
+    pub owners: Vec<(String, PathBuf)>,
+    pub items: Vec<WorkItemMeta>,
+    pub input_header: Option<String>,
+    pub output_header: Option<String>,
+}
+
+pub fn detect_same_job_groups(
+    people: &[(crate::Person, Config)],
+    covered_tasks: &HashMap<String, Vec<String>>,
+) -> Vec<SameJobCandidate> {
+    let all = collect_company_work(people);
+    let filtered: Vec<(WorkItemMeta, JobSig)> = all
+        .into_iter()
+        .filter(|w| {
+            !covered_tasks
+                .get(&w.person_id)
+                .is_some_and(|list| list.iter().any(|t| t == &w.task))
+        })
+        .map(|w| {
+            let sig = job_signature_of(&w);
+            (w, sig)
+        })
+        .collect();
+
+    let mut used = vec![false; filtered.len()];
+    let mut groups = Vec::new();
+    for i in 0..filtered.len() {
+        if used[i] {
+            continue;
+        }
+        let mut members_idx = vec![i];
+        used[i] = true;
+        for j in (i + 1)..filtered.len() {
+            if !used[j] && sigs_compatible(&filtered[i].1, &filtered[j].1) {
+                used[j] = true;
+                members_idx.push(j);
+            }
+        }
+        let mut distinct_owners: Vec<(String, PathBuf)> = Vec::new();
+        let mut items = Vec::new();
+        for idx in members_idx {
+            let it = filtered[idx].0.clone();
+            if !distinct_owners.iter().any(|(id, _)| id == &it.person_id) {
+                distinct_owners.push((it.person_id.clone(), it.person_data_dir.clone()));
+            }
+            items.push(it);
+        }
+        if distinct_owners.len() >= 2 && items.len() >= 3 {
+            groups.push(SameJobCandidate {
+                owners: distinct_owners,
+                items,
+                input_header: filtered[i].1.input_header.clone(),
+                output_header: filtered[i].1.output_header.clone(),
+            });
+        }
+    }
+    groups
+}
+
+fn confirm_same_job_with_model(
+    root_cfg: &Config,
+    group: &SameJobCandidate,
+    existing_tools: &[String],
+) -> Option<(String, String, String, Vec<String>, String)> {
+    // Pick up to 2 sample tasks per person so the model clearly sees cross-person parameter differences
+    let mut samples = Vec::new();
+    for (oid, odir) in &group.owners {
+        for it in group.items.iter().filter(|w| &w.person_id == oid).rev().take(2) {
+            samples.push(json!({
+                "person": oid,
+                "task": truncate(&redact_for_model(odir, &it.task), 320),
+                "outputs": it.outputs,
+            }));
+        }
+    }
+    let system = concat!(
+        "You inspect jobs done by 2 or more employees and decide whether they are ALL doing the EXACT SAME job differing only in parameters ",
+        "(for example different tax rate/percentage, branch name, threshold, or filenames), OR whether they are different/unrelated jobs.\n",
+        "Rules:\n",
+        "- Only return same_job=true when every person's job performs the exact same data transformation/calculation and one parameterized tool can serve all of them.\n",
+        "- Never merge unrelated jobs that merely share words like 'weekly', 'order', 'report', or 'harbor'.\n",
+        "- Put every difference across the employees (e.g. input_file, tax_rate_pct, out_file) into params.\n",
+        "- Reply strictly with valid JSON:\n",
+        "  {\"same_job\": false, \"reason\": \"...\"}\n",
+        "  {\"same_job\": true, \"key\": \"short-slug\", \"tool_name\": \"plain name\", \"tool_description\": \"one plain sentence\", \"params\": [\"file\", \"rate\", \"out_file\"], \"diff_summary\": \"one sentence noting what varies across people\"}"
+    );
+    let user = json!({
+        "input_schema": group.input_header,
+        "output_schema": group.output_header,
+        "existing_tools": existing_tools,
+        "samples": samples,
+    })
+    .to_string();
+    let messages = vec![
+        json!({ "role": "system", "content": system }),
+        json!({ "role": "user", "content": user }),
+    ];
+    let (reply, _) = call_model_with_usage(root_cfg, "ergon-proactive-offers", &messages).ok()?;
+    if reply["same_job"].as_bool() != Some(true) {
+        return None;
+    }
+    let key = slugify(reply["key"].as_str().or(reply["tool_name"].as_str()).unwrap_or(""));
+    let tool_name = sanitize_user_text(reply["tool_name"].as_str().unwrap_or(&key));
+    let tool_desc = sanitize_user_text(reply["tool_description"].as_str().unwrap_or(""));
+    let params: Vec<String> = reply["params"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).collect())
+        .unwrap_or_default();
+    let diff = sanitize_user_text(reply["diff_summary"].as_str().unwrap_or(""));
+    if key.is_empty() || tool_name.is_empty() || params.len() < 2 {
+        return None;
+    }
+    Some((key, tool_name, tool_desc, params, diff))
+}
+
+fn shared_builder_task(plan: &SharedToolBuildPlan) -> String {
+    let jobs_desc: Vec<String> = plan
+        .jobs
+        .iter()
+        .map(|j| {
+            format!(
+                "- [{}] {} (wrote: {}; summary: {})",
+                j["person"].as_str().unwrap_or(""),
+                j["task"].as_str().unwrap_or(""),
+                j["files"]
+                    .as_array()
+                    .map(|f| f.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
+                    .unwrap_or_default(),
+                j["summary"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    format!(
+        "{UNASKED}A shared parameterized tool for {tool}\n\n\
+         Multiple colleagues do this same job with parameter differences ({diff}): {what}.\n\
+         Make ONE shared parameterized tool with parameters: [{params}]. NEVER hardcode one colleague's rate, branch, or filename inside the script — compute from the parameters!\n\
+         1. Call learn_task once for the example script and rules; skip asking questions and skip telling your person.\n\
+         2. Read your newest input file and output file from your workspace so your test uses real numbers from them.\n\
+         3. Call build_tool with:\n\
+            - \"params\": [{params_json}]\n\
+            - \"tests\": at least 2 test cases exercising DIFFERENT parameter values from the colleagues' examples (e.g. different rates/options) so you prove the parameter works;\n\
+            - \"try_on\": [your newest input file], \"try_args\": [every parameter value in order matching your newest job].\n\
+         Do not do the job again, do not change or delete a file, do not send anything. When build_tool says it waits for their yes, finish with done.\n\n\
+         Colleagues' recent examples:\n{jobs}",
+        tool = plan.tool_name,
+        diff = plan.diff_summary,
+        what = plan.tool_description,
+        params = plan.params_hint.join(", "),
+        params_json = plan
+            .params_hint
+            .iter()
+            .map(|p| format!("\"{p}\""))
+            .collect::<Vec<_>>()
+            .join(", "),
+        jobs = jobs_desc.join("\n"),
+    )
+}
+
+pub fn build_shared_in_background(plan: SharedToolBuildPlan, library: std::sync::Arc<std::sync::Mutex<Library>>, events: RunEventBus) {
+    std::thread::spawn(move || {
+        let _slot = BuildSlot::wait();
+        let store: crate::SharedStore = std::sync::Arc::new(std::sync::Mutex::new(crate::Store::default()));
+        let tid = store.lock().unwrap().create_thread();
+        let opts = crate::AgentLoopOptions { spend_cap_usd: Some(BUILD_CAP_USD), max_steps: 24, ..crate::AgentLoopOptions::default() };
+        let ctx = crate::ToolCtx {
+            library,
+            root_data_dir: crate::records::infer_root_data_dir(&plan.builder_cfg.data_dir),
+            person_id: plan.builder_person_id.clone(),
+        };
+        let task = shared_builder_task(&plan);
+        let started = now_millis();
+        match crate::tool_builder::unasked_shared(plan.own_results.clone(), plan.owners.clone(), || {
+            crate::run_agent_with_options(&plan.builder_cfg, &ctx, &store, &tid, &task, &[], None, opts)
+        }) {
+            Err(e) => crate::logging::warn("ergon::proactive_offers", &format!("background shared tool build ended: {e}")),
+            Ok(_) => {
+                let notes = load_notifications(&plan.builder_cfg.data_dir);
+                if let Some(n) = notes.iter().rev().find(|n| n.kind == "approval_parked" && n.ts_ms >= started && n.title.starts_with("Would this help?")) {
+                    push_notification(&events, &plan.builder_person_id, n, notes.iter().filter(|n| !n.read).count());
+                }
+            }
+        }
+    });
+}
+
+pub fn settle_chain_offer_decision(
+    root_data_dir: &Path,
+    approver_person_id: &str,
+    decision: &Value,
+    approve: bool,
+) -> String {
+    if !approve {
+        return "You said no — cross-person workflow was not created.".to_string();
+    }
+    let pl = &decision["pipeline"];
+    let name = pl["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Cross-Person Workflow")
+        .to_string();
+    let description = pl["description"].as_str().unwrap_or("").to_string();
+    let steps = match crate::pipelines::parse_steps_v2(&pl["steps_v2"]) {
+        Ok(s) => s,
+        Err(e) => return format!("Approved, but invalid pipeline steps: {e}"),
+    };
+    let owners: Vec<String> = decision["coordinated_owners"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let now = now_millis();
+    let id = format!("{}-{now}", slugify(&name));
+    let cp = crate::pipelines::CompanyPipeline {
+        id: id.clone(),
+        name: name.clone(),
+        description,
+        source: "noticed".to_string(),
+        created_by: approver_person_id.to_string(),
+        created_ms: now,
+        updated_ms: now,
+        steps,
+        owners,
+    };
+    match crate::pipelines::save_company_pipeline(root_data_dir, cp) {
+        Ok(_) => format!("Approved and saved \"{name}\" ({id}) in company workflows."),
+        Err(e) => format!("Approved, but could not save company pipeline: {e}"),
+    }
+}
+
+pub fn analyze_company_offers(
+    root_cfg: &Config,
+    people: &[(crate::Person, Config)],
+    library: &Library,
+    events: Option<&RunEventBus>,
+) -> CompanyOfferAnalysis {
+    let mut out = CompanyOfferAnalysis::default();
+
+    // Load already-known chain keys so we never duplicate a coordinated card or pipeline
+    let existing_chains: HashSet<String> = {
+        let ccards = crate::records::coordinated_cards_path(&root_cfg.data_dir);
+        let mut keys: HashSet<String> = std::fs::read_to_string(&ccards)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["cards"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|c| c["key"].as_str().map(str::to_string))
+            .collect();
+        for cp in crate::pipelines::load_company_pipelines(&root_cfg.data_dir) {
+            keys.insert(format!("chain:{}", cp.owners.join("-")));
+        }
+        keys
+    };
+
+    // 1. Producer -> Consumer cross-person chains -> ONE coordinated card to owners
+    for chain in detect_chain_candidates(people) {
+        for (pid, task) in &chain.covered_tasks {
+            out.covered_people.insert(pid.clone());
+            out.covered_tasks_by_person
+                .entry(pid.clone())
+                .or_default()
+                .push(task.clone());
+        }
+        if existing_chains.contains(&chain.key) {
+            continue;
+        }
+        let owner_refs: Vec<(&str, PathBuf)> = chain
+            .owners
+            .iter()
+            .map(|(id, dir)| (id.as_str(), dir.clone()))
+            .collect();
+        let did = crate::records::add_coordinated_decision(
+            &root_cfg.data_dir,
+            &owner_refs,
+            "chain_offer",
+            &chain.title,
+            None,
+            json!({
+                "key": chain.key,
+                "detail": chain.detail,
+                "severity": "info",
+                "pipeline": {
+                    "name": chain.pipeline_name,
+                    "description": chain.detail,
+                    "steps_v2": chain.steps_v2,
+                },
+            }),
+        );
+        for (pid, pdir) in &chain.owners {
+            emit_notification(
+                pdir,
+                events,
+                pid,
+                "approval_parked",
+                &chain.title,
+                &chain.detail,
+                "decision",
+                &did,
+            );
+        }
+        out.chain_cards.push(json!({
+            "id": did,
+            "key": chain.key,
+            "title": chain.title,
+            "owners": chain.owners.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        }));
+    }
+
+    // 2. Same-job across >= 2 employees -> ONE shared parameterized tool
+    let candidates = detect_same_job_groups(people, &out.covered_tasks_by_person);
+    out.same_job_groups = candidates.clone();
+
+    if root_cfg.model_configured() && !candidates.is_empty() {
+        let tools_list = known_tools(&root_cfg.data_dir, library);
+        for group in candidates {
+            // Skip if any owner already has a pending/settled shared tool offer for this work
+            let already_offered = group.owners.iter().any(|(_, dir)| {
+                crate::records::load_decisions(dir).iter().any(|d| {
+                    d["kind"] == "tool_offer" && d["shared_tool"].as_bool() == Some(true)
+                })
+            });
+            if already_offered {
+                for it in &group.items {
+                    out.covered_people.insert(it.person_id.clone());
+                    out.covered_tasks_by_person
+                        .entry(it.person_id.clone())
+                        .or_default()
+                        .push(it.task.clone());
+                }
+                continue;
+            }
+            if let Some((key, tool_name, tool_desc, params_hint, diff_summary)) =
+                confirm_same_job_with_model(root_cfg, &group, &tools_list)
+            {
+                let (builder_id, _) = group.owners[0].clone();
+                let builder_cfg = people
+                    .iter()
+                    .find(|(p, _)| p.id == builder_id)
+                    .map(|(_, c)| c.clone())
+                    .unwrap_or_else(|| root_cfg.clone());
+                let mut jobs_json = Vec::new();
+                let mut own_results = Vec::new();
+                // Put builder's newest jobs first, plus 1 example per other colleague
+                let mut builder_items: Vec<&WorkItemMeta> = group
+                    .items
+                    .iter()
+                    .filter(|w| w.person_id == builder_id)
+                    .collect();
+                builder_items.reverse();
+                for it in builder_items.iter().take(3) {
+                    for f in &it.outputs {
+                        if !own_results.contains(f) {
+                            own_results.push(f.clone());
+                        }
+                    }
+                    jobs_json.push(json!({
+                        "person": it.person_id,
+                        "task": truncate(&redact_for_model(&it.person_data_dir, &it.task), 320),
+                        "summary": truncate(&redact_for_model(&it.person_data_dir, &it.summary), 240),
+                        "files": it.outputs,
+                    }));
+                }
+                for (oid, _) in group.owners.iter().skip(1) {
+                    if let Some(it) = group.items.iter().rev().find(|w| &w.person_id == oid) {
+                        jobs_json.push(json!({
+                            "person": it.person_id,
+                            "task": truncate(&redact_for_model(&it.person_data_dir, &it.task), 320),
+                            "summary": truncate(&redact_for_model(&it.person_data_dir, &it.summary), 240),
+                            "files": it.outputs,
+                        }));
+                    }
+                }
+                let covered_tasks: Vec<(String, String)> = group
+                    .items
+                    .iter()
+                    .map(|w| (w.person_id.clone(), w.task.clone()))
+                    .collect();
+                for (pid, task) in &covered_tasks {
+                    out.covered_people.insert(pid.clone());
+                    out.covered_tasks_by_person
+                        .entry(pid.clone())
+                        .or_default()
+                        .push(task.clone());
+                }
+                out.shared_plans.push(SharedToolBuildPlan {
+                    key,
+                    builder_person_id: builder_id,
+                    builder_cfg,
+                    owners: group.owners,
+                    tool_name,
+                    tool_description: tool_desc,
+                    params_hint,
+                    diff_summary,
+                    jobs: jobs_json,
+                    own_results,
+                    covered_tasks,
+                });
+            }
+        }
+    }
+
+    out
 }
 
 #[cfg(test)]

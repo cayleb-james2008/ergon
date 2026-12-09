@@ -1590,6 +1590,349 @@ pub(super) fn try_route_knowledge_and_routines(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
+        ("POST", "/api/company/pipelines/validate") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let (status, payload) =
+                pipelines::validate_pipeline_payload(&state.cfg, &state.library, &parsed);
+            respond_json(stream, status, &payload)
+        }
+        ("POST", "/api/company/pipelines/run") => {
+            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                json!({})
+            } else {
+                match serde_json::from_slice(&req.body) {
+                    Ok(v) => v,
+                    Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+                }
+            };
+            let ctx = ToolCtx {
+                library: state.library.clone(),
+                root_data_dir: state.cfg.data_dir.clone(),
+                person_id: person.id.clone(),
+            };
+            let env = pipeline_exec_env(state, person, runtime, &ctx);
+            match pipelines::create_and_start_company_pipeline(env, &parsed, true) {
+                Ok(run) => respond_json(stream, 202, &json!({ "run": run.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("GET", "/api/company/pipelines/runs") => {
+            let is_admin = super::routes_enterprise::is_admin_caller(
+                state,
+                req,
+                person,
+                principal,
+                auth_enforced,
+            );
+            let status_filter = query_param(&req.query, "status");
+            let limit = query_param(&req.query, "limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(50)
+                .clamp(1, 200);
+            let runs = pipelines::list_company_runs_for(
+                &state.cfg,
+                &person.id,
+                is_admin,
+                status_filter.as_deref(),
+                limit,
+            );
+            let items: Vec<Value> = runs.into_iter().map(|r| r.to_json()).collect();
+            respond_json(stream, 200, &json!({ "runs": items }))
+        }
+        ("POST", path)
+            if path.starts_with("/api/company/pipelines/runs/") && path.ends_with("/resume") =>
+        {
+            let is_admin = super::routes_enterprise::is_admin_caller(
+                state,
+                req,
+                person,
+                principal,
+                auth_enforced,
+            );
+            let raw_id = path
+                .strip_prefix("/api/company/pipelines/runs/")
+                .and_then(|r| r.strip_suffix("/resume"))
+                .unwrap_or("")
+                .trim();
+            let run_id = percent_decode(raw_id).trim().to_string();
+            if run_id.is_empty() || run_id.contains('/') || run_id.contains("..") {
+                return Some(respond_err(stream, 400, "invalid pipeline run id"));
+            }
+            let Some(existing) = pipelines::get_company_run(&state.cfg.data_dir, &run_id) else {
+                return Some(respond_err(stream, 404, "company pipeline run not found"));
+            };
+            if !pipelines::company_run_visible_to(&state.cfg, &existing, &person.id, is_admin) {
+                return Some(respond_err(stream, 403, "forbidden: you are not a step owner for this pipeline run"));
+            }
+            if !is_admin {
+                if let Some(cp) = existing.pending_checkpoints().first() {
+                    let step_owner = existing
+                        .step_states
+                        .get(cp.step_index)
+                        .and_then(|s| s.metrics.get("owner_person_id"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            existing
+                                .steps
+                                .get(cp.step_index)
+                                .and_then(|s| s.owner())
+                                .and_then(|o| {
+                                    crate::agent_handoff::resolve_target_for_pipeline(&state.cfg, &person.id, &o)
+                                        .ok()
+                                        .map(|p| p.id)
+                                })
+                        });
+                    if let Some(owner_id) = step_owner {
+                        if owner_id != person.id {
+                            return Some(respond_err(
+                                stream,
+                                403,
+                                "forbidden: only the checkpoint step owner or an admin can settle this checkpoint",
+                            ));
+                        }
+                    }
+                }
+            }
+            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                json!({})
+            } else {
+                match serde_json::from_slice(&req.body) {
+                    Ok(v) => v,
+                    Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+                }
+            };
+            let ctx = ToolCtx {
+                library: state.library.clone(),
+                root_data_dir: state.cfg.data_dir.clone(),
+                person_id: person.id.clone(),
+            };
+            let env = pipeline_exec_env(state, person, runtime, &ctx);
+            match pipelines::resume_pipeline(env, &run_id, &parsed, true) {
+                Ok(run) => respond_json(stream, 202, &json!({ "run": run.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("POST", path)
+            if path.starts_with("/api/company/pipelines/runs/") && path.ends_with("/cancel") =>
+        {
+            let is_admin = super::routes_enterprise::is_admin_caller(
+                state,
+                req,
+                person,
+                principal,
+                auth_enforced,
+            );
+            let raw_id = path
+                .strip_prefix("/api/company/pipelines/runs/")
+                .and_then(|r| r.strip_suffix("/cancel"))
+                .unwrap_or("")
+                .trim();
+            let run_id = percent_decode(raw_id).trim().to_string();
+            if run_id.is_empty() || run_id.contains('/') || run_id.contains("..") {
+                return Some(respond_err(stream, 400, "invalid pipeline run id"));
+            }
+            let Some(existing) = pipelines::get_company_run(&state.cfg.data_dir, &run_id) else {
+                return Some(respond_err(stream, 404, "company pipeline run not found"));
+            };
+            if !pipelines::company_run_visible_to(&state.cfg, &existing, &person.id, is_admin) {
+                return Some(respond_err(stream, 403, "forbidden: you are not a step owner for this pipeline run"));
+            }
+            let ctx = ToolCtx {
+                library: state.library.clone(),
+                root_data_dir: state.cfg.data_dir.clone(),
+                person_id: person.id.clone(),
+            };
+            let env = pipeline_exec_env(state, person, runtime, &ctx);
+            match pipelines::cancel_pipeline(&env, &run_id) {
+                Ok(run) => respond_json(stream, 200, &json!({ "run": run.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("GET", path) if path.starts_with("/api/company/pipelines/runs/") => {
+            let is_admin = super::routes_enterprise::is_admin_caller(
+                state,
+                req,
+                person,
+                principal,
+                auth_enforced,
+            );
+            let raw_id = path.trim_start_matches("/api/company/pipelines/runs/").trim();
+            let run_id = percent_decode(raw_id).trim().to_string();
+            if run_id.is_empty() || run_id.contains('/') || run_id.contains("..") {
+                return Some(respond_err(stream, 400, "invalid pipeline run id"));
+            }
+            match pipelines::get_company_run(&state.cfg.data_dir, &run_id) {
+                Some(run) => {
+                    if !pipelines::company_run_visible_to(&state.cfg, &run, &person.id, is_admin) {
+                        return Some(respond_err(stream, 403, "forbidden: you are not a step owner for this pipeline run"));
+                    }
+                    respond_json(stream, 200, &json!({ "run": run.to_json() }))
+                }
+                None => respond_err(stream, 404, "company pipeline run not found"),
+            }
+        }
+        ("GET", "/api/company/pipelines") => {
+            let is_admin = super::routes_enterprise::is_admin_caller(
+                state,
+                req,
+                person,
+                principal,
+                auth_enforced,
+            );
+            let items: Vec<Value> =
+                pipelines::list_company_pipelines_for(&state.cfg, &person.id, is_admin)
+                    .into_iter()
+                    .map(|p| p.to_json())
+                    .collect();
+            respond_json(stream, 200, &json!({ "pipelines": items }))
+        }
+        ("POST", "/api/company/pipelines") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let steps = match pipelines::parse_steps_v2(&parsed["steps_v2"]) {
+                Ok(s) => s,
+                Err(e) => return Some(respond_err(stream, 400, &e)),
+            };
+            let name = parsed["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Cross-Person Pipeline")
+                .to_string();
+            let description = parsed["description"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let source = parsed["source"]
+                .as_str()
+                .unwrap_or("manual")
+                .trim()
+                .to_string();
+            let now = records::now_millis();
+            let id = parsed["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(crate::slugify)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("{}-{now}", crate::slugify(&name)));
+            let owners = pipelines::resolve_pipeline_owners(&state.cfg, &person.id, &steps);
+            let cp = pipelines::CompanyPipeline {
+                id,
+                name,
+                description,
+                source,
+                created_by: person.id.clone(),
+                created_ms: now,
+                updated_ms: now,
+                steps,
+                owners,
+            };
+            match pipelines::save_company_pipeline(&state.cfg.data_dir, cp) {
+                Ok(saved) => respond_json(stream, 201, &json!({ "pipeline": saved.to_json() })),
+                Err(e) => respond_err(stream, 500, &e),
+            }
+        }
+        ("POST", path)
+            if path.starts_with("/api/company/pipelines/") && path.ends_with("/run") =>
+        {
+            let is_admin = super::routes_enterprise::is_admin_caller(
+                state,
+                req,
+                person,
+                principal,
+                auth_enforced,
+            );
+            let raw_id = path
+                .strip_prefix("/api/company/pipelines/")
+                .and_then(|r| r.strip_suffix("/run"))
+                .unwrap_or("")
+                .trim();
+            let pid = percent_decode(raw_id).trim().to_string();
+            if pid.is_empty() || pid.contains('/') || pid.contains("..") {
+                return Some(respond_err(stream, 400, "invalid pipeline id"));
+            }
+            let Some(existing) = pipelines::get_company_pipeline(&state.cfg.data_dir, &pid) else {
+                return Some(respond_err(stream, 404, "company pipeline not found"));
+            };
+            if !pipelines::company_pipeline_visible_to(&state.cfg, &existing, &person.id, is_admin) {
+                return Some(respond_err(stream, 403, "forbidden: you are not a step owner for this pipeline"));
+            }
+            let mut parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                json!({})
+            } else {
+                match serde_json::from_slice::<Value>(&req.body) {
+                    Ok(v) if v.is_object() => v,
+                    _ => return Some(respond_err(stream, 400, "request body must be a JSON object")),
+                }
+            };
+            parsed["pipeline_id"] = json!(pid);
+            let ctx = ToolCtx {
+                library: state.library.clone(),
+                root_data_dir: state.cfg.data_dir.clone(),
+                person_id: person.id.clone(),
+            };
+            let env = pipeline_exec_env(state, person, runtime, &ctx);
+            match pipelines::create_and_start_company_pipeline(env, &parsed, true) {
+                Ok(run) => respond_json(stream, 202, &json!({ "run": run.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("GET", path) if path.starts_with("/api/company/pipelines/") => {
+            let is_admin = super::routes_enterprise::is_admin_caller(
+                state,
+                req,
+                person,
+                principal,
+                auth_enforced,
+            );
+            let raw_id = path.trim_start_matches("/api/company/pipelines/").trim();
+            let pid = percent_decode(raw_id).trim().to_string();
+            if pid.is_empty() || pid.contains('/') || pid.contains("..") {
+                return Some(respond_err(stream, 400, "invalid pipeline id"));
+            }
+            match pipelines::get_company_pipeline(&state.cfg.data_dir, &pid) {
+                Some(cp) => {
+                    if !pipelines::company_pipeline_visible_to(&state.cfg, &cp, &person.id, is_admin) {
+                        return Some(respond_err(stream, 403, "forbidden: you are not a step owner for this pipeline"));
+                    }
+                    respond_json(stream, 200, &json!({ "pipeline": cp.to_json() }))
+                }
+                None => respond_err(stream, 404, "company pipeline not found"),
+            }
+        }
+        ("DELETE", path) if path.starts_with("/api/company/pipelines/") => {
+            let is_admin = super::routes_enterprise::is_admin_caller(
+                state,
+                req,
+                person,
+                principal,
+                auth_enforced,
+            );
+            let raw_id = path.trim_start_matches("/api/company/pipelines/").trim();
+            let pid = percent_decode(raw_id).trim().to_string();
+            if pid.is_empty() || pid.contains('/') || pid.contains("..") {
+                return Some(respond_err(stream, 400, "invalid pipeline id"));
+            }
+            let Some(cp) = pipelines::get_company_pipeline(&state.cfg.data_dir, &pid) else {
+                return Some(respond_err(stream, 404, "company pipeline not found"));
+            };
+            if !is_admin && cp.created_by != person.id {
+                return Some(respond_err(stream, 403, "forbidden: only the creator or an admin can delete this pipeline"));
+            }
+            match pipelines::delete_company_pipeline(&state.cfg.data_dir, &pid) {
+                Ok(true) => respond_json(stream, 200, &json!({ "deleted": pid })),
+                Ok(false) => respond_err(stream, 404, "company pipeline not found"),
+                Err(e) => respond_err(stream, 500, &e),
+            }
+        }
         _ => return None,
     })
 }

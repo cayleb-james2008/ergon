@@ -109,6 +109,17 @@ fn settle_decision_for_card_action(
             records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
                 .unwrap_or(decision);
         (updated, final_outcome)
+    } else if decision["kind"].as_str() == Some("chain_offer") {
+        let final_outcome = crate::proactive_offers::settle_chain_offer_decision(
+            &root_cfg.data_dir,
+            &person.id,
+            &decision,
+            approve,
+        );
+        let updated =
+            records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
+                .unwrap_or(decision);
+        (updated, final_outcome)
     } else if decision["kind"].as_str() == Some("tool_offer") {
         let final_outcome = {
             let mut lib = state.library.lock().unwrap();
@@ -178,6 +189,7 @@ fn settle_decision_for_card_action(
     } else if decision["kind"].as_str() == Some("connector_delivery") {
         if let Some(linked_run) =
             pipelines::find_run_by_checkpoint_id(&runtime.cfg.data_dir, decision_id)
+                .or_else(|| pipelines::find_company_run_by_checkpoint_id(&root_cfg.data_dir, decision_id))
         {
             let env = pipeline_exec_env(
                 state,

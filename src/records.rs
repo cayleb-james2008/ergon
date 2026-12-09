@@ -761,6 +761,108 @@ pub fn add_decision_with(
     id
 }
 
+pub fn coordinated_cards_path(root_data_dir: &Path) -> std::path::PathBuf {
+    root_data_dir.join("company").join("coordinated_cards.json")
+}
+
+/// Create ONE coordinated decision card shared across `owners` (e.g. a cross-person chain card).
+/// Stores the canonical card in `company/coordinated_cards.json` (`0600`) and mirrors the exact
+/// same `id` into each owner's `decisions.json`. Settling by any owner settles it for all owners.
+pub fn add_coordinated_decision(
+    root_data_dir: &Path,
+    owners: &[(&str, std::path::PathBuf)],
+    kind: &str,
+    summary: &str,
+    path: Option<&str>,
+    extra: Value,
+) -> String {
+    let ts = now_millis();
+    let id = format!("dc{ts}-{}", next_seq());
+    let owner_ids: Vec<&str> = owners.iter().map(|(pid, _)| *pid).collect();
+    let mut item = json!({});
+    if let Some(obj) = extra.as_object() {
+        for (k, v) in obj {
+            item[k] = v.clone();
+        }
+    }
+    for (k, v) in [
+        ("id", json!(id)),
+        ("ts", json!(ts)),
+        ("kind", json!(kind)),
+        ("summary", json!(summary)),
+        ("path", json!(path)),
+        ("thread_id", json!("")),
+        ("status", json!("pending")),
+        ("resolved_ts", Value::Null),
+        ("outcome", Value::Null),
+        ("coordinated_owners", json!(owner_ids)),
+    ] {
+        item[k] = v;
+    }
+
+    let cpath = coordinated_cards_path(root_data_dir);
+    let _ = with_records_lock(root_data_dir, || {
+        let mut cards = load_array(&cpath, "cards");
+        cards.push(item.clone());
+        let body = json!({ "cards": cards }).to_string();
+        let _ = crate::tools::atomic_write_bytes_with_mode(&cpath, body.as_bytes(), Some(0o600));
+    });
+
+    for (_pid, pdir) in owners {
+        with_records_lock(pdir, || {
+            let mut items = load_decisions(pdir);
+            if !items.iter().any(|d| d["id"].as_str() == Some(id.as_str())) {
+                items.push(item.clone());
+                save_array(&decisions_path(pdir), "decisions", &items);
+            }
+        });
+    }
+    id
+}
+
+fn sync_coordinated_decision_state(
+    root_data_dir: &Path,
+    decision: &Value,
+    status: &str,
+    resolved_ts: u64,
+    outcome: &str,
+) {
+    let Some(id) = decision["id"].as_str() else { return };
+    let Some(owners) = decision["coordinated_owners"].as_array() else { return };
+    let owner_ids: Vec<String> = owners
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    if owner_ids.is_empty() {
+        return;
+    }
+    let cpath = coordinated_cards_path(root_data_dir);
+    with_records_lock(root_data_dir, || {
+        let mut cards = load_array(&cpath, "cards");
+        if let Some(c) = cards.iter_mut().find(|c| c["id"].as_str() == Some(id)) {
+            c["status"] = json!(status);
+            c["resolved_ts"] = json!(resolved_ts);
+            c["outcome"] = json!(outcome);
+            let body = json!({ "cards": cards }).to_string();
+            let _ = crate::tools::atomic_write_bytes_with_mode(&cpath, body.as_bytes(), Some(0o600));
+        }
+    });
+    for pid in owner_ids {
+        let pdir = root_data_dir.join("people").join(&pid);
+        if pdir.is_dir() {
+            with_records_lock(&pdir, || {
+                let mut items = load_decisions(&pdir);
+                if let Some(d) = items.iter_mut().find(|d| d["id"].as_str() == Some(id)) {
+                    d["status"] = json!(status);
+                    d["resolved_ts"] = json!(resolved_ts);
+                    d["outcome"] = json!(outcome);
+                    save_array(&decisions_path(&pdir), "decisions", &items);
+                }
+            });
+        }
+    }
+}
+
 /// Whether this chat still has a "Would this help?" tool card nobody has answered.
 pub fn has_pending_tool_offer(person_data_dir: &Path, thread_id: &str) -> bool {
     !thread_id.is_empty() && load_decisions(person_data_dir).iter().any(|d| d["status"] == "pending" && d["kind"] == "tool_offer" && d["thread_id"] == thread_id)
@@ -852,14 +954,21 @@ pub fn set_aside_unanswered(person_data_dir: &Path, now: u64) -> usize {
 /// action runs after the settle (it needs app state the records lock
 /// must not be held across, like the company library).
 pub fn set_decision_outcome(person_data_dir: &Path, id: &str, outcome: &str) -> Option<Value> {
-    with_records_lock(person_data_dir, || {
+    let out = with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let idx = items.iter().position(|d| d["id"].as_str() == Some(id))?;
         items[idx]["outcome"] = json!(outcome);
         let out = items[idx].clone();
         save_array(&decisions_path(person_data_dir), "decisions", &items);
         Some(out)
-    })
+    })?;
+    if out["coordinated_owners"].is_array() {
+        let root = infer_root_data_dir(person_data_dir);
+        let status = out["status"].as_str().unwrap_or("approved");
+        let rts = out["resolved_ts"].as_u64().unwrap_or_else(now_millis);
+        sync_coordinated_decision_state(&root, &out, status, rts, outcome);
+    }
+    Some(out)
 }
 
 /// Rewrites the body of a held message before it is sent. Returns the old body.
@@ -1007,6 +1116,12 @@ pub fn resolve_decision(
 
     // Every yes and no passes through here, so this is where trust is earned and lost.
     crate::trust::note(&cfg.data_dir, &decision, approve);
+    if decision["coordinated_owners"].is_array() {
+        let root = infer_root_data_dir(&cfg.data_dir);
+        let status = decision["status"].as_str().unwrap_or(if approve { "approved" } else { "denied" });
+        let rts = decision["resolved_ts"].as_u64().unwrap_or_else(now_millis);
+        sync_coordinated_decision_state(&root, &decision, status, rts, &outcome);
+    }
 
     if kind == "connector_delivery" {
         if approve {

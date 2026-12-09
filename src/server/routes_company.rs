@@ -219,6 +219,20 @@ pub(super) fn try_route_company_work(
                         )
                         .unwrap_or(decision);
                         (updated, final_outcome)
+                    } else if decision["kind"].as_str() == Some("chain_offer") {
+                        let final_outcome = crate::proactive_offers::settle_chain_offer_decision(
+                            &root_cfg.data_dir,
+                            &person.id,
+                            &decision,
+                            action == "approve",
+                        );
+                        let updated = records::set_decision_outcome(
+                            &runtime.cfg.data_dir,
+                            &id,
+                            &final_outcome,
+                        )
+                        .unwrap_or(decision);
+                        (updated, final_outcome)
                     } else if decision["kind"].as_str() == Some("tool_offer") {
                         let final_outcome = {
                             let mut lib = state.library.lock().unwrap();
@@ -326,7 +340,9 @@ pub(super) fn try_route_company_work(
                             }
                         }
                     } else if decision["kind"].as_str() == Some("connector_delivery") {
-                        if let Some(linked_run) = pipelines::find_run_by_checkpoint_id(&runtime.cfg.data_dir, &id) {
+                        if let Some(linked_run) = pipelines::find_run_by_checkpoint_id(&runtime.cfg.data_dir, &id)
+                            .or_else(|| pipelines::find_company_run_by_checkpoint_id(&root_cfg.data_dir, &id))
+                        {
                             let env = pipeline_exec_env(
                                 state,
                                 person,
@@ -2350,10 +2366,26 @@ pub(super) fn try_route_company_work(
 /// Looks for work worth a tool. When the model finds some, the person's own agent makes the tool in the background and
 /// the "Would this help?" card shows up once it has passed its tests.
 pub(super) fn analyze_and_stage(state: &AppState, runtime: &PersonRuntime, person_id: &str) -> Value {
+    analyze_and_stage_excluding(state, runtime, person_id, &[])
+}
+
+pub(super) fn analyze_and_stage_excluding(
+    state: &AppState,
+    runtime: &PersonRuntime,
+    person_id: &str,
+    excluded_tasks: &[String],
+) -> Value {
     let eff = effective_cfg(state, runtime);
     let lib = state.library.lock().unwrap().clone();
     let suite = library::load_suite(&runtime.cfg.data_dir);
-    let analysis = proactive_offers::analyze_proactive_offers(&eff, person_id, &suite, &lib, Some(&state.events));
+    let analysis = proactive_offers::analyze_proactive_offers_excluding(
+        &eff,
+        person_id,
+        &suite,
+        &lib,
+        Some(&state.events),
+        excluded_tasks,
+    );
     if let Some(brief) = analysis.proposed_tool.clone() {
         let ctx = ToolCtx { library: state.library.clone(), root_data_dir: state.cfg.data_dir.clone(), person_id: person_id.to_string() };
         proactive_offers::build_in_background(eff, ctx, brief, state.events.clone());

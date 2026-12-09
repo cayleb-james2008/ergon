@@ -78,6 +78,18 @@ fn learned(i: &LibraryItem) -> bool {
 /// One pass. `unused_days` is how long an item may sit unused before it is rested.
 /// Returns what changed, in the words an administrator reads.
 pub fn run(data_dir: &Path, people: &[(Person, PathBuf)], lib: &mut Library, now: u64, unused_days: u64) -> Vec<Value> {
+    let empty = std::collections::HashMap::new();
+    run_excluding(data_dir, people, lib, now, unused_days, &empty)
+}
+
+pub fn run_excluding(
+    data_dir: &Path,
+    people: &[(Person, PathBuf)],
+    lib: &mut Library,
+    now: u64,
+    unused_days: u64,
+    excluded_tasks: &std::collections::HashMap<String, Vec<String>>,
+) -> Vec<Value> {
     let mut st = state(data_dir);
     let mut changes: Vec<Value> = Vec::new();
     let mut note = |what: &str, item: &LibraryItem, why: String| {
@@ -137,7 +149,7 @@ pub fn run(data_dir: &Path, people: &[(Person, PathBuf)], lib: &mut Library, now
             offer_to_peers(people, &item, r, now);
         }
     }
-    offer_team_repeats(people, lib, now);
+    offer_team_repeats(people, lib, now, excluded_tasks);
     if !changes.is_empty() {
         lib.save(data_dir);
         let mut log = st["changes"].as_array().cloned().unwrap_or_default();
@@ -259,14 +271,25 @@ fn offer_to_peers(people: &[(Person, PathBuf)], item: &LibraryItem, r: &Record, 
 
 /// The same kind of task finished by two or more people, three or more times in all, where nobody
 /// alone has done it enough to be offered it. Each person only ever sees their own wording.
-fn offer_team_repeats(people: &[(Person, PathBuf)], lib: &Library, now: u64) {
+fn offer_team_repeats(
+    people: &[(Person, PathBuf)],
+    lib: &Library,
+    now: u64,
+    excluded_tasks: &std::collections::HashMap<String, Vec<String>>,
+) {
     let templates: BTreeSet<&str> = lib.items.iter().filter(|i| i.kind == "app").map(|i| i.template.as_str()).collect();
     let mut groups: BTreeMap<String, BTreeMap<usize, (usize, String)>> = BTreeMap::new();
-    for (n, (_, dir)) in people.iter().enumerate() {
+    for (n, (person, dir)) in people.iter().enumerate() {
+        let excluded = excluded_tasks.get(&person.id);
         for e in records::load_work(dir).iter().rev().take(500) {
             let task = e["task"].as_str().unwrap_or("");
             let key = records::pattern_key(task);
-            if e["finished"] == false || e["answered"] == true || key.is_empty() || templates.contains(task) {
+            if e["finished"] == false
+                || e["answered"] == true
+                || key.is_empty()
+                || templates.contains(task)
+                || excluded.is_some_and(|list| list.iter().any(|t| t == task))
+            {
                 continue;
             }
             groups.entry(key).or_default().entry(n).or_insert((0, task.to_string())).0 += 1;
@@ -293,7 +316,25 @@ fn offer_team_repeats(people: &[(Person, PathBuf)], lib: &Library, now: u64) {
 /// Whether to ask the model if a tool would help this person: at most once a day, and only after
 /// three more finished jobs, so a quiet desk costs nothing.
 pub fn due_for_a_look(data_dir: &Path, person_id: &str, person_dir: &Path, now: u64) -> bool {
-    let done = records::load_work(person_dir).iter().filter(|e| e["finished"] != false).count() as u64;
+    due_for_a_look_excluding(data_dir, person_id, person_dir, now, &[])
+}
+
+pub fn due_for_a_look_excluding(
+    data_dir: &Path,
+    person_id: &str,
+    person_dir: &Path,
+    now: u64,
+    excluded_tasks: &[String],
+) -> bool {
+    let done = records::load_work(person_dir)
+        .iter()
+        .filter(|e| {
+            e["finished"] != false
+                && !excluded_tasks
+                    .iter()
+                    .any(|t| t == e["task"].as_str().unwrap_or(""))
+        })
+        .count() as u64;
     let mut st = state(data_dir);
     let last = &st["looked"][person_id];
     if done < last["jobs"].as_u64().unwrap_or(0) + 3 || now < last["ts"].as_u64().map_or(0, |t| t + DAY_MS) {

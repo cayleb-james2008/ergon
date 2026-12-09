@@ -423,6 +423,11 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             RouteAccess::AuthenticatedSelf
         }
         ("POST", "/api/company/workflows/intake") => RouteAccess::AuthenticatedSelf,
+        ("GET" | "POST" | "DELETE", p)
+            if p == "/api/company/pipelines" || p.starts_with("/api/company/pipelines/") =>
+        {
+            RouteAccess::AuthenticatedSelf
+        }
         ("GET", "/api/company/shared-systems") => RouteAccess::AuthenticatedSelf,
         ("GET" | "POST", "/api/onboarding/interview") => RouteAccess::AuthenticatedSelf,
         ("POST" | "DELETE" | "PATCH", p)

@@ -16,6 +16,8 @@ use std::time::Instant;
 thread_local! {
     // Set while Ergon builds a tool on its own: the person's own earlier results (workspace paths) the tool must reproduce.
     static UNASKED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    // Set while Ergon builds ONE shared parameterized tool on behalf of >= 2 employees: (person_id, person_data_dir).
+    static SHARED_OWNERS: std::cell::RefCell<Option<Vec<(String, PathBuf)>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Runs `f` as work Ergon started by itself: a tool it makes then always waits for a yes, with a try-out to look at,
@@ -27,8 +29,26 @@ pub fn unasked<T>(own_results: Vec<String>, f: impl FnOnce() -> T) -> T {
     out
 }
 
+/// Runs `f` as a company-wide consolidated build: ONE shared parameterized tool offered to all `shared_owners`.
+pub fn unasked_shared<T>(
+    own_results: Vec<String>,
+    shared_owners: Vec<(String, PathBuf)>,
+    f: impl FnOnce() -> T,
+) -> T {
+    UNASKED.with(|c| *c.borrow_mut() = Some(own_results));
+    SHARED_OWNERS.with(|c| *c.borrow_mut() = Some(shared_owners));
+    let out = f();
+    SHARED_OWNERS.with(|c| *c.borrow_mut() = None);
+    UNASKED.with(|c| *c.borrow_mut() = None);
+    out
+}
+
 pub fn is_unasked() -> bool {
     UNASKED.with(|c| c.borrow().is_some())
+}
+
+pub fn is_shared_unasked() -> bool {
+    SHARED_OWNERS.with(|c| c.borrow().as_ref().is_some_and(|v| v.len() >= 2))
 }
 
 /// The numbers in a text as hundredths, so 62.5, 62.50 and 62.5000 agree. `decimals_only` leaves out whole numbers.
@@ -258,6 +278,7 @@ pub struct ToolPackage {
     pub decision_id: String,
     pub noticed: bool,
     pub by_hand_minutes: Option<f64>,
+    pub shared_owners: Vec<String>,
     pub created_ms: u64,
     pub updated_ms: u64,
 }
@@ -277,6 +298,7 @@ impl ToolPackage {
             "decision_id": self.decision_id,
             "noticed": self.noticed,
             "by_hand_minutes": self.by_hand_minutes,
+            "shared_owners": self.shared_owners,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
         })
@@ -311,6 +333,7 @@ impl ToolPackage {
             decision_id: v["decision_id"].as_str().unwrap_or("").to_string(),
             noticed: v["noticed"].as_bool().unwrap_or(false),
             by_hand_minutes: v["by_hand_minutes"].as_f64(),
+            shared_owners: parse_string_vec(&v["shared_owners"]),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
         })
@@ -629,6 +652,9 @@ pub fn stage_tool(
     if clean_name.is_empty() {
         return Err("tool name cannot be empty".to_string());
     }
+    if is_shared_unasked() && params.len() < 2 {
+        return Err("shared tool across employees must declare parameters for the differences (at least 2 params, e.g. input file and the rate/option that differs across people)".to_string());
+    }
     let clean_desc = clean_text(description, 300);
     let author = if person_id.trim().is_empty() {
         "default".to_string()
@@ -660,6 +686,12 @@ pub fn stage_tool(
     let slug: String = slugify(&clean_name).chars().take(32).collect();
     let slug = slug.trim_end_matches('-');
     let pkg_id = format!("tp-{slug}-{now}-{seq}");
+    let shared_owners: Vec<String> = SHARED_OWNERS.with(|c| {
+        c.borrow()
+            .as_ref()
+            .map(|v| v.iter().map(|(id, _)| id.clone()).collect())
+            .unwrap_or_default()
+    });
 
     let pkg = ToolPackage {
         id: pkg_id.clone(),
@@ -674,6 +706,7 @@ pub fn stage_tool(
         decision_id: String::new(),
         noticed: is_unasked(),
         by_hand_minutes: None,
+        shared_owners,
         created_ms: now,
         updated_ms: now,
     };
@@ -710,8 +743,21 @@ pub fn park_tool_offer(
     } else {
         format!("{why}{}. {checks}{tried_note} Say yes to keep it and share it in the company library.", clean_desc.trim_end_matches('.'))
     };
-    let summary = format!("Would this help? New tool: {clean_name}");
-    let extra = json!({
+    let shared_targets: Vec<(String, PathBuf)> = SHARED_OWNERS.with(|c| {
+        c.borrow()
+            .as_ref()
+            .filter(|v| !v.is_empty())
+            .cloned()
+            .unwrap_or_default()
+    });
+    let is_shared = shared_targets.len() >= 2;
+    let shared_owner_ids: Vec<String> = shared_targets.iter().map(|(id, _)| id.clone()).collect();
+    let summary = if is_shared {
+        format!("Would this help? New shared tool: {clean_name}")
+    } else {
+        format!("Would this help? New tool: {clean_name}")
+    };
+    let mut extra = json!({
         "detail": detail,
         "severity": "info",
         "tool_package_id": pkg_id,
@@ -721,15 +767,52 @@ pub fn park_tool_offer(
         "noticed": pkg.noticed,
         "test_report": report.to_json(),
     });
-    crate::records::replace_pending_tool_offers(&person_cfg.data_dir, &clean_name);
-    let decision_id = add_decision_with(
-        &person_cfg.data_dir,
-        "tool_offer",
-        &summary,
-        tried.and_then(|(_, file)| file),
-        thread_id,
-        extra,
-    );
+    if is_shared {
+        extra["shared_tool"] = json!(true);
+        extra["shared_owners"] = json!(shared_owner_ids);
+    }
+
+    let mut primary_decision_id = String::new();
+    if is_shared {
+        for (oid, odir) in &shared_targets {
+            crate::records::replace_pending_tool_offers(odir, &clean_name);
+            let is_builder_dir = odir == &person_cfg.data_dir;
+            let did = add_decision_with(
+                odir,
+                "tool_offer",
+                &summary,
+                if is_builder_dir { tried.and_then(|(_, file)| file) } else { None },
+                if is_builder_dir { thread_id } else { "" },
+                extra.clone(),
+            );
+            if is_builder_dir || primary_decision_id.is_empty() {
+                primary_decision_id = did.clone();
+            }
+            if !is_builder_dir {
+                crate::proactive_offers::emit_notification(
+                    odir,
+                    None,
+                    oid,
+                    "approval_parked",
+                    &summary,
+                    &detail,
+                    "decision",
+                    &did,
+                );
+            }
+        }
+    } else {
+        crate::records::replace_pending_tool_offers(&person_cfg.data_dir, &clean_name);
+        primary_decision_id = add_decision_with(
+            &person_cfg.data_dir,
+            "tool_offer",
+            &summary,
+            tried.and_then(|(_, file)| file),
+            thread_id,
+            extra,
+        );
+    }
+    let decision_id = primary_decision_id;
 
     pkg.decision_id = decision_id.clone();
     pkg.updated_ms = now_millis();
@@ -771,15 +854,55 @@ pub fn settle_tool_offer_decision(
     };
 
     if !approve {
-        with_tool_pkg_lock(root_data_dir, || {
-            let mut pkgs = load_unlocked(root_data_dir);
-            if let Some(p) = pkgs.iter_mut().find(|p| p.id == pkg_id) {
-                p.status = "denied".to_string();
-                p.updated_ms = now_millis();
+        if pkg.status == "pending_approval" {
+            let still_pending_other = pkg.shared_owners.iter().any(|oid| {
+                let odir = root_data_dir.join("people").join(oid);
+                odir != person_data_dir
+                    && crate::records::load_decisions(&odir).iter().any(|d| {
+                        d["status"] == "pending"
+                            && d["kind"] == "tool_offer"
+                            && d["tool_package_id"].as_str() == Some(pkg_id)
+                    })
+            });
+            if !still_pending_other {
+                with_tool_pkg_lock(root_data_dir, || {
+                    let mut pkgs = load_unlocked(root_data_dir);
+                    if let Some(p) = pkgs.iter_mut().find(|p| p.id == pkg_id) {
+                        p.status = "denied".to_string();
+                        p.updated_ms = now_millis();
+                    }
+                    let _ = save_unlocked(root_data_dir, &pkgs);
+                });
             }
-            let _ = save_unlocked(root_data_dir, &pkgs);
-        });
+        }
         return "You said no — tool was not installed or shared.".to_string();
+    }
+
+    let is_shared = !pkg.shared_owners.is_empty() || decision["shared_tool"].as_bool() == Some(true);
+    if pkg.status == "approved" && is_shared {
+        let item_id = slugify(&pkg.name);
+        if let Some(existing) = library.get(&item_id) {
+            with_suite_lock(person_data_dir, || {
+                let mut suite = load_suite(person_data_dir);
+                suite.install(&existing.id);
+                save_suite(person_data_dir, &suite);
+            });
+            return format!(
+                "Approved and installed \"{}\" into your suite.",
+                existing.name
+            );
+        }
+        let mut pkg = pkg;
+        if decision["noticed"].as_bool() == Some(true) {
+            pkg.noticed = true;
+        }
+        return match publish_and_install(root_data_dir, person_data_dir, library, &pkg) {
+            Ok(item) => format!(
+                "Approved and installed \"{}\" into your suite and the company library.",
+                item.name
+            ),
+            Err(e) => format!("Approved, but {e}"),
+        };
     }
 
     if pkg.status != "pending_approval" {

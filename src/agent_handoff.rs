@@ -493,6 +493,151 @@ fn resolve_workflow_step_owner(root_data_dir: &Path, spec: &str) -> Result<Strin
 /// Resolve `to` (`person id`, `name`, `email`, `role:<role>`, `team:<name>`, or `workflow:<id>#<step>`)
 /// to a concrete `Person` in the company roster. Rejects self-handoff.
 pub fn resolve_target(root_cfg: &Config, from_person_id: &str, to: &str) -> Result<Person, String> {
+    let target = resolve_target_inner(root_cfg, from_person_id, to)?;
+    if target.id == from_person_id {
+        return Err(format!(
+            "cannot hand off to yourself ({from_person_id}): finish this part directly or hand off to a different colleague"
+        ));
+    }
+    Ok(target)
+}
+
+/// Resolve a pipeline step `owner` (`person id`, `name`, `email`, `role:<role>`, or `workflow:<id>#<step>`)
+/// to a concrete `Person` in the company roster. Allows `actor_person_id` to own a step.
+pub fn resolve_target_for_pipeline(root_cfg: &Config, actor_person_id: &str, to: &str) -> Result<Person, String> {
+    resolve_target_inner(root_cfg, actor_person_id, to)
+}
+
+pub fn roster_has_people(root_cfg: &Config) -> bool {
+    load_roster(root_cfg).iter().any(|m| m.person.id != "default")
+}
+
+pub fn root_config_for(root_data_dir: &Path, fallback_cfg: &Config) -> Config {
+    root_config(root_data_dir, fallback_cfg)
+}
+
+pub fn recipient_config_for(root_cfg: &Config, recipient: &Person) -> Config {
+    recipient_config(root_cfg, recipient)
+}
+
+pub fn new_handoff_id() -> String {
+    next_handoff_id()
+}
+
+pub fn stage_pipeline_attachments(
+    root_data_dir: &Path,
+    sender_cfg: &Config,
+    sender_id: &str,
+    sender_role: Role,
+    recipient_cfg: &Config,
+    handoff_id: &str,
+    attach: &[String],
+) -> Result<Vec<HandoffAttachment>, String> {
+    verify_and_stage_attachments(
+        root_data_dir,
+        sender_cfg,
+        sender_id,
+        sender_role,
+        recipient_cfg,
+        handoff_id,
+        attach,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn record_pipeline_handoff(
+    root_data_dir: &Path,
+    handoff_id: &str,
+    from_person_id: &str,
+    to_person_id: &str,
+    to_spec: &str,
+    task: &str,
+    attachments: Vec<HandoffAttachment>,
+    recipient_thread_id: Option<&str>,
+    pipeline_run_id: &str,
+    step_id: &str,
+    chain: Vec<String>,
+) -> Result<(), String> {
+    let now = now_millis();
+    let hop_count = (chain.len().saturating_sub(1)).max(1) as u32;
+    let rec = HandoffRecord {
+        id: handoff_id.to_string(),
+        kind: "agent_handoff".to_string(),
+        ts_ms: now,
+        updated_ms: now,
+        from_person_id: from_person_id.to_string(),
+        from_thread_id: String::new(),
+        to_person_id: to_person_id.to_string(),
+        to_spec: to_spec.to_string(),
+        task: task.to_string(),
+        task_sig: normalize_task_sig(task),
+        attachments,
+        wants_answer: true,
+        hop_count,
+        chain,
+        root_handoff_id: pipeline_run_id.to_string(),
+        parent_handoff_id: None,
+        status: "running".to_string(),
+        recipient_thread_id: recipient_thread_id.map(str::to_string),
+        decision_id: None,
+        answer: None,
+        answer_delivered: false,
+        error: None,
+        meta: json!({
+            "pipeline_run_id": pipeline_run_id,
+            "step_id": step_id,
+        }),
+    };
+    mutate_handoffs(root_data_dir, |items| {
+        items.push(rec);
+        Ok(())
+    })
+}
+
+pub fn update_pipeline_handoff(
+    root_data_dir: &Path,
+    handoff_id: &str,
+    status: &str,
+    decision_id: Option<&str>,
+    answer: Option<&str>,
+    error: Option<&str>,
+) {
+    let _ = mutate_handoffs(root_data_dir, |items| {
+        if let Some(r) = items.iter_mut().find(|r| r.id == handoff_id) {
+            r.status = status.to_string();
+            if let Some(did) = decision_id.filter(|s| !s.is_empty()) {
+                r.decision_id = Some(did.to_string());
+            }
+            if let Some(ans) = answer {
+                r.answer = Some(ans.to_string());
+                r.answer_delivered = true;
+            }
+            if let Some(err) = error {
+                r.error = Some(err.to_string());
+            }
+            r.updated_ms = now_millis();
+        }
+        Ok(())
+    });
+}
+
+pub fn with_active_handoff_ctx<T>(
+    handoff_id: String,
+    root_handoff_id: String,
+    hop_count: u32,
+    chain: Vec<String>,
+    f: impl FnOnce() -> T,
+) -> T {
+    let _guard = HandoffCtxGuard::enter(ActiveHandoffCtx {
+        handoff_id,
+        root_handoff_id,
+        hop_count,
+        chain,
+    });
+    f()
+}
+
+fn resolve_target_inner(root_cfg: &Config, from_person_id: &str, to: &str) -> Result<Person, String> {
     let trimmed = to.trim();
     if trimmed.is_empty() {
         return Err("hand_off needs args.to (person id/name, role:<role>, team:<name>, or workflow:<id>#<step>)".to_string());
@@ -591,11 +736,6 @@ pub fn resolve_target(root_cfg: &Config, from_person_id: &str, to: &str) -> Resu
         }
     };
 
-    if target.id == from_person_id {
-        return Err(format!(
-            "cannot hand off to yourself ({from_person_id}): finish this part directly or hand off to a different colleague"
-        ));
-    }
     Ok(target)
 }
 

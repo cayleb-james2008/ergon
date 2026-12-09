@@ -4161,7 +4161,9 @@ fn run_loop(
             thread_id,
             step_index: local_steps,
         });
-        if local_steps == 1 {
+        // Unasked background tool builds and build_tool error recovery write/fix workflow scripts,
+        // so keep first-step reasoning enabled across steps without slowing normal chat lookups.
+        if local_steps == 1 || crate::tool_builder::is_unasked() || last_tool == "build_tool" {
             llm::think_first_step();
         } else {
             llm::think_next_step(matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));

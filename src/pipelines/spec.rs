@@ -334,6 +334,56 @@ impl PipelineStepSpec {
             .and_then(|s| if s.is_null() { None } else { PipelineSubpipelineSpec::from_json(s).ok() })
     }
 
+    pub fn owner(&self) -> Option<String> {
+        self.args
+            .get(DAG_META_KEY)
+            .and_then(|m| m.get("owner"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+
+    pub fn attach(&self) -> Vec<String> {
+        self.args
+            .get(DAG_META_KEY)
+            .and_then(|m| m.get("attach"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn set_cross_person_meta(&mut self, owner: Option<String>, attach: Vec<String>) {
+        if !self.args.is_object() {
+            self.args = json!({});
+        }
+        let obj = self.args.as_object_mut().unwrap();
+        let mut meta = obj
+            .get(DAG_META_KEY)
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        if let Some(o) = owner.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            meta.insert("owner".to_string(), json!(o));
+        } else {
+            meta.remove("owner");
+        }
+        if !attach.is_empty() {
+            meta.insert("attach".to_string(), json!(attach));
+        } else {
+            meta.remove("attach");
+        }
+        if meta.is_empty() {
+            obj.remove(DAG_META_KEY);
+        } else {
+            obj.insert(DAG_META_KEY.to_string(), Value::Object(meta));
+        }
+    }
+
     pub fn clean_args(&self) -> Value {
         let Some(obj) = self.args.as_object() else {
             return self.args.clone();
@@ -376,6 +426,8 @@ impl PipelineStepSpec {
         on_error: Option<String>,
         subpipeline: Option<PipelineSubpipelineSpec>,
     ) {
+        let existing_owner = self.owner();
+        let existing_attach = self.attach();
         if !self.args.is_object() {
             self.args = json!({});
         }
@@ -388,6 +440,8 @@ impl PipelineStepSpec {
             && retry_backoff_ms.is_none()
             && on_error.is_none()
             && subpipeline.is_none()
+            && existing_owner.is_none()
+            && existing_attach.is_empty()
         {
             obj.remove(DAG_META_KEY);
             return;
@@ -416,6 +470,12 @@ impl PipelineStepSpec {
         }
         if let Some(sub) = subpipeline {
             meta.insert("subpipeline".to_string(), sub.to_json());
+        }
+        if let Some(o) = existing_owner {
+            meta.insert("owner".to_string(), json!(o));
+        }
+        if !existing_attach.is_empty() {
+            meta.insert("attach".to_string(), json!(existing_attach));
         }
         obj.insert(DAG_META_KEY.to_string(), Value::Object(meta));
     }
@@ -467,6 +527,13 @@ impl PipelineStepSpec {
             obj.insert("subpipeline".to_string(), sub.to_json());
             obj.insert("routine_id".to_string(), json!(sub.routine_id));
             obj.insert("inputs".to_string(), json!(sub.inputs));
+        }
+        if let Some(owner) = self.owner() {
+            obj.insert("owner".to_string(), json!(owner));
+        }
+        let attach = self.attach();
+        if !attach.is_empty() {
+            obj.insert("attach".to_string(), json!(attach));
         }
         obj.insert("when".to_string(), json!(self.when));
         Value::Object(obj)
@@ -775,6 +842,43 @@ impl PipelineStepSpec {
             ));
         };
 
+        let owner = match obj.get("owner") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                if s.contains('\0') {
+                    return Err(format!("steps_v2[{index}].owner cannot contain null bytes"));
+                }
+                let t = s.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.chars().take(120).collect::<String>())
+                }
+            }
+            Some(_) => return Err(format!("steps_v2[{index}].owner must be a string")),
+        };
+        let attach = match obj.get("attach") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::String(s)) => {
+                let t = s.trim();
+                if t.is_empty() { Vec::new() } else { vec![t.chars().take(512).collect()] }
+            }
+            Some(Value::Array(arr)) => {
+                let mut out = Vec::new();
+                for item in arr.iter().take(32) {
+                    let Some(s) = item.as_str() else {
+                        return Err(format!("steps_v2[{index}].attach entries must be strings"));
+                    };
+                    let t = s.trim();
+                    if !t.is_empty() {
+                        out.push(t.chars().take(512).collect());
+                    }
+                }
+                out
+            }
+            Some(_) => return Err(format!("steps_v2[{index}].attach must be a string or array")),
+        };
+
         let mut spec = Self {
             id,
             label,
@@ -796,6 +900,7 @@ impl PipelineStepSpec {
             on_error,
             subpipeline,
         );
+        spec.set_cross_person_meta(owner, attach);
         Ok(spec)
     }
 }
@@ -1564,6 +1669,12 @@ pub fn validate_pipeline_payload(
 
         if let Some(p) = &step.prompt {
             scan_templates_in_str(p, &step.id, &step_ids, anc_ref, &mut errors);
+        }
+        for att in &step.attach() {
+            scan_templates_in_str(att, &step.id, &step_ids, anc_ref, &mut errors);
+        }
+        if let Some(owner) = step.owner() {
+            scan_templates_in_str(&owner, &step.id, &step_ids, anc_ref, &mut errors);
         }
         scan_templates_in_value(&step.clean_args(), &step.id, &step_ids, anc_ref, &mut errors);
         if let Some(ex) = &step.export {

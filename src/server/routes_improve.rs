@@ -140,6 +140,7 @@ pub(super) fn library_cycle(st: &AppState, now: u64, asked: bool) -> Vec<Value> 
     }
     let people = st.people.read().unwrap().people.clone();
     let dirs: Vec<(Person, std::path::PathBuf)> = people.iter().map(|p| (p.clone(), runtime_for(st, p).cfg.data_dir.clone())).collect();
+    let mut covered_tasks = std::collections::HashMap::new();
     // A failing tool gets its rewrite before anything decides to set it aside.
     if crate::improve::auto_propose_on(&st.cfg) {
         let root = effective_cfg(st, &runtime_for(st, &Person { id: "default".into(), name: String::new(), role: String::new() }));
@@ -149,12 +150,33 @@ pub(super) fn library_cycle(st: &AppState, now: u64, asked: bool) -> Vec<Value> 
             if let Err(e) = super::routes_company::growth_scout(st, now, false) {
                 crate::logging::info("ergon::growth_ideas", &format!("no look this time: {e}"));
             }
+            let people_cfgs: Vec<(Person, Config)> = people
+                .iter()
+                .map(|p| (p.clone(), effective_cfg(st, &runtime_for(st, p))))
+                .collect();
+            let lib_snap = st.library.lock().unwrap().clone();
+            let company_analysis = crate::proactive_offers::analyze_company_offers(
+                &root,
+                &people_cfgs,
+                &lib_snap,
+                Some(&st.events),
+            );
+            for plan in company_analysis.shared_plans {
+                crate::proactive_offers::build_shared_in_background(
+                    plan,
+                    st.library.clone(),
+                    st.events.clone(),
+                );
+            }
+            covered_tasks = company_analysis.covered_tasks_by_person;
+            let empty_tasks: Vec<String> = Vec::new();
             for (p, dir) in &dirs {
-                if crate::upkeep::due_for_a_look(&st.cfg.data_dir, &p.id, dir, now) {
-                    super::routes_company::analyze_and_stage(st, &runtime_for(st, p), &p.id);
+                let excluded = covered_tasks.get(&p.id).unwrap_or(&empty_tasks);
+                if crate::upkeep::due_for_a_look_excluding(&st.cfg.data_dir, &p.id, dir, now, excluded) {
+                    super::routes_company::analyze_and_stage_excluding(st, &runtime_for(st, p), &p.id, excluded);
                 }
             }
         }
     }
-    crate::upkeep::run(&st.cfg.data_dir, &dirs, &mut st.library.lock().unwrap(), now, crate::upkeep::UNUSED_DAYS)
+    crate::upkeep::run_excluding(&st.cfg.data_dir, &dirs, &mut st.library.lock().unwrap(), now, crate::upkeep::UNUSED_DAYS, &covered_tasks)
 }
