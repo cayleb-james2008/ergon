@@ -1600,6 +1600,13 @@ pub(super) fn try_route_knowledge_and_routines(
             respond_json(stream, status, &payload)
         }
         ("POST", "/api/company/pipelines/run") => {
+            let is_admin = super::routes_enterprise::is_admin_caller(
+                state,
+                req,
+                person,
+                principal,
+                auth_enforced,
+            );
             let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
                 json!({})
             } else {
@@ -1608,6 +1615,18 @@ pub(super) fn try_route_knowledge_and_routines(
                     Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
                 }
             };
+            if let Some(pid) = parsed["pipeline_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let Some(existing) = pipelines::get_company_pipeline(&state.cfg.data_dir, pid) else {
+                    return Some(respond_err(stream, 404, "company pipeline not found"));
+                };
+                if !pipelines::company_pipeline_visible_to(&state.cfg, &existing, &person.id, is_admin) {
+                    return Some(respond_err(stream, 403, "forbidden: you are not a step owner for this pipeline"));
+                }
+            }
             let ctx = ToolCtx {
                 library: state.library.clone(),
                 root_data_dir: state.cfg.data_dir.clone(),

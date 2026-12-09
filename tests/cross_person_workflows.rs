@@ -524,7 +524,7 @@ fn cross_person_pipeline_handoff_permissions_approvals_attachments_and_history()
         "company/pipelines/pipelines.json must be written"
     );
 
-    // Outsider cannot read the company pipeline
+    // Outsider cannot read or run the company pipeline via either endpoint
     let out_get = http_req(
         addr,
         "GET",
@@ -533,6 +533,26 @@ fn cross_person_pipeline_handoff_permissions_approvals_attachments_and_history()
         Some(&outsider_cookie),
     );
     assert_eq!(out_get.status, 403);
+    let out_run_id = http_req(
+        addr,
+        "POST",
+        &format!("/api/company/pipelines/{pid}/run"),
+        Some("{}"),
+        Some(&outsider_cookie),
+    );
+    assert_eq!(out_run_id.status, 403);
+    let out_run_body = http_req(
+        addr,
+        "POST",
+        "/api/company/pipelines/run",
+        Some(&json!({ "pipeline_id": pid }).to_string()),
+        Some(&outsider_cookie),
+    );
+    assert_eq!(
+        out_run_body.status,
+        403,
+        "outsider must get 403 on POST /api/company/pipelines/run with pipeline_id"
+    );
 
     // Step owner Fay CAN list and read it
     let fay_list = http_req(addr, "GET", "/api/company/pipelines", None, Some(&fay_cookie));

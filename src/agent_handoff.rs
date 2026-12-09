@@ -633,6 +633,7 @@ pub fn with_active_handoff_ctx<T>(
         root_handoff_id,
         hop_count,
         chain,
+        parent_override: None,
     });
     f()
 }

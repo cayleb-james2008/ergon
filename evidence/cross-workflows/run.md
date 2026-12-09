@@ -4,13 +4,13 @@ Real model: deepseek-v4.1-flash. Made-up data.
 
 ## Summary Metrics
 
-- cards_sent: 7
+- cards_sent: 8
 - chain_cards_sent: 1
 - shared_tools_built: 1
 - wrong_merges: 0
-- tools_built: 4
-- tools_passed_tests: 4
-- minutes_saved: 39.49
+- tools_built: 5
+- tools_passed_tests: 5
+- minutes_saved: 39.46
 
 ## Checks
 
@@ -21,10 +21,10 @@ Real model: deepseek-v4.1-flash. Made-up data.
 - PASS: sales totals: the tool passed its own tests
 - PASS: sales totals: it was tried on a real earlier file before asking
 - PASS: sales totals: the card is plain words
-- FAIL: reorder list: a Would-this-help card is waiting
-- FAIL: reorder list: the tool passed its own tests
-- FAIL: reorder list: it was tried on a real earlier file before asking
-- FAIL: reorder list: the card is plain words
+- PASS: reorder list: a Would-this-help card is waiting
+- PASS: reorder list: the tool passed its own tests
+- PASS: reorder list: it was tried on a real earlier file before asking
+- PASS: reorder list: the card is plain words
 - PASS: meeting actions: a Would-this-help card is waiting
 - PASS: meeting actions: the tool passed its own tests
 - PASS: meeting actions: it was tried on a real earlier file before asking
@@ -39,11 +39,11 @@ Real model: deepseek-v4.1-flash. Made-up data.
 - PASS: 3-person same-job: shared tool has parameters and passed its own tests
 - PASS: control: similar-sounding unrelated jobs did NOT merge (wrong_merges == 0)
 - PASS: 3-role chain: approving coordinated card settles for all owners and saves company pipeline
-- FAIL: library received one tool per single-person job plus ONE shared tool (never 3)
+- PASS: library received one tool per single-person job plus ONE shared tool (never 3)
 - PASS: sales totals: next time it ran the tool, and the numbers match
 - PASS: sales totals: the tool's own answer had the right numbers
 - PASS: sales totals: the reply gets the row count right (or leaves it out)
-- FAIL: reorder list: next time it ran the tool, and the numbers match
+- PASS: reorder list: next time it ran the tool, and the numbers match
 - PASS: meeting actions: next time it ran the tool, and the numbers match
 - PASS: quote from price list: next time it ran the tool, and the numbers match
 - PASS: quote from price list: the tool's own answer had the right numbers
@@ -84,15 +84,15 @@ Real model: deepseek-v4.1-flash. Made-up data.
 - same-job casey (6%) 2026-12-02: right
 - same-job casey (6%) 2026-12-03: right
 
-Job phase elapsed: 312 s.
+Job phase elapsed: 347 s.
 
 ## The wait
 
-From housekeeping to last card: 917 s. Model calls: {'ergon-main': [0, 0, 0], 'ergon-proactive-offers': [8, 7508, 818], 'ergon-t1796830261272-1': [4, 43819, 2223], 'ergon-t1796830259888-0': [6, 72473, 5634], 'ergon-t1796830282173-2': [6, 76419, 11935], 'ergon-t1796830324218-3': [4, 43771, 2334], 'ergon-t1796830353021-4': [7, 97524, 14534], 'ergon-t1796830383069-5': [6, 69968, 6747], 'ergon-t1796830453024-6': [5, 56865, 4148]}.
+From housekeeping to last card: 190 s. Model calls: {'ergon-main': [0, 0, 0], 'ergon-proactive-offers': [8, 7455, 799], 'ergon-t1796831927988-0': [7, 90414, 11161], 'ergon-t1796831930104-1': [3, 32979, 1398], 'ergon-t1796831946163-2': [5, 59672, 7928], 'ergon-t1796832031811-3': [4, 43399, 2222], 'ergon-t1796832047286-4': [3, 31045, 5720], 'ergon-t1796832059308-5': [4, 45662, 2901], 'ergon-t1796832094168-6': [3, 30850, 1425]}.
 
 ## Chain card
 
-Unique chain card IDs: ['dc1796830258626-0']; cards: {
+Unique chain card IDs: ['dc1796831925790-0']; cards: {
   "ivy": [
     {
       "coordinated_owners": [
@@ -101,7 +101,7 @@ Unique chain card IDs: ['dc1796830258626-0']; cards: {
         "gus-dispatch"
       ],
       "detail": "Ivy Intake, Fay Pricing, Gus Dispatch pass work along this same 3-step chain (2 times). Approve once to connect it as a shared cross-person workflow.",
-      "id": "dc1796830258626-0",
+      "id": "dc1796831925790-0",
       "key": "chain:ivy-intake-fay-pricing-gus-dispatch",
       "kind": "chain_offer",
       "outcome": null,
@@ -144,7 +144,7 @@ Unique chain card IDs: ['dc1796830258626-0']; cards: {
       "status": "pending",
       "summary": "Would this help? Connect your 3-step workflow: Ivy Intake -> Fay Pricing -> Gus Dispatch handoff workflow",
       "thread_id": "",
-      "ts": 1796830258626
+      "ts": 1796831925790
     }
   ],
   "fay": [
@@ -155,7 +155,7 @@ Unique chain card IDs: ['dc1796830258626-0']; cards: {
         "gus-dispatch"
       ],
       "detail": "Ivy Intake, Fay Pricing, Gus Dispatch pass work along this same 3-step chain (2 times). Approve once to connect it as a shared cross-person workflow.",
-      "id": "dc1796830258626-0",
+      "id": "dc1796831925790-0",
       "key": "chain:ivy-intake-fay-pricing-gus-dispatch",
       "kind": "chain_offer",
       "outcome": null,
@@ -198,7 +198,7 @@ Unique chain card IDs: ['dc1796830258626-0']; cards: {
       "status": "pending",
       "summary": "Would this help? Connect your 3-step workflow: Ivy Intake -> Fay Pricing -> Gus Dispatch handoff workflow",
       "thread_id": "",
-      "ts": 1796830258626
+      "ts": 1796831925790
     }
   ],
   "gus": [
@@ -209,7 +209,7 @@ Unique chain card IDs: ['dc1796830258626-0']; cards: {
         "gus-dispatch"
       ],
       "detail": "Ivy Intake, Fay Pricing, Gus Dispatch pass work along this same 3-step chain (2 times). Approve once to connect it as a shared cross-person workflow.",
-      "id": "dc1796830258626-0",
+      "id": "dc1796831925790-0",
       "key": "chain:ivy-intake-fay-pricing-gus-dispatch",
       "kind": "chain_offer",
       "outcome": null,
@@ -252,17 +252,17 @@ Unique chain card IDs: ['dc1796830258626-0']; cards: {
       "status": "pending",
       "summary": "Would this help? Connect your 3-step workflow: Ivy Intake -> Fay Pricing -> Gus Dispatch handoff workflow",
       "thread_id": "",
-      "ts": 1796830258626
+      "ts": 1796831925790
     }
   ]
 }
 
 ## Same-job shared tool
 
-Unique pkg IDs: ['tp-branch-sales-tax-1796830314942-1']; sample card: {
-  "description": "Totals any branch sales CSV by category, applies the given tax rate percent, and writes a CSV with category, subtotal, tax, total. Parameters: input_file, tax_rate_pct, out_file.",
-  "detail": "You do this often, so I made it ready. Totals any branch sales CSV by category, applies the given tax rate percent, and writes a CSV with category, subtotal, tax, total. Parameters: input_file, tax_rate_pct, out_file. It passed all 2 of its checks. Tried on copies of your files, it made branch-taxed-north-2026-12-03.csv. Say yes to keep it and share it in the company library.",
-  "id": "d1796830314950-2",
+Unique pkg IDs: ['tp-branch-sales-tax-totals-1796832038393-2']; sample card: {
+  "description": "Totals a branch sales CSV by category, applies the tax rate given in tax_rate_pct, and writes a CSV with columns category,subtotal,tax,total to out_file. All three are parameters; nothing about a branch, rate or filename is hardcoded.",
+  "detail": "You do this often, so I made it ready. Totals a branch sales CSV by category, applies the tax rate given in tax_rate_pct, and writes a CSV with columns category,subtotal,tax,total to out_file. All three are parameters; nothing about a branch, rate or filename is hardcoded. It passed all 3 of its checks. Tried on copies of your files, it made try-branch-taxed-north-2026-12-03.csv. Say yes to keep it and share it in the company library.",
+  "id": "d1796832038396-3",
   "kind": "tool_offer",
   "noticed": true,
   "outcome": null,
@@ -271,7 +271,7 @@ Unique pkg IDs: ['tp-branch-sales-tax-1796830314942-1']; sample card: {
     "tax_rate_pct",
     "out_file"
   ],
-  "path": "tries/branch-sales-tax/branch-taxed-north-2026-12-03.csv",
+  "path": "tries/branch-sales-tax-totals/try-branch-taxed-north-2026-12-03.csv",
   "resolved_ts": null,
   "severity": "info",
   "shared_owners": [
@@ -281,33 +281,40 @@ Unique pkg IDs: ['tp-branch-sales-tax-1796830314942-1']; sample card: {
   ],
   "shared_tool": true,
   "status": "pending",
-  "summary": "Would this help? New shared tool: Branch sales tax",
+  "summary": "Would this help? New shared tool: Branch sales tax totals",
   "test_report": {
     "all_passed": true,
     "cases": [
       {
         "error": null,
-        "name": "8% rate, south-style file",
+        "name": "8 percent on the north 12-05 numbers",
         "ok": true,
-        "output": "Wrote branch-test-south-taxed.csv from branch-test-south.csv: 3 categories at 8.0% tax\ncategory,subtotal,tax,total\ndrinks,45.97,3.68,49.65\nbread,20.92,1.67,22.59\npastry,10.86,0.87,11.73\n",
+        "output": "Wrote test-out-8.csv from test-sales-north.csv at 8% tax (3 categories)\ncategory,subtotal,tax,total\npastry,27.22,2.18,29.40\ndrinks,17.96,1.44,19.40\nbread,12.39,0.99,13.38\n",
         "passed": true
       },
       {
         "error": null,
-        "name": "6% rate, simple two-category file",
+        "name": "6 percent on a different branch file",
         "ok": true,
-        "output": "Wrote branch-test-west-taxed.csv from branch-test-west.csv: 2 categories at 6.0% tax\ncategory,subtotal,tax,total\ndrinks,20.00,1.20,21.20\npastry,15.00,0.90,15.90\n",
+        "output": "Wrote test-out-6.csv from test-sales-west.csv at 6% tax (2 categories)\ncategory,subtotal,tax,total\ndrinks,15.05,0.90,15.95\npastry,4.44,0.27,4.71\n",
+        "passed": true
+      },
+      {
+        "error": null,
+        "name": "5 percent reproduces the north branch method",
+        "ok": true,
+        "output": "Wrote test-out-5.csv from test-sales-north.csv at 5% tax (3 categories)\ncategory,subtotal,tax,total\npastry,27.22,1.36,28.58\ndrinks,17.96,0.90,18.86\nbread,12.39,0.62,13.01\n",
         "passed": true
       }
     ],
-    "duration_ms": 141,
-    "passed": 2,
-    "ran_at_ms": 1796830314942,
-    "source_sha256": "76796216c91e968cb9daedb7f11235be0386c85b9c7006aa5cba437b964e6713",
-    "total": 2
+    "duration_ms": 169,
+    "passed": 3,
+    "ran_at_ms": 1796832038393,
+    "source_sha256": "5ea9019950bd8d43f3406d602ce0274752240468677092aecd9ccf13848ce80c",
+    "total": 3
   },
   "thread_id": "",
-  "tool_name": "Branch sales tax",
-  "tool_package_id": "tp-branch-sales-tax-1796830314942-1",
-  "ts": 1796830314950
+  "tool_name": "Branch sales tax totals",
+  "tool_package_id": "tp-branch-sales-tax-totals-1796832038393-2",
+  "ts": 1796832038396
 }

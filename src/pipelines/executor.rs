@@ -3376,12 +3376,36 @@ pub fn create_and_start_company_pipeline(
         .take(120)
         .collect::<String>();
 
+    let root_cfg = crate::agent_handoff::root_config_for(&env.ctx.root_data_dir, &env.cfg);
     let steps = if body.get("steps_v2").is_some() && !body["steps_v2"].is_null() {
+        if let Some(pid) = pipeline_id.as_deref() {
+            let Some(cp) = get_company_pipeline(&env.ctx.root_data_dir, pid) else {
+                return Err((404, "company pipeline not found".to_string()));
+            };
+            let caller_is_admin = env.ctx.person_id == "default"
+                || crate::auth::resolve_person_role(&root_cfg.data_dir, &env.ctx.person_id)
+                    == crate::auth::Role::Admin;
+            if !company_pipeline_visible_to(&root_cfg, &cp, &env.ctx.person_id, caller_is_admin) {
+                return Err((
+                    403,
+                    "forbidden: you are not a step owner for this pipeline".to_string(),
+                ));
+            }
+        }
         parse_steps_v2(&body["steps_v2"]).map_err(|e| (400, e))?
     } else if let Some(pid) = pipeline_id.as_deref() {
         let Some(cp) = get_company_pipeline(&env.ctx.root_data_dir, pid) else {
             return Err((404, "company pipeline not found".to_string()));
         };
+        let caller_is_admin = env.ctx.person_id == "default"
+            || crate::auth::resolve_person_role(&root_cfg.data_dir, &env.ctx.person_id)
+                == crate::auth::Role::Admin;
+        if !company_pipeline_visible_to(&root_cfg, &cp, &env.ctx.person_id, caller_is_admin) {
+            return Err((
+                403,
+                "forbidden: you are not a step owner for this pipeline".to_string(),
+            ));
+        }
         if pipeline_name.is_empty() {
             pipeline_name = cp.name;
         }
@@ -3396,7 +3420,6 @@ pub fn create_and_start_company_pipeline(
         pipeline_name = "Company Pipeline".to_string();
     }
 
-    let root_cfg = crate::agent_handoff::root_config_for(&env.ctx.root_data_dir, &env.cfg);
     let mut participants = resolve_pipeline_owners(&root_cfg, &env.ctx.person_id, &steps);
     if !participants.contains(&env.ctx.person_id) {
         participants.push(env.ctx.person_id.clone());

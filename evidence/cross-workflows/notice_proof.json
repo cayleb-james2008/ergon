@@ -1,31 +1,31 @@
 {
-  "cards_sent": 7,
+  "cards_sent": 8,
   "chain_cards_sent": 1,
   "shared_tools_built": 1,
   "wrong_merges": 0,
-  "tools_built": 4,
-  "tools_passed_tests": 4,
-  "minutes_saved": 39.49,
+  "tools_built": 5,
+  "tools_passed_tests": 5,
+  "minutes_saved": 39.46,
   "measured": {
     "approvals": 0,
     "by_hand_alone": 40.0,
-    "minutes_saved": 39.48869172476667,
+    "minutes_saved": 39.46125078803333,
     "people": [
       {
-        "minutes_saved": 29.650667055533333,
+        "minutes_saved": 29.607507560183333,
         "person_id": "alex-north",
         "runs": 2
       },
       {
-        "minutes_saved": 9.838024669233333,
-        "person_id": "omar",
+        "minutes_saved": 9.85374322785,
+        "person_id": "sam",
         "runs": 1
       }
     ],
     "runs": 3,
-    "tasks": 2,
+    "tasks": 3,
     "turned_down": 0,
-    "with_ergon_secs": 30.678496514000003
+    "with_ergon_secs": 32.324952718
   },
   "checks": {
     "the housekeeping pass ran": true,
@@ -35,10 +35,10 @@
     "sales totals: the tool passed its own tests": true,
     "sales totals: it was tried on a real earlier file before asking": true,
     "sales totals: the card is plain words": true,
-    "reorder list: a Would-this-help card is waiting": false,
-    "reorder list: the tool passed its own tests": false,
-    "reorder list: it was tried on a real earlier file before asking": false,
-    "reorder list: the card is plain words": false,
+    "reorder list: a Would-this-help card is waiting": true,
+    "reorder list: the tool passed its own tests": true,
+    "reorder list: it was tried on a real earlier file before asking": true,
+    "reorder list: the card is plain words": true,
     "meeting actions: a Would-this-help card is waiting": true,
     "meeting actions: the tool passed its own tests": true,
     "meeting actions: it was tried on a real earlier file before asking": true,
@@ -53,11 +53,11 @@
     "3-person same-job: shared tool has parameters and passed its own tests": true,
     "control: similar-sounding unrelated jobs did NOT merge (wrong_merges == 0)": true,
     "3-role chain: approving coordinated card settles for all owners and saves company pipeline": true,
-    "library received one tool per single-person job plus ONE shared tool (never 3)": false,
+    "library received one tool per single-person job plus ONE shared tool (never 3)": true,
     "sales totals: next time it ran the tool, and the numbers match": true,
     "sales totals: the tool's own answer had the right numbers": true,
     "sales totals: the reply gets the row count right (or leaves it out)": true,
-    "reorder list: next time it ran the tool, and the numbers match": false,
+    "reorder list: next time it ran the tool, and the numbers match": true,
     "meeting actions: next time it ran the tool, and the numbers match": true,
     "quote from price list: next time it ran the tool, and the numbers match": true,
     "quote from price list: the tool's own answer had the right numbers": true,
