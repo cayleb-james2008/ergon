@@ -22,6 +22,7 @@ Agent tool prompt: 18,667 bytes, against a ceiling of 19,500 that a test (`tool_
 | Write a lesson or fact | `update_memory`, `record_lesson`, `write_company_memory` | `update_memory` with `scope` (`me`, `company`, `role:`, `client:`) and `when` for a lesson | the other two hidden; shared notes still go through the same checks and stay main-agent only |
 | Work side by side | `delegate`, five sub-chat tools, `swarm` | `delegate` for one job, `swarm` for several | The sub-chat tools, the `/api/sessions/*` routes, the session board and the main chat's sub-chat block are removed (no longer just hidden). A chat an older box opened that way still opens, as an ordinary chat. Real-model pick check: `scripts/helpers_proof.py` |
 | Work in an app | `run_plugin_action`, `invoke_connector`, `mcp.<server>.<tool>`, `run_cli_adapter`, `desktop_action` | `use_app {app, action, args}` | `run_plugin_action` hidden; the others still work by name for saved scripts. See "Reaching an app" below |
+| Save or read a company workflow | `record_workflow` (per-person notes) vs shared record | `workflow {action: list\|get\|save\|update\|link_tool}` | `record_workflow` hidden (delegates to `workflow` and keeps per-person habit tracking) |
 
 ## Reaching an app
 
@@ -40,7 +41,7 @@ The agent says which app and what to do; Ergon picks the way (`src/app_route.rs`
 |---|---|---|
 | Repeat something | `schedule_task`, Schedules, pipelines, goals, office and IT duties, idea tests | There is already one way to make something repeat: `schedule_task` (Schedules), and pipelines run on that same timer. A goal runs until done, an idea test runs once, and duties are fixed chores built into Ergon. Merging their stored records would change nothing a person or the agent sees. |
 | Send email | `use_app` (app "email"), `desktop_action` | `use_app {"app": "email", "action": "send_mail"}` goes from whichever mailbox the company connected (Outlook, Gmail, or a work address), held for Approve | `desktop_action` is only for what no app connection covers |
-| Save a procedure | `record_workflow`, library skills, company playbook | `build_tool` makes something runnable, `record_workflow` keeps notes, the playbook holds approved test winners. |
+| Save a procedure | `workflow`, library skills, company playbook | `build_tool` makes something runnable, `workflow` keeps the shared workflow record, the playbook holds approved test winners. |
 | Import | `import_records` | Already one door. |
 | Built-in office tools | eight (`draft_brief`, `triage_inbox`, ...) | Kept until learned tools replace them in the library. |
 | Settings screens | Simple/More tools mode, preference notes, pinned context | Screen work, not done here. |

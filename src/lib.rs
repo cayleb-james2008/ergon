@@ -35,6 +35,7 @@ pub mod baseline;
 pub mod cli_anything;
 pub mod company_db;
 pub mod company_map;
+pub mod company_workflows;
 pub mod connections;
 pub mod connectors;
 pub mod context_synthesis;
@@ -2432,7 +2433,7 @@ fn system_prompt_for_session(
          {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
-         - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
+         - Tactful Workflow Adaptation: Record recurring multi-step tasks via workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
          {software_charter}\
          - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
@@ -4277,7 +4278,7 @@ fn run_loop(
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
                 messages.push(json!({
                     "role": "user",
-                    "content": "Protocol reminder: that reply had no \"tool\" name. Send exactly {\"tool\": \"<tool name>\", \"args\": {...}} with the arguments inside \"args\" (for example {\"tool\": \"record_workflow\", \"args\": {\"title\": \"...\", \"steps\": [...]}}), or finish with {\"done\": true, \"summary\": \"...\"}."
+                    "content": "Protocol reminder: that reply had no \"tool\" name. Send exactly {\"tool\": \"<tool name>\", \"args\": {...}} with the arguments inside \"args\" (for example {\"tool\": \"workflow\", \"args\": {\"action\": \"save\", \"name\": \"...\", \"steps\": [...]}}), or finish with {\"done\": true, \"summary\": \"...\"}."
                 }));
                 continue;
             }

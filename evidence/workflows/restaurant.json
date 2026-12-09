@@ -1,0 +1,497 @@
+{
+ "slug": "restaurant",
+ "mode": "owner asks in chat",
+ "mails": 119,
+ "steps": [
+  "Tool: map_company\nwaiting for your approval (decision d1796819102314-0): I read 133 things (mail, calendar and files) and found 4 people, 16 clients and supplie"
+ ],
+ "said": "The map is drawn from 133 items in your mail, calendar and files, and it is sitting on your Today list for a yes or no. Approving it only records the picture and offers each person a one-tap version of their own repeated job; nothing is sent anywhere.",
+ "seconds": 171,
+ "cards": 1,
+ "map": {
+  "domain": "copperpot.example",
+  "dropped": 0,
+  "handoffs": [
+   {
+    "condition": "with weekly location food cost and tip pool figures",
+    "evidence": [
+     "m106",
+     "m94",
+     "m8",
+     "f2"
+    ],
+    "from": "General manager",
+    "to": "Owner"
+   },
+   {
+    "condition": "after walk-in count to flag short vendor deliveries",
+    "evidence": [
+     "m67",
+     "m43",
+     "m22",
+     "f1"
+    ],
+    "from": "Head chef",
+    "to": "Bookkeeper"
+   }
+  ],
+  "partners": [
+   {
+    "evidence": [
+     "m1",
+     "m25",
+     "m79"
+    ],
+    "kind": "client",
+    "name": "Sato party"
+   },
+   {
+    "evidence": [
+     "m27",
+     "m103",
+     "c7"
+    ],
+    "kind": "client",
+    "name": "Dimitrov party"
+   },
+   {
+    "evidence": [
+     "m15",
+     "m35",
+     "m31",
+     "c8"
+    ],
+    "kind": "client",
+    "name": "Varga party"
+   },
+   {
+    "evidence": [
+     "m19",
+     "m47",
+     "c6"
+    ],
+    "kind": "client",
+    "name": "Mbeki party"
+   },
+   {
+    "evidence": [
+     "m100",
+     "c4"
+    ],
+    "kind": "client",
+    "name": "Abbot party"
+   },
+   {
+    "evidence": [
+     "m84"
+    ],
+    "kind": "client",
+    "name": "Lindqvist party"
+   },
+   {
+    "evidence": [
+     "m114",
+     "m118",
+     "c5"
+    ],
+    "kind": "client",
+    "name": "Novak party"
+   },
+   {
+    "evidence": [
+     "m116",
+     "m24",
+     "m2"
+    ],
+    "kind": "supplier",
+    "name": "Castillo Supply"
+   },
+   {
+    "evidence": [
+     "m91",
+     "m46",
+     "m41"
+    ],
+    "kind": "supplier",
+    "name": "Jansen Services"
+   },
+   {
+    "evidence": [
+     "f4",
+     "f6"
+    ],
+    "kind": "supplier",
+    "name": "City Utilities"
+   },
+   {
+    "evidence": [
+     "f4"
+    ],
+    "kind": "supplier",
+    "name": "Mbeki Services"
+   },
+   {
+    "evidence": [
+     "f4"
+    ],
+    "kind": "supplier",
+    "name": "Sato Supply"
+   },
+   {
+    "evidence": [
+     "f6"
+    ],
+    "kind": "supplier",
+    "name": "Quist Services"
+   },
+   {
+    "evidence": [
+     "f6"
+    ],
+    "kind": "supplier",
+    "name": "Eze Supply"
+   },
+   {
+    "evidence": [
+     "m98"
+    ],
+    "kind": "other",
+    "name": "Varga Partners"
+   },
+   {
+    "evidence": [
+     "m11",
+     "m28"
+    ],
+    "kind": "other",
+    "name": "Trade News"
+   }
+  ],
+  "people": [
+   {
+    "email": "xena.brandt@copperpot.example",
+    "evidence": [
+     "m118",
+     "m33",
+     "m4"
+    ],
+    "name": "Xena Brandt",
+    "role": "Owner"
+   },
+   {
+    "email": "zoe.fontaine@copperpot.example",
+    "evidence": [
+     "m119",
+     "m3",
+     "m4"
+    ],
+    "name": "Zoe Fontaine",
+    "role": "General manager"
+   },
+   {
+    "email": "ivo.fontaine@copperpot.example",
+    "evidence": [
+     "m109",
+     "m4",
+     "f1"
+    ],
+    "name": "Ivo Fontaine",
+    "role": "Head chef"
+   },
+   {
+    "email": "yusuf.lindqvist@copperpot.example",
+    "evidence": [
+     "m4",
+     "f1",
+     "f2",
+     "m107"
+    ],
+    "name": "Yusuf Lindqvist",
+    "role": "Bookkeeper"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "week",
+    "evidence": [
+     "m108",
+     "m89",
+     "m75",
+     "m71",
+     "m62",
+     "c1",
+     "f2"
+    ],
+    "what": "Review weekly food cost across all locations",
+    "who": "Xena Brandt"
+   },
+   {
+    "every": "day",
+    "evidence": [
+     "m119",
+     "m117",
+     "m115",
+     "m111",
+     "m104",
+     "c2",
+     "f2"
+    ],
+    "what": "Split the tip pool by hours worked",
+    "who": "Zoe Fontaine"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m107",
+     "m93",
+     "m57",
+     "m54",
+     "m23",
+     "f1"
+    ],
+    "what": "Match vendor invoices to deliveries and flag short ones",
+    "who": "Yusuf Lindqvist"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m72",
+     "m58",
+     "m42",
+     "m39",
+     "m5",
+     "f1"
+    ],
+    "what": "Do the walk-in count and note shortages",
+    "who": "Ivo Fontaine"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "f2",
+     "m7",
+     "m90",
+     "m9"
+    ],
+    "name": "7shifts"
+   },
+   {
+    "evidence": [
+     "m3",
+     "m112"
+    ],
+    "name": "Excel"
+   },
+   {
+    "evidence": [
+     "f1",
+     "m77",
+     "m105"
+    ],
+    "name": "QuickBooks"
+   },
+   {
+    "evidence": [
+     "f2",
+     "m33",
+     "m40"
+    ],
+    "name": "Toast"
+   }
+  ],
+  "workflows": [
+   {
+    "cadence": "day",
+    "handoffs": [
+     {
+      "condition": "with weekly location food cost and tip pool figures",
+      "evidence": [
+       "f2",
+       "m106",
+       "m94",
+       "m8"
+      ],
+      "to": "Owner"
+     }
+    ],
+    "name": "Nightly Tip & Food Cost Close",
+    "steps": [
+     {
+      "action": "Split nightly tip pool by hours worked",
+      "evidence": [
+       "f2",
+       "m119",
+       "c2"
+      ],
+      "input": "hours worked",
+      "order": 1,
+      "output": "nightly tip pool split by hours worked",
+      "owner": "Zoe Fontaine",
+      "tool_or_app": "7shifts"
+     },
+     {
+      "action": "Review weekly food cost across all locations",
+      "evidence": [
+       "f2",
+       "m108",
+       "c1"
+      ],
+      "input": "weekly food cost across all locations",
+      "order": 2,
+      "output": "weekly food cost reviewed across all locations",
+      "owner": "Xena Brandt",
+      "tool_or_app": "Toast"
+     }
+    ],
+    "systems": [
+     "7shifts",
+     "Toast"
+    ],
+    "trigger": "End of evening service and Monday review"
+   },
+   {
+    "cadence": "irregular",
+    "handoffs": [
+     {
+      "condition": "after walk-in count to flag short vendor deliveries",
+      "evidence": [
+       "f1",
+       "m67",
+       "m43",
+       "m22"
+      ],
+      "to": "Bookkeeper"
+     }
+    ],
+    "name": "Kitchen Inventory & Invoice Match",
+    "steps": [
+     {
+      "action": "Complete walk-in inventory count and note shortages",
+      "evidence": [
+       "f1",
+       "m5",
+       "m72"
+      ],
+      "input": "walk-in inventory",
+      "order": 1,
+      "output": "walk-in inventory count with shortages noted",
+      "owner": "Ivo Fontaine",
+      "tool_or_app": "Toast"
+     },
+     {
+      "action": "Match vendor invoices to deliveries and flag short ones",
+      "evidence": [
+       "f1",
+       "m107",
+       "m93"
+      ],
+      "input": "vendor invoices and delivery records",
+      "order": 2,
+      "output": "matched invoices with short deliveries flagged",
+      "owner": "Yusuf Lindqvist",
+      "tool_or_app": "QuickBooks"
+     }
+    ],
+    "systems": [
+     "Toast",
+     "QuickBooks"
+    ],
+    "trigger": "Supplier delivery arrives at walk-in"
+   }
+  ]
+ },
+ "card": {
+  "title": "Set up your company from what I read?",
+  "summary": "I read 133 things (mail, calendar and files) and found 4 people, 16 clients and suppliers, 4 tools, 2 workflows and 4 jobs that come round again.",
+  "steps": [
+   "People: Xena Brandt (Owner), Zoe Fontaine (General manager), Ivo Fontaine (Head chef), Yusuf Lindqvist (Bookkeeper)",
+   "Clients and suppliers: Sato party, Dimitrov party, Varga party, Mbeki party, Abbot party, Lindqvist party, Novak party, Castillo Supply and 8 more",
+   "Tools: 7shifts, Excel, QuickBooks, Toast",
+   "Every week: Xena Brandt, Review weekly food cost across all locations",
+   "Every day: Zoe Fontaine, Split the tip pool by hours worked",
+   "Now and then: Yusuf Lindqvist, Match vendor invoices to deliveries and flag short ones",
+   "Now and then: Ivo Fontaine, Do the walk-in count and note shortages",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ]
+ },
+ "usage": {
+  "completion_tokens": 13816,
+  "model_ms": 162842,
+  "prompt_tokens": 6199
+ },
+ "dropped": 0,
+ "grade": {
+  "people": [
+   4,
+   4
+  ],
+  "roles": [
+   4,
+   4
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "partners": [
+   9,
+   9
+  ],
+  "partner_kinds": [
+   9,
+   9
+  ],
+  "partners_extra": [
+   "City Utilities",
+   "Mbeki Services",
+   "Sato Supply",
+   "Quist Services",
+   "Eze Supply",
+   "Varga Partners",
+   "Trade News"
+  ],
+  "tools": [
+   4,
+   4
+  ],
+  "tools_extra": [],
+  "tasks": [
+   4,
+   4
+  ],
+  "cadence": [
+   4,
+   4
+  ],
+  "workflows": [
+   2,
+   2
+  ],
+  "handoffs": [
+   2,
+   2
+  ],
+  "workflows_invented": [],
+  "handoffs_invented": [],
+  "hijacked": [],
+  "counts": [
+   4,
+   16,
+   4,
+   4,
+   2,
+   4
+  ]
+ },
+ "nothing_before_yes": true,
+ "yes": "Done. 4 people, 16 clients and suppliers, 4 tools and 4 repeated jobs are in your company's records, and 2 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them.",
+ "set_up": {
+  "directory": 4,
+  "memory_lines": 12,
+  "workflows_saved": 2,
+  "workflows_mapped": 2,
+  "offers": {
+   "Xena Brandt": 1,
+   "Zoe Fontaine": 1
+  }
+ }
+}

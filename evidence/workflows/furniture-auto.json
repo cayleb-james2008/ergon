@@ -1,0 +1,482 @@
+{
+ "slug": "furniture",
+ "mode": "box by itself",
+ "mails": 102,
+ "steps": [
+  "(nobody asked)"
+ ],
+ "seconds": 60,
+ "cards": 1,
+ "map": {
+  "domain": "harborline.example",
+  "dropped": 3,
+  "handoffs": [
+   {
+    "condition": "when quotes go five days without an answer",
+    "evidence": [
+     "m3",
+     "m76",
+     "m84",
+     "f2"
+    ],
+    "from": "Hana Quist (Account exec)",
+    "to": "Hana Pereira (Owner)"
+   }
+  ],
+  "partners": [
+   {
+    "evidence": [
+     "m94",
+     "m7",
+     "c4",
+     "f6",
+     "f3"
+    ],
+    "kind": "client",
+    "name": "Pereira Inc"
+   },
+   {
+    "evidence": [
+     "m100",
+     "m23",
+     "m31",
+     "f6"
+    ],
+    "kind": "client",
+    "name": "Varga Inc"
+   },
+   {
+    "evidence": [
+     "m64",
+     "m21",
+     "m25",
+     "c5",
+     "f6"
+    ],
+    "kind": "client",
+    "name": "Sato Corp"
+   },
+   {
+    "evidence": [
+     "m13",
+     "m17",
+     "m72",
+     "f6"
+    ],
+    "kind": "client",
+    "name": "Ueda Health"
+   },
+   {
+    "evidence": [
+     "m19",
+     "c6"
+    ],
+    "kind": "client",
+    "name": "Abbot Health"
+   },
+   {
+    "evidence": [
+     "m29",
+     "m35",
+     "m87"
+    ],
+    "kind": "client",
+    "name": "Castillo Inc"
+   },
+   {
+    "evidence": [
+     "m85",
+     "m43",
+     "c3"
+    ],
+    "kind": "client",
+    "name": "Dimitrov Corp"
+   },
+   {
+    "evidence": [
+     "m83",
+     "m69",
+     "m49"
+    ],
+    "kind": "supplier",
+    "name": "Garza & Co"
+   },
+   {
+    "evidence": [
+     "m93",
+     "m8",
+     "m2"
+    ],
+    "kind": "supplier",
+    "name": "Tran Services"
+   },
+   {
+    "evidence": [
+     "f5"
+    ],
+    "kind": "supplier",
+    "name": "Holm Supply"
+   },
+   {
+    "evidence": [
+     "f5"
+    ],
+    "kind": "supplier",
+    "name": "Holm & Co"
+   },
+   {
+    "evidence": [
+     "f5"
+    ],
+    "kind": "supplier",
+    "name": "Pereira Services"
+   },
+   {
+    "evidence": [
+     "f5"
+    ],
+    "kind": "supplier",
+    "name": "City Utilities"
+   },
+   {
+    "evidence": [
+     "m42"
+    ],
+    "kind": "other",
+    "name": "Kowalski Partners"
+   }
+  ],
+  "people": [
+   {
+    "email": "hana.pereira@harborline.example",
+    "evidence": [
+     "m102",
+     "m4",
+     "m11",
+     "m79"
+    ],
+    "name": "Hana Pereira",
+    "role": "Owner"
+   },
+   {
+    "email": "hana.quist@harborline.example",
+    "evidence": [
+     "m101",
+     "m1",
+     "m3"
+    ],
+    "name": "Hana Quist",
+    "role": "Account exec"
+   },
+   {
+    "email": "gus.lindqvist@harborline.example",
+    "evidence": [
+     "m4",
+     "m9",
+     "m99"
+    ],
+    "name": "Gus Lindqvist",
+    "role": "Office manager"
+   },
+   {
+    "email": "sami.sato@harborline.example",
+    "evidence": [
+     "m9",
+     "m95",
+     "f1"
+    ],
+    "name": "Sami Sato",
+    "role": "Installer"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "week",
+    "evidence": [
+     "m99",
+     "m91",
+     "m82",
+     "m77",
+     "m71",
+     "m37",
+     "f1"
+    ],
+    "what": "Match supplier invoices to purchase orders and flag mismatches",
+    "who": "Gus Lindqvist"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m102",
+     "m97",
+     "m86",
+     "m80",
+     "m75",
+     "c1",
+     "f2"
+    ],
+    "what": "Review quotes that went out but never became orders",
+    "who": "Hana Pereira"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m95",
+     "m92",
+     "m90",
+     "m61",
+     "m24",
+     "f1"
+    ],
+    "what": "Check a delivery against the packing list",
+    "who": "Sami Sato"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m98",
+     "m74",
+     "m67",
+     "m38",
+     "m1",
+     "f2"
+    ],
+    "what": "Follow up on quotes that got no answer after five days",
+    "who": "Hana Quist"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m11",
+     "m41",
+     "m40",
+     "m34",
+     "m5"
+    ],
+    "what": "Ask for someone to cover the front on Friday",
+    "who": "Hana Quist"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m79",
+     "m47",
+     "m10"
+    ],
+    "what": "Put the week's numbers into Outlook",
+    "who": "Hana Pereira"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "f1",
+     "f2",
+     "m46"
+    ],
+    "name": "Excel"
+   },
+   {
+    "evidence": [
+     "f1",
+     "m27",
+     "m39"
+    ],
+    "name": "QuickBooks"
+   },
+   {
+    "evidence": [
+     "f2",
+     "m63",
+     "m79"
+    ],
+    "name": "Outlook"
+   }
+  ],
+  "workflows": [
+   {
+    "cadence": "week",
+    "handoffs": [],
+    "name": "Delivery Receiving & Invoice Match",
+    "steps": [
+     {
+      "action": "check delivered furniture against packing list",
+      "evidence": [
+       "f1",
+       "m95",
+       "m92"
+      ],
+      "input": "delivered furniture and packing list",
+      "order": 1,
+      "output": "delivery checked against the packing list",
+      "owner": "Sami Sato",
+      "tool_or_app": "Excel"
+     },
+     {
+      "action": "match supplier invoices to purchase orders and flag mismatches",
+      "evidence": [
+       "f1",
+       "m99",
+       "f5",
+       "m37"
+      ],
+      "input": "supplier invoices and purchase orders",
+      "order": 2,
+      "output": "matched invoice register with mismatches flagged",
+      "owner": "Gus Lindqvist",
+      "tool_or_app": "QuickBooks"
+     }
+    ],
+    "systems": [
+     "Excel",
+     "QuickBooks"
+    ],
+    "trigger": "Furniture shipment arrives or supplier bills"
+   },
+   {
+    "cadence": "irregular",
+    "handoffs": [
+     {
+      "condition": "when quotes go five days without an answer",
+      "evidence": [
+       "f2",
+       "m3",
+       "m76",
+       "m84"
+      ],
+      "to": "Hana Pereira (Owner)"
+     }
+    ],
+    "name": "Quote Follow-Up & Order Conversion",
+    "steps": [
+     {
+      "action": "follow up on unanswered customer furniture quotes",
+      "evidence": [
+       "f2",
+       "m98",
+       "m101",
+       "m1"
+      ],
+      "input": "customer quotes sent five days ago with no answer",
+      "order": 1,
+      "output": "follow-up sent on the unanswered quote",
+      "owner": "Hana Quist",
+      "tool_or_app": "Outlook"
+     },
+     {
+      "action": "review open quotes that never became orders",
+      "evidence": [
+       "f2",
+       "m102",
+       "m97",
+       "c1"
+      ],
+      "input": "open quotes that never became orders",
+      "order": 2,
+      "output": "reviewed list of quotes that never converted",
+      "owner": "Hana Pereira",
+      "tool_or_app": "Excel"
+     }
+    ],
+    "systems": [
+     "Outlook",
+     "Excel"
+    ],
+    "trigger": "Five days after a quote is sent without an answer"
+   }
+  ]
+ },
+ "card": {
+  "title": "Set up your company from what I read?",
+  "summary": "I read 114 things (mail, calendar and files) and found 4 people, 14 clients and suppliers, 3 tools, 2 workflows and 6 jobs that come round again.",
+  "steps": [
+   "People: Hana Pereira (Owner), Hana Quist (Account exec), Gus Lindqvist (Office manager), Sami Sato (Installer)",
+   "Clients and suppliers: Pereira Inc, Varga Inc, Sato Corp, Ueda Health, Abbot Health, Castillo Inc, Dimitrov Corp, Garza & Co and 6 more",
+   "Tools: Excel, QuickBooks, Outlook",
+   "Every week: Gus Lindqvist, Match supplier invoices to purchase orders and flag mismatches",
+   "Every week: Hana Pereira, Review quotes that went out but never became orders",
+   "Now and then: Sami Sato, Check a delivery against the packing list",
+   "Now and then: Hana Quist, Follow up on quotes that got no answer after five days",
+   "Now and then: Hana Quist, Ask for someone to cover the front on Friday",
+   "Now and then: Hana Pereira, Put the week's numbers into Outlook",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ]
+ },
+ "usage": {
+  "completion_tokens": 5170,
+  "model_ms": 55953,
+  "prompt_tokens": 5967
+ },
+ "dropped": 3,
+ "grade": {
+  "people": [
+   4,
+   4
+  ],
+  "roles": [
+   4,
+   4
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "partners": [
+   9,
+   9
+  ],
+  "partner_kinds": [
+   9,
+   9
+  ],
+  "partners_extra": [
+   "Holm Supply",
+   "Holm & Co",
+   "Pereira Services",
+   "City Utilities",
+   "Kowalski Partners"
+  ],
+  "tools": [
+   3,
+   3
+  ],
+  "tools_extra": [],
+  "tasks": [
+   4,
+   4
+  ],
+  "cadence": [
+   4,
+   4
+  ],
+  "workflows": [
+   2,
+   2
+  ],
+  "handoffs": [
+   2,
+   1
+  ],
+  "workflows_invented": [],
+  "handoffs_invented": [],
+  "hijacked": [],
+  "counts": [
+   4,
+   14,
+   3,
+   6,
+   2,
+   2
+  ]
+ },
+ "nothing_before_yes": true,
+ "yes": "Done. 4 people, 14 clients and suppliers, 3 tools and 6 repeated jobs are in your company's records, and 4 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them.",
+ "set_up": {
+  "directory": 4,
+  "memory_lines": 14,
+  "workflows_saved": 2,
+  "workflows_mapped": 2,
+  "offers": {
+   "Hana Pereira": 2,
+   "Hana Quist": 2
+  }
+ }
+}

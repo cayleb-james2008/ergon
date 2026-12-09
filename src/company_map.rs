@@ -254,16 +254,20 @@ pub fn gather(cfg: &Config, root: &Path, domain: Option<&str>) -> Evidence {
 
 const SYSTEM: &str = concat!(
     "You read a company's own mail, calendar and files and draw its first map for the owner. Everything must come from the evidence: ",
-    "a person, client, tool or job that is not in it does not exist, so leave it out. Names are written as the evidence writes them.\n",
+    "a person, client, tool, job, workflow or handoff that is not in it does not exist, so leave it out. Names are written as the evidence writes them.\n",
     "Reply with strictly valid JSON: {\"people\": [{\"name\", \"email\", \"role\", \"evidence\": [ids]}], ",
     "\"partners\": [{\"name\", \"kind\": \"client|supplier|other\", \"evidence\": [ids]}], \"tools\": [{\"name\", \"evidence\": [ids]}], ",
-    "\"tasks\": [{\"what\", \"who\", \"every\": \"day|week|month|quarter|year|irregular\", \"evidence\": [ids]}]}\n",
+    "\"tasks\": [{\"what\", \"who\", \"every\": \"day|week|month|quarter|year|irregular\", \"evidence\": [ids]}], ",
+    "\"workflows\": [{\"name\", \"trigger\", \"cadence\": \"day|week|month|quarter|year|irregular\", \"steps\": [{\"order\": 1, \"owner\", \"tool_or_app\", \"input\", \"output\", \"action\", \"evidence\": [ids]}], \"handoffs\": [{\"to\", \"condition\", \"evidence\": [ids]}]}], ",
+    "\"handoffs\": [{\"from\", \"to\", \"condition\", \"evidence\": [ids]}]}\n",
     "- people: staff of THIS company only (they write from its own address, or are named as colleagues). Never a customer, supplier or other outside contact. ",
     "role is the job title when a signature or announcement gives it; otherwise the job they clearly do, in one to three words; \"\" when nothing shows it.\n",
     "- partners: outside organizations or households the company deals with: clients (they buy), suppliers (they sell to it), other. One entry each, named as the evidence names them.\n",
     "- tools: software or services the staff use or mention, by name (not generic words like email or phone).\n",
     "- tasks: work that comes round again (the same job on a new day, week or month). what = a short plain sentence starting with a verb; who = a name from people, or \"\"; every = how often it comes round. ",
     "At least two different ids on different days. A one-off job is not a task.\n",
+    "- workflows: multi-step processes shown in files or mail (with ordered steps, owner role or person, tool_or_app, input, output, action). Every step MUST cite at least one evidence id.\n",
+    "- handoffs: edges where work passes from one role or workflow to another role or workflow (from, to, condition, evidence ids).\n",
     "- evidence = the ids the evidence shows (m12, c3, f2, t1). Cite only ids you were shown."
 );
 
@@ -327,7 +331,109 @@ pub fn verify(draft: &Value, ev: &Evidence) -> Value {
         if what.is_empty() || ids.len() < 2 || (dated >= 2 && when.len() < 2) || !seen.insert(format!("task {}", words(&what))) { dropped += 1; continue; }
         tasks.push(json!({"what": clip(&what, 140), "who": who, "every": if EVERY.contains(&every.as_str()) { every } else { "irregular".into() }, "evidence": ids}));
     }
-    json!({"people": people, "partners": partners, "tools": tools, "tasks": tasks, "dropped": dropped, "domain": ev.domain})
+
+    let resolve_owner = |raw_owner: &str| -> Option<String> {
+        let ow = words(raw_owner);
+        if ow.is_empty() { return Some(String::new()); }
+        if let Some(p) = people.iter().find(|p| words(p["name"].as_str().unwrap_or("")) == ow || (!p["role"].as_str().unwrap_or("").is_empty() && words(p["role"].as_str().unwrap_or("")) == ow)) {
+            return Some(if words(p["role"].as_str().unwrap_or("")) == ow { p["role"].as_str().unwrap_or("").to_string() } else { p["name"].as_str().unwrap_or("").to_string() });
+        }
+        if grounded(&hay, raw_owner, 1) { Some(clip(raw_owner, 80)) } else { None }
+    };
+    let resolve_tool = |raw_tool: &str| -> String {
+        let tw = words(raw_tool);
+        if tw.is_empty() { return String::new(); }
+        if let Some(t) = tools.iter().find(|t| words(t["name"].as_str().unwrap_or("")) == tw) {
+            return t["name"].as_str().unwrap_or("").to_string();
+        }
+        if grounded(&hay, raw_tool, 1) { clip(raw_tool, 80) } else { String::new() }
+    };
+
+    let mut workflows = vec![];
+    for w in list("workflows").iter().take(40) {
+        let name = text(w, "name");
+        if name.is_empty() || !seen.insert(format!("workflow {}", words(&name))) { dropped += 1; continue; }
+        let mut w_steps = vec![];
+        for s in w["steps"].as_array().into_iter().flatten().take(32) {
+            let ids = known(s);
+            if ids.is_empty() { dropped += 1; continue; }
+            let action = ["action", "what", "description"].iter().map(|k| text(s, k)).find(|x| !x.is_empty()).unwrap_or_default();
+            let input = text(s, "input");
+            let output = text(s, "output");
+            if action.is_empty() && input.is_empty() && output.is_empty() { dropped += 1; continue; }
+            let raw_owner = text(s, "owner");
+            let Some(owner) = resolve_owner(&raw_owner) else { dropped += 1; continue; };
+            let raw_tool = text(s, "tool_or_app");
+            let tool_or_app = resolve_tool(&if raw_tool.is_empty() { text(s, "tool") } else { raw_tool });
+            w_steps.push(json!({
+                "order": w_steps.len() + 1,
+                "owner": owner,
+                "tool_or_app": tool_or_app,
+                "input": clip(&input, 140),
+                "output": clip(&output, 140),
+                "action": clip(&action, 160),
+                "evidence": ids,
+            }));
+        }
+        if w_steps.is_empty() { dropped += 1; continue; }
+        let cadence = {
+            let c = text(w, "cadence").to_lowercase();
+            let c = if c.is_empty() { text(w, "every").to_lowercase() } else { c };
+            if EVERY.contains(&c.as_str()) { c } else { "irregular".into() }
+        };
+        let mut systems: Vec<String> = w_steps.iter().filter_map(|s| s["tool_or_app"].as_str().filter(|t| !t.is_empty()).map(String::from)).collect();
+        for sys in w["systems"].as_array().into_iter().flatten() {
+            if let Some(raw_sys) = sys.as_str() {
+                let resolved = resolve_tool(raw_sys);
+                if !resolved.is_empty() && !systems.iter().any(|x| words(x) == words(&resolved)) {
+                    systems.push(resolved);
+                }
+            }
+        }
+        workflows.push(json!({
+            "name": clip(&name, 140),
+            "trigger": clip(&text(w, "trigger"), 160),
+            "cadence": cadence,
+            "steps": w_steps,
+            "systems": systems,
+            "handoffs": w["handoffs"],
+        }));
+    }
+
+    let wf_names: Vec<String> = workflows.iter().filter_map(|w| w["name"].as_str().map(String::from)).collect();
+    let grounded_endpoint = |ep: &str| -> bool {
+        let ew = words(ep);
+        !ew.is_empty() && (wf_names.iter().any(|n| words(n) == ew) || resolve_owner(ep).is_some() || grounded(&hay, ep, 1))
+    };
+
+    // Verify nested workflow handoffs as well as top-level handoffs.
+    let mut handoffs = vec![];
+    for w in &mut workflows {
+        let mut w_handoffs = vec![];
+        for h in w["handoffs"].as_array().into_iter().flatten().take(16) {
+            let to = text(h, "to");
+            let ids = known(h);
+            if ids.is_empty() || !grounded_endpoint(&to) { dropped += 1; continue; }
+            let cond = text(h, "condition");
+            w_handoffs.push(json!({"to": clip(&to, 140), "condition": clip(&if cond.is_empty() { text(h, "when") } else { cond }, 160), "evidence": ids}));
+        }
+        w["handoffs"] = Value::Array(w_handoffs);
+    }
+    for h in list("handoffs").iter().take(60) {
+        let (from, to) = (text(h, "from"), text(h, "to"));
+        let ids = known(h);
+        if ids.is_empty() || !grounded_endpoint(&from) || !grounded_endpoint(&to) || !seen.insert(format!("handoff {} -> {}", words(&from), words(&to))) {
+            dropped += 1;
+            continue;
+        }
+        let cond = {
+            let c = text(h, "condition");
+            if c.is_empty() { text(h, "when") } else { c }
+        };
+        handoffs.push(json!({"from": clip(&from, 140), "to": clip(&to, 140), "condition": clip(&cond, 160), "evidence": ids}));
+    }
+
+    json!({"people": people, "partners": partners, "tools": tools, "tasks": tasks, "workflows": workflows, "handoffs": handoffs, "dropped": dropped, "domain": ev.domain})
 }
 
 // ---------- the draft preset and its one card ----------
@@ -365,13 +471,15 @@ pub fn draft(root: &Path, map: &Value, now: u64) -> Value {
         let who = t["who"].as_str().filter(|w| !w.is_empty()).map_or(String::new(), |w| format!("{w}: "));
         add("procedure", format!("{who}{} ({}).", t["what"].as_str().unwrap_or("").trim_end_matches('.'), rhythm(t["every"].as_str().unwrap_or(""))));
     }
+    let workflows_json = crate::company_workflows::workflows_json_for_map_draft(root, map, now);
     json!({"ergon_preset": preset::VERSION, "name": "first-day map", "created_ms": now,
-        "files": {"company/desk/directory.json": directory, "company/company_memory.json": {"entries": entries}}})
+        "files": {"company/desk/directory.json": directory, "company/company_memory.json": {"entries": entries}, "company/workflows.json": workflows_json}})
 }
 
 fn steps_of(map: &Value, read: usize) -> (String, Vec<String>) {
     let n = |k: &str| map[k].as_array().map_or(0, Vec::len);
-    let summary = format!("I read {read} things (mail, calendar and files) and found {} people, {} clients and suppliers, {} tools and {} jobs that come round again.", n("people"), n("partners"), n("tools"), n("tasks"));
+    let wf_note = if n("workflows") > 0 { format!(", {} workflows", n("workflows")) } else { String::new() };
+    let summary = format!("I read {read} things (mail, calendar and files) and found {} people, {} clients and suppliers, {} tools{wf_note} and {} jobs that come round again.", n("people"), n("partners"), n("tools"), n("tasks"));
     let more = |k: &str, shown: usize| if n(k) > shown { format!(" and {} more", n(k) - shown) } else { String::new() };
     let mut steps = vec![];
     if n("people") > 0 { steps.push(format!("People: {}{}", map["people"].as_array().unwrap().iter().take(8).map(|p| format!("{}{}", p["name"].as_str().unwrap_or(""), p["role"].as_str().filter(|r| !r.is_empty()).map_or(String::new(), |r| format!(" ({r})")))).collect::<Vec<_>>().join(", "), more("people", 8))); }
@@ -397,7 +505,7 @@ fn run(root: &Path, person_dir: &Path, thread: &str, ev: &Evidence, ask: impl Fn
     let started = std::time::Instant::now();
     let (reply, usage) = ask(&[json!({"role": "system", "content": SYSTEM}), json!({"role": "user", "content": format!("The company's own mail address ends in @{}.\n\n{}", ev.domain, ev.text)})])?;
     let map = verify(&reply, ev);
-    if ["people", "partners", "tools", "tasks"].iter().all(|k| map[k].as_array().is_none_or(|a| a.is_empty())) {
+    if ["people", "partners", "tools", "tasks", "workflows", "handoffs"].iter().all(|k| map[k].as_array().is_none_or(|a| a.is_empty())) {
         return Err("I read the mail, calendar and files but found nothing in them I could stand behind; more mail or files will help".into());
     }
     let now = now_millis();
@@ -406,7 +514,7 @@ fn run(root: &Path, person_dir: &Path, thread: &str, ev: &Evidence, ask: impl Fn
     let id = records::add_decision_with(person_dir, KIND, &summary, None, thread, json!({
         "title": "Set up your company from what I read?", "yes": "Set it up", "no": "Not now", "steps": lines, "map": map}));
     let st = json!({"drafted_ms": now, "decision": id, "seconds": started.elapsed().as_secs(), "usage": usage, "read": ev.rows, "dropped": map["dropped"],
-        "found": {"people": map["people"].as_array().map_or(0, Vec::len), "partners": map["partners"].as_array().map_or(0, Vec::len), "tools": map["tools"].as_array().map_or(0, Vec::len), "tasks": map["tasks"].as_array().map_or(0, Vec::len)}});
+        "found": {"people": map["people"].as_array().map_or(0, Vec::len), "partners": map["partners"].as_array().map_or(0, Vec::len), "tools": map["tools"].as_array().map_or(0, Vec::len), "tasks": map["tasks"].as_array().map_or(0, Vec::len), "workflows": map["workflows"].as_array().map_or(0, Vec::len), "handoffs": map["handoffs"].as_array().map_or(0, Vec::len)}});
     let _ = crate::tools::atomic_write_bytes_with_mode(&state_path(root), st.to_string().as_bytes(), Some(0o600));
     Ok((id, summary, steps))
 }
@@ -534,6 +642,33 @@ mod tests {
         let lines = |p: &Value| p["files"]["company/company_memory.json"]["entries"].as_array().unwrap().iter().filter(|e| e["content"].as_str().unwrap().starts_with("[map] ")).count();
         assert_eq!((lines(&first), lines(&again)), (5, 5), "a second map replaces the first one's lines instead of piling up");
         assert_eq!(preset::preview(&root, &again).unwrap().iter().filter(|(_, s)| *s == "changed").count(), 1, "only the memory lines moved");
+    }
+
+    #[test]
+    fn verify_drops_workflows_and_handoffs_without_evidence_or_with_invented_owners() {
+        let e = ev("m1 Ana Brandt <ana@acme.example> signs: Ana Brandt / Office manager. f1 Patient Check: Office manager uses Dentrix and hands off to Front desk. m2 Vik Cole <vik@acme.example> Front desk.", &[("m1", 100), ("m2", 101), ("f1", 0)]);
+        let draft = json!({
+            "people": [{"name": "Ana Brandt", "email": "ana@acme.example", "role": "Office manager", "evidence": ["m1"]},
+                       {"name": "Vik Cole", "email": "vik@acme.example", "role": "Front desk", "evidence": ["m2"]}],
+            "tools": [{"name": "Dentrix", "evidence": ["f1"]}],
+            "workflows": [
+                {"name": "Patient Check", "cadence": "day", "steps": [
+                    {"order": 1, "owner": "Office manager", "tool_or_app": "Dentrix", "action": "Export schedule", "evidence": ["f1"]},
+                    {"order": 2, "owner": "Ghost Person", "tool_or_app": "FakeApp", "action": "Should drop", "evidence": ["f1"]},
+                    {"order": 3, "owner": "Front desk", "action": "No evidence step", "evidence": []}
+                ]},
+                {"name": "Invented Workflow", "steps": [{"order": 1, "owner": "Office manager", "action": "Unverified", "evidence": ["m999"]}]}
+            ],
+            "handoffs": [
+                {"from": "Office manager", "to": "Front desk", "condition": "after export", "evidence": ["f1"]},
+                {"from": "Office manager", "to": "Ghost Role", "condition": "bad", "evidence": ["f1"]},
+                {"from": "Front desk", "to": "Office manager", "condition": "no ev", "evidence": []}
+            ]
+        });
+        let v = verify(&draft, &e);
+        assert_eq!(v["workflows"].as_array().unwrap().len(), 1);
+        assert_eq!(v["workflows"][0]["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(v["handoffs"].as_array().unwrap().len(), 1);
     }
 
     #[test]

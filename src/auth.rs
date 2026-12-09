@@ -417,6 +417,14 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         {
             RouteAccess::RequireClientManage
         }
+        ("GET", p) if p == "/api/company/workflows" || p.starts_with("/api/company/workflows/") => {
+            RouteAccess::AuthenticatedSelf
+        }
+        ("POST" | "DELETE" | "PATCH", p)
+            if p == "/api/company/workflows" || p.starts_with("/api/company/workflows/") =>
+        {
+            RouteAccess::RequireClientManage
+        }
         ("GET" | "POST", p) if p == "/api/company/db" || p == "/api/company/db/query" => {
             RouteAccess::AuthenticatedSelf
         }

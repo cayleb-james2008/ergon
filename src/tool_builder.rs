@@ -256,6 +256,8 @@ pub struct ToolPackage {
     pub test_report: ToolTestReport,
     pub status: String,
     pub decision_id: String,
+    pub noticed: bool,
+    pub by_hand_minutes: Option<f64>,
     pub created_ms: u64,
     pub updated_ms: u64,
 }
@@ -273,6 +275,8 @@ impl ToolPackage {
             "test_report": self.test_report.to_json(),
             "status": self.status,
             "decision_id": self.decision_id,
+            "noticed": self.noticed,
+            "by_hand_minutes": self.by_hand_minutes,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
         })
@@ -305,6 +309,8 @@ impl ToolPackage {
                 .unwrap_or("pending_approval")
                 .to_string(),
             decision_id: v["decision_id"].as_str().unwrap_or("").to_string(),
+            noticed: v["noticed"].as_bool().unwrap_or(false),
+            by_hand_minutes: v["by_hand_minutes"].as_f64(),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
         })
@@ -666,6 +672,8 @@ pub fn stage_tool(
         test_report: report.clone(),
         status: "pending_approval".to_string(),
         decision_id: String::new(),
+        noticed: is_unasked(),
+        by_hand_minutes: None,
         created_ms: now,
         updated_ms: now,
     };
@@ -710,6 +718,7 @@ pub fn park_tool_offer(
         "tool_name": clean_name,
         "description": clean_desc,
         "params": params,
+        "noticed": pkg.noticed,
         "test_report": report.to_json(),
     });
     crate::records::replace_pending_tool_offers(&person_cfg.data_dir, &clean_name);
@@ -777,6 +786,10 @@ pub fn settle_tool_offer_decision(
         return format!("Tool package is already '{}'.", pkg.status);
     }
 
+    let mut pkg = pkg;
+    if decision["noticed"].as_bool() == Some(true) {
+        pkg.noticed = true;
+    }
     match publish_and_install(root_data_dir, person_data_dir, library, &pkg) {
         Ok(item) => format!(
             "Approved and installed \"{}\" into your suite and the company library.",
@@ -837,7 +850,26 @@ pub fn publish_and_install(
             "tool_package_id": pkg.id,
         }),
     );
+    let _ = crate::company_workflows::link_built_tool(
+        root_data_dir,
+        &item,
+        pkg.noticed,
+        pkg.by_hand_minutes,
+    );
     Ok(item)
+}
+
+/// Record the person-provided `by_hand_minutes` on a staged `ToolPackage` so workflow
+/// automation linkage carries it over when approved.
+pub fn set_pkg_by_hand_minutes(root_data_dir: &Path, pkg: &mut ToolPackage, minutes: f64) {
+    pkg.by_hand_minutes = Some(minutes);
+    with_tool_pkg_lock(root_data_dir, || {
+        let mut pkgs = load_unlocked(root_data_dir);
+        if let Some(p) = pkgs.iter_mut().find(|p| p.id == pkg.id) {
+            p.by_hand_minutes = Some(minutes);
+            let _ = save_unlocked(root_data_dir, &pkgs);
+        }
+    });
 }
 
 #[cfg(test)]

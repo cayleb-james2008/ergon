@@ -16,6 +16,7 @@ pub const PORTABLE: &[&str] = &[
     "tool_packages.json",
     "model_pricing.json",
     "company/company_memory.json",
+    "company/workflows.json",
     "company/routing_policy.json",
     "company/signal_rules.json",
     "company/desk/directory.json",

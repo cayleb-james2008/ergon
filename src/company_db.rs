@@ -127,7 +127,7 @@ fn normalize_category(raw: &str) -> Result<String, (u16, String)> {
     }
 }
 
-fn normalize_scope(raw: &str) -> Result<String, (u16, String)> {
+pub(crate) fn normalize_scope(raw: &str) -> Result<String, (u16, String)> {
     let s = raw.trim().to_ascii_lowercase();
     if s == "company" || s == "managers" {
         return Ok(s);
@@ -154,7 +154,7 @@ fn normalize_scope(raw: &str) -> Result<String, (u16, String)> {
     ))
 }
 
-fn contains_secret_or_host_path(content: &str) -> bool {
+pub(crate) fn contains_secret_or_host_path(content: &str) -> bool {
     let low = content.to_ascii_lowercase();
     let bytes = low.as_bytes();
 
@@ -258,29 +258,38 @@ pub fn load_company_memory(root_data_dir: &Path) -> Vec<CompanyMemoryEntry> {
     with_company_lock(root_data_dir, || load_company_memory_unlocked(root_data_dir, false))
 }
 
-/// Determine whether a principal with `role` and `allowed_client_ids` may read `entry`.
-pub fn can_read_entry(
-    entry: &CompanyMemoryEntry,
+/// Determine whether a principal with `role` and `allowed_client_ids` may read an item with `scope`.
+pub(crate) fn can_read_scope(
+    scope: &str,
     role: Role,
     allowed_client_ids: &[String],
 ) -> bool {
-    if entry.scope == "company" {
+    if scope == "company" {
         return true;
     }
     // The roles that may read imported company data (admin, pm, ae, office).
-    if entry.scope == "managers" {
+    if scope == "managers" {
         return role.can_manage_clients();
     }
-    if let Some(r) = entry.scope.strip_prefix("role:") {
+    if let Some(r) = scope.strip_prefix("role:") {
         return role.is_admin() || role.as_str() == r;
     }
-    if let Some(cid) = entry.scope.strip_prefix("client:") {
+    if let Some(cid) = scope.strip_prefix("client:") {
         return role.can_manage_clients()
             && (role.is_admin()
                 || allowed_client_ids.is_empty()
                 || allowed_client_ids.iter().any(|c| c == cid));
     }
     false
+}
+
+/// Determine whether a principal with `role` and `allowed_client_ids` may read `entry`.
+pub fn can_read_entry(
+    entry: &CompanyMemoryEntry,
+    role: Role,
+    allowed_client_ids: &[String],
+) -> bool {
+    can_read_scope(&entry.scope, role, allowed_client_ids)
 }
 
 /// List all company memory entries visible to `role` and `allowed_client_ids`.
@@ -881,6 +890,13 @@ pub fn query_company_db(
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "memory", "total": total, "limit": limit, "rows": rows }))
         }
+        "workflows" => {
+            let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
+            let workflows = crate::company_workflows::list_workflows_for(root_data_dir, role, &allowed_clients);
+            let rows: Vec<Value> = workflows.iter().map(crate::company_workflows::CompanyWorkflow::to_json).collect();
+            let (total, rows) = filter_and_cap(rows, q, limit);
+            Ok(json!({ "table": "workflows", "total": total, "limit": limit, "rows": rows }))
+        }
         "imports" | "imported" => {
             let (total, rows) = crate::import::query(root_data_dir, role, &table_norm, q, limit)?;
             Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
@@ -955,6 +971,7 @@ pub fn query_company_db(
         "summary" => {
             let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
             let memory_count = list_company_memory_for(root_data_dir, role, &allowed_clients).len();
+            let workflows_count = crate::company_workflows::list_workflows_for(root_data_dir, role, &allowed_clients).len();
             let work_count = collect_work_rows(root_cfg, people, principal_person_id, role).len();
             let receipts_count =
                 collect_receipt_rows(root_cfg, people, principal_person_id, role).len();
@@ -983,6 +1000,7 @@ pub fn query_company_db(
                     "tools": tools_count,
                     "outcomes": outcomes_count,
                     "memory": memory_count,
+                    "workflows": workflows_count,
                     "imported_rows": if role.can_manage_clients() { json!(crate::import::count(root_data_dir)) } else { Value::Null },
                 }
             }))
@@ -990,7 +1008,7 @@ pub fn query_company_db(
         _ => Err((
             400,
             format!(
-                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, mail, apps, imports, imported, pcs, or summary"
+                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, workflows, mail, apps, imports, imported, pcs, or summary"
             ),
         )),
     }

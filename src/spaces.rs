@@ -630,7 +630,7 @@ const LOOK_ONLY: &[&str] = &["read_file", "list_dir", "query_table", "search_vau
 /// One person's own accounts and devices: a shared space never reaches them, so nobody's private mail or screen is used here.
 const PERSONAL: &[&str] = &["run_plugin_action", "list_plugins", "connect_app", "invoke_connector", "desktop_action", "add_my_phone", "run_cli_adapter", "request_it_change", "find_tool", "manage_box", "publish_website", "update_identity", "schedule_task", "record_workflow"];
 /// Company data is limited by who is asking.
-const COMPANY: &[&str] = &["company_files", "read_company_memory", "write_company_memory", "query_company_db", "tally_imported", "import_records"];
+const COMPANY: &[&str] = &["company_files", "read_company_memory", "write_company_memory", "query_company_db", "tally_imported", "import_records", "workflow"];
 /// Company data is read here, never changed: a space tracks and can put back what happens in its own folder, nothing else.
 const COMPANY_WRITES: &[&str] = &["write_company_memory", "import_records"];
 
@@ -707,7 +707,9 @@ pub fn gate(tool: &str, args: &Value, ctx: &ToolCtx) -> Gate {
     if tool == "delete_file" && person != host {
         return Gate::Deny("ask the person sharing this space to remove files; every change here can be put back".into());
     }
-    let company_write = COMPANY_WRITES.contains(&tool) || (tool == "company_files" && !matches!(args["action"].as_str().unwrap_or("list"), "list" | "read" | "get"));
+    let company_write = COMPANY_WRITES.contains(&tool)
+        || (tool == "company_files" && !matches!(args["action"].as_str().unwrap_or("list"), "list" | "read" | "get"))
+        || (tool == "workflow" && !matches!(args["action"].as_str().unwrap_or(""), "" | "list" | "get"));
     if company_write {
         return Gate::Deny("the company's files and memory are not changed from a shared space: keep the work in this folder, and your person can save it to the company files from their own chat".into());
     }
@@ -717,6 +719,7 @@ pub fn gate(tool: &str, args: &Value, ctx: &ToolCtx) -> Gate {
     }
     let reads_only = match tool {
         "company_files" => matches!(args["action"].as_str().unwrap_or("list"), "list" | "read"),
+        "workflow" => matches!(args["action"].as_str().unwrap_or(""), "" | "list" | "get"),
         "space" => matches!(args["action"].as_str().unwrap_or(""), "changes" | "list" | "audit" | "state"),
         _ => LOOK_ONLY.contains(&tool),
     };

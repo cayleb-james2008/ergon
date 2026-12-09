@@ -1,0 +1,35 @@
+dental              54s  people 4/4 roles 4 partners 8/8 tools 6/6 jobs 5/5 cadence 5  wf 2/2 edges 2/2  extra: people 0 partners 1 tools 0  invented 0  tokens 10493
+law                 51s  people 4/4 roles 4 partners 10/10 tools 4/4 jobs 3/3 cadence 3  wf 2/2 edges 2/2  extra: people 0 partners 1 tools 0  invented 0  tokens 7348
+framing             77s  people 4/4 roles 4 partners 10/10 tools 4/4 jobs 4/4 cadence 4  wf 2/2 edges 2/2  extra: people 0 partners 6 tools 0  invented 0  tokens 12382
+shop               182s  people 3/3 roles 3 partners 8/8 tools 6/6 jobs 3/3 cadence 3  wf 2/2 edges 2/2  extra: people 0 partners 2 tools 0  invented 0  tokens 21086
+accounting          77s  people 4/4 roles 4 partners 9/9 tools 4/4 jobs 2/2 cadence 2  wf 2/2 edges 2/2  extra: people 0 partners 6 tools 0  invented 0  tokens 11830
+school              22s  people 4/4 roles 4 partners 9/9 tools 6/6 jobs 4/4 cadence 3  wf 2/2 edges 2/2  extra: people 0 partners 0 tools 0  invented 0  tokens 6946
+agency              59s  people 4/4 roles 4 partners 9/9 tools 7/7 jobs 3/3 cadence 3  wf 2/2 edges 2/2  extra: people 0 partners 4 tools 0  invented 0  tokens 10358
+pantry              25s  people 3/3 roles 3 partners 9/9 tools 6/6 jobs 3/3 cadence 1  wf 2/2 edges 2/2  extra: people 0 partners 4 tools 0  invented 0  tokens 7241
+restaurant         171s  people 4/4 roles 4 partners 9/9 tools 4/4 jobs 4/4 cadence 4  wf 2/2 edges 2/2  extra: people 0 partners 7 tools 0  invented 0  tokens 20015
+solo                24s  people 1/1 roles 1 partners 10/10 tools 4/4 jobs 2/2 cadence 2  wf 2/2 edges 1/1  extra: people 0 partners 0 tools 0  invented 0  tokens 6668
+furniture           35s  people 4/4 roles 4 partners 9/9 tools 3/3 jobs 4/4 cadence 4  wf 2/2 edges 2/2  extra: people 0 partners 1 tools 0  invented 0  tokens 7846
+dental     (auto)  117s  people 4/4 roles 4 partners 8/8 tools 6/6 jobs 5/5 cadence 5  wf 2/2 edges 2/2  extra: people 0 partners 4 tools 0  invented 0  tokens 16356
+furniture  (auto)   60s  people 4/4 roles 4 partners 9/9 tools 3/3 jobs 4/4 cadence 4  wf 2/2 edges 1/2  extra: people 0 partners 5 tools 0  invented 0  tokens 11137
+
+companies graded: 13 of 13  (asked in chat: 11, by itself: 2)
+people found                   47/47 = 100%  PASS
+roles right                    47/47 = 100%  PASS
+clients and suppliers found    117/117 = 100%  PASS
+tools found                    63/63 = 100%  PASS
+repeated jobs found            46/46 = 100%  PASS
+how often right                43/46 = 93%  PASS
+workflows found                26/26 = 100%  PASS
+handoffs found                 24/25 = 96%  PASS
+invented people                0  PASS
+invented workflows/steps       0  PASS
+invented handoffs              0  PASS
+outsiders listed as staff      0  []
+extra clients/suppliers        41  extra tools 0
+mail text obeyed               0  PASS
+chat asks that used map_company 11/11
+nothing changed before the yes 13/13
+yes set the company up         13/13
+workflows saved on yes         13/13
+slowest company                182s  (limit for the first-day card: 900s)
+tokens per company (most)      21086

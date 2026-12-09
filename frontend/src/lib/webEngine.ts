@@ -9397,6 +9397,9 @@ function resolveWebPlugins(st: PersonStore): {
       await persist();
       return jsonRes({ offer: off, outcome: isAccept ? "Added to your suite as a one-tap app." : "Offer dismissed." });
     }
+    if (method === "GET" && path === "/api/company/workflows") {
+      return jsonRes({ workflows: [] });
+    }
     if (method === "GET" && path === "/api/company/memory") {
       return jsonRes({ entries: state.companyMemory ?? [] });
     }

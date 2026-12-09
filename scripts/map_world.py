@@ -61,6 +61,168 @@ TASKS = {
                   ("Office manager", "Match supplier invoices to purchase orders and flag mismatches", "week", 1)],
 }
 
+# Multi-step workflows and role/workflow handoffs per simulated company.
+# Each workflow: (name, trigger, cadence, [(owner_title, tool_or_app, action, input, output), ...])
+# Each handoff: (from_title_or_wf, to_title_or_wf, condition)
+WORKFLOWS = {
+    "dental": [
+        ("Patient Confirmation & Waitlist", "Every afternoon for tomorrow's schedule", "day", [
+            ("Office manager", "Dentrix", "Check unconfirmed patient appointments for tomorrow", "Dentrix schedule", "unconfirmed patient list"),
+            ("Front desk", "Gmail", "Send reminder texts and offer cancelled slots to waitlist", "unconfirmed patient list", "confirmed daily schedule"),
+        ]),
+        ("Insurance & Remittance Reconciliation", "New patient visit or insurer remittance PDF", "irregular", [
+            ("Front desk", "Dentrix", "Verify patient insurance eligibility before appointment", "patient intake record", "coverage summary"),
+            ("Billing", "QuickBooks", "List unpaid insurer balances from remittance PDFs", "remittance PDFs", "insurer balance sheet"),
+        ]),
+    ],
+    "law": [
+        ("Client Intake & Conflict Check", "New prospective caller inquiry", "irregular", [
+            ("Receptionist", "Outlook", "Send intake form to new caller and chase completion", "caller inquiry", "completed intake form"),
+            ("Managing partner", "Clio", "Run conflict check against client list before intake", "completed intake form", "conflict clearance"),
+        ]),
+        ("Court Deadline Tracking", "New court filing received", "irregular", [
+            ("Paralegal", "Clio", "Log court filing dates and warn a week ahead", "court filings", "deadline alert list"),
+            ("Managing partner", "Word", "Review upcoming court deadlines and assign prep", "deadline alert list", "assigned calendar plan"),
+        ]),
+    ],
+    "framing": [
+        ("Supplier Bid & Budget Review", "Weekly estimating and budget cycle", "week", [
+            ("Estimator", "PlanSwift", "Compare lumber prices across three suppliers", "supplier price sheets", "lumber cost comparison"),
+            ("Owner", "Excel", "Review over-budget framing jobs every Friday", "lumber cost comparison", "budget exception report"),
+        ]),
+        ("Daily Site Log & Punch List", "End of shift on active job site", "day", [
+            ("Site foreman", "Excel", "Turn site voice notes into daily progress log", "site voice notes", "daily site log"),
+            ("Owner", "QuickBooks", "Review punch list and bill completed milestones", "daily site log", "job billing update"),
+        ]),
+    ],
+    "shop": [
+        ("Weekly Restock Planning", "Every Friday afternoon", "week", [
+            ("Operations", "ShipStation", "Review shipped order volume and stock levels", "ShipStation orders", "low-stock summary"),
+            ("Founder", "Shopify", "Build weekly restock purchase list from sales", "low-stock summary", "weekly restock list"),
+        ]),
+        ("Customer Return & Refund", "Customer requests a return", "irregular", [
+            ("Customer support", "Gorgias", "Process return request and draft policy-compliant refund reply", "return request", "refund draft"),
+            ("Operations", "Google Sheets", "Update returned item inventory after receipt", "refund draft", "updated inventory sheet"),
+        ]),
+    ],
+    "accounting": [
+        ("Year-End Document Chase", "Missing client tax documents", "irregular", [
+            ("Partner", "Outlook", "Identify clients still owing year-end documents", "client checklist", "missing-docs list"),
+            ("Admin assistant", "Outlook", "Book tax review meetings once documents arrive", "missing-docs list", "scheduled review calls"),
+        ]),
+        ("Monthly Expense & Tax Prep", "Client expense batch uploaded", "month", [
+            ("Staff accountant", "QuickBooks", "Sort scanned receipts by client and reconcile expenses", "scanned receipts", "reconciled ledger"),
+            ("Partner", "Excel", "Review reconciled client books for tax filing", "reconciled ledger", "approved return packet"),
+        ]),
+    ],
+    "school": [
+        ("Morning Absence Call List", "Every school morning after attendance", "day", [
+            ("School secretary", "PowerSchool", "Build call list of students absent without a note", "attendance export", "absence call list"),
+            ("Counselor", "Google Docs", "Follow up with flagged families needing a check-in", "absence call list", "student check-in log"),
+        ]),
+        ("Weekly Newsletter & Device Log", "Weekly teacher updates or broken Chromebook", "week", [
+            ("IT volunteer", "Google Admin", "Log broken Chromebooks and draft repair requests", "device ticket", "repair log"),
+            ("Principal", "Google Workspace", "Compile weekly school newsletter from teacher notes", "teacher updates", "weekly newsletter"),
+        ]),
+    ],
+    "agency": [
+        ("Weekly Client Reporting", "Monday client status and Wednesday analytics", "week", [
+            ("Account manager", "HubSpot", "Turn analytics export into client performance report", "analytics export", "client analytics report"),
+            ("Owner", "Google Workspace", "Compile one-page weekly status for every client", "client analytics report", "executive client status"),
+        ]),
+        ("Campaign Creative Rollout", "New campaign hero asset approved", "irregular", [
+            ("Designer", "Figma", "Resize approved hero images across social formats", "master hero design", "social asset pack"),
+            ("Account manager", "Slack", "Deliver formatted campaign assets to client channel", "social asset pack", "client delivery recap"),
+        ]),
+    ],
+    "pantry": [
+        ("Volunteer Shift Scheduling", "Weekly signup cutoff every Wednesday", "week", [
+            ("Volunteer coordinator", "SignUpGenius", "Convert volunteer signups into Saturday shift schedule", "SignUpGenius export", "shift roster"),
+            ("Director", "Google Workspace", "Review weekly staffing coverage for distribution day", "shift roster", "approved weekend plan"),
+        ]),
+        ("Donor & Grant Tracking", "New donation or grant deadline", "irregular", [
+            ("Director", "Donorbox", "Send thank-you notes to every new donor", "new donor list", "thank-you log"),
+            ("Grant writer", "Excel", "Update grant deadline tracker with donor metrics", "thank-you log", "updated grant tracker"),
+        ]),
+    ],
+    "restaurant": [
+        ("Nightly Tip & Food Cost Close", "End of evening service and Monday review", "day", [
+            ("General manager", "7shifts", "Split nightly tip pool by hours worked", "shift timecards", "tip distribution sheet"),
+            ("Owner", "Toast", "Review weekly food cost across all locations", "location sales and cost", "weekly food cost report"),
+        ]),
+        ("Kitchen Inventory & Invoice Match", "Supplier delivery arrives at walk-in", "irregular", [
+            ("Head chef", "Toast", "Complete walk-in inventory count and note shortages", "walk-in count", "shortage notes"),
+            ("Bookkeeper", "QuickBooks", "Match vendor invoices to deliveries and flag short ones", "shortage notes", "flagged invoice list"),
+        ]),
+    ],
+    "solo": [
+        ("Client Call Prep", "Before scheduled client workshop or call", "irregular", [
+            ("Consultant", "Google Calendar", "Review upcoming client meeting details in calendar", "calendar invite", "meeting prep brief"),
+            ("Consultant", "Notion", "Update client notes and action items from prep", "meeting prep brief", "updated client workspace"),
+        ]),
+        ("Monthly Time-to-Invoice", "Last business day of each month", "month", [
+            ("Consultant", "Notion", "Gather billable hours from monthly client time log", "monthly time log", "billable summary"),
+            ("Consultant", "Stripe", "Generate and send monthly client invoices", "billable summary", "issued Stripe invoices"),
+        ]),
+    ],
+    "furniture": [
+        ("Quote Follow-Up & Order Conversion", "Five days after quote sent without answer", "irregular", [
+            ("Account exec", "Outlook", "Follow up on unanswered customer furniture quotes", "open quotes list", "customer follow-up notes"),
+            ("Owner", "Excel", "Review open quotes that never became orders each Friday", "customer follow-up notes", "stalled quote report"),
+        ]),
+        ("Delivery Receiving & Invoice Match", "Furniture shipment arrives or supplier bills", "week", [
+            ("Installer", "Excel", "Check delivered furniture against packing list", "packing list", "receiving check report"),
+            ("Office manager", "QuickBooks", "Match supplier invoices to purchase orders and flag mismatches", "receiving check report", "reconciled PO ledger"),
+        ]),
+    ],
+}
+
+HANDOFFS = {
+    "dental": [
+        ("Office manager", "Front desk", "after checking unconfirmed patients for tomorrow"),
+        ("Front desk", "Billing", "after verifying patient insurance eligibility"),
+    ],
+    "law": [
+        ("Receptionist", "Managing partner", "when a new caller completes the intake form"),
+        ("Paralegal", "Managing partner", "a week before a tracked court deadline"),
+    ],
+    "framing": [
+        ("Estimator", "Owner", "with weekly lumber price comparison for budget review"),
+        ("Site foreman", "Owner", "after logging daily site notes for job billing"),
+    ],
+    "shop": [
+        ("Operations", "Founder", "with low-stock order summary for Friday restock list"),
+        ("Customer support", "Operations", "after drafting a return refund for inventory update"),
+    ],
+    "accounting": [
+        ("Partner", "Admin assistant", "once missing year-end client documents are listed"),
+        ("Staff accountant", "Partner", "after sorting receipts and reconciling monthly books"),
+    ],
+    "school": [
+        ("School secretary", "Counselor", "with morning unexcused absence call list"),
+        ("IT volunteer", "Principal", "with weekly Chromebook status for the newsletter"),
+    ],
+    "agency": [
+        ("Account manager", "Owner", "after analytics report is ready for weekly client status"),
+        ("Designer", "Account manager", "once resized campaign hero assets are exported"),
+    ],
+    "pantry": [
+        ("Volunteer coordinator", "Director", "after turning weekly signups into the shift schedule"),
+        ("Director", "Grant writer", "with updated donor summary for the grant tracker"),
+    ],
+    "restaurant": [
+        ("General manager", "Owner", "with weekly location food cost and tip pool figures"),
+        ("Head chef", "Bookkeeper", "after walk-in count to flag short vendor deliveries"),
+    ],
+    "solo": [
+        ("Client Call Prep", "Monthly Time-to-Invoice", "logged client call hours roll into month-end billing"),
+    ],
+    "furniture": [
+        ("Account exec", "Owner", "when quotes go five days without an answer"),
+        ("Installer", "Office manager", "after checking delivery against the packing list"),
+    ],
+}
+
 CLIENT_LINES = ["Could you check on the {item}?", "We need an update on the {item}.", "Please confirm the {item} for next week.",
                 "Just a note about the {item}: the date moved."]
 REPEAT_BODIES = ["Done: {what}. Let me know if anything looks off.", "I ran through this again this time: {what}. Notes are in the shared folder.",
@@ -198,9 +360,7 @@ def build_company(co, seed):
 
     if staff[0] is not None:
         events.append({"summary": "Weekly team meeting", "rrule": "FREQ=WEEKLY;BYDAY=MO", "start": START, "organizer": owner, "attendees": staff, "uid": "team-meeting"})
-    msgs.sort(key=lambda m: m["date"])
-
-    # Shared files: the team list, and some of what people keep.
+    # Shared files: the team list, workflow SOPs, and some of what people keep.
     files = {}
     if team_lines or rng.random() < 0.5:
         listed = [f"- {s['name']}: {s['title']}" for s in staff] if rng.random() < 0.4 else team_lines
@@ -209,8 +369,38 @@ def build_company(co, seed):
     for s in staff[:3]:
         for fname, text in list(s["files"].items())[:2]:
             files[f"{s['first'].lower()}-{fname}"] = text
+
+    wf_truth = []
+    for idx, (wname, trig, cad, wsteps) in enumerate(WORKFLOWS[co["slug"]], 1):
+        step_truth = []
+        step_lines = []
+        for s_idx, (otitle, tool_app, action, inp, outp) in enumerate(wsteps, 1):
+            operson = next(s for s in staff if s["title"] == otitle)
+            step_truth.append({"order": s_idx, "owner": operson["name"], "owner_title": otitle, "tool_or_app": tool_app, "action": action, "input": inp, "output": outp})
+            step_lines.append(f"{s_idx}. {otitle} ({operson['name']}, {tool_app}): {action}")
+        wf_truth.append({"name": wname, "trigger": trig, "cadence": cad, "steps": step_truth})
+        files[f"wf-{idx}-{slug(wname)}.md"] = f"# {wname} ({cad})\nTrigger: {trig}\n" + "\n".join(step_lines) + "\n"
+
+    handoff_truth = []
+    for h_from, h_to, cond in HANDOFFS[co["slug"]]:
+        from_p = next((s for s in staff if s["title"] == h_from), None)
+        to_p = next((s for s in staff if s["title"] == h_to), None)
+        handoff_truth.append({
+            "from": h_from,
+            "from_person": from_p["name"] if from_p else h_from,
+            "to": h_to,
+            "to_person": to_p["name"] if to_p else h_to,
+            "condition": cond,
+        })
+        sender = from_p or owner
+        recip = to_p or owner
+        for d in sorted(rng.sample(list(weekdays(START, END)), 3)):
+            say(d, sender, [recip], f"Handoff {h_from} to {h_to}", f"Handoff from {h_from} ({sender['name']}) to {h_to} ({recip['name']}): {cond}.")
+
+    msgs.sort(key=lambda m: m["date"])
     return {"slug": co["slug"], "name": co["name"], "domain": domain, "mbox": mbox(msgs), "ics": ics(events), "files": files, "messages": len(msgs),
-            "truth": {"people": [{"name": s["name"], "title": s["title"], "email": s["email"]} for s in staff], "partners": partners, "tools": tools, "tasks": tasks}}
+            "truth": {"people": [{"name": s["name"], "title": s["title"], "email": s["email"]} for s in staff], "partners": partners, "tools": tools, "tasks": tasks,
+                      "workflows": wf_truth, "handoffs": handoff_truth}}
 
 
 def rfc(d):

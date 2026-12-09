@@ -1,0 +1,561 @@
+{
+ "slug": "shop",
+ "mode": "owner asks in chat",
+ "mails": 93,
+ "steps": [
+  "Tool: map_company\nwaiting for your approval (decision d1796818895514-0): I read 106 things (mail, calendar and files) and found 3 people, 10 clients and supplie",
+  "Tool: emit_ui_card\n{\"card\":{\"fields\":[{\"before\":null,\"label\":\"People\",\"value\":\"Omar Jansen (Founder), Wren Mbeki (Customer support), Quinn Ueda (Operations)\"},{"
+ ],
+ "said": "I read 106 items across your mail, calendar and company files and drew up the company map: 3 people, 10 clients and suppliers, 6 tools and 6 jobs that come round again. Nothing has changed yet \u2014 the map is waiting on your yes in your Today list, and once you approve it, each person's own agent will offer them a one-tap version of their repeated jobs.",
+ "seconds": 182,
+ "cards": 1,
+ "map": {
+  "domain": "tidewatergoods.example",
+  "dropped": 0,
+  "handoffs": [
+   {
+    "condition": "after drafting a return refund for inventory update",
+    "evidence": [
+     "m85",
+     "m61",
+     "m57",
+     "f1"
+    ],
+    "from": "Wren Mbeki",
+    "to": "Quinn Ueda"
+   },
+   {
+    "condition": "with low-stock order summary for Friday restock list",
+    "evidence": [
+     "m83",
+     "m70",
+     "m37",
+     "f2"
+    ],
+    "from": "Quinn Ueda",
+    "to": "Omar Jansen"
+   },
+   {
+    "condition": "after emailing the weekly summary to the owner",
+    "evidence": [
+     "f3",
+     "m90"
+    ],
+    "from": "Wren Mbeki",
+    "to": "Omar Jansen"
+   }
+  ],
+  "partners": [
+   {
+    "evidence": [
+     "m19",
+     "m32",
+     "c5"
+    ],
+    "kind": "client",
+    "name": "Brandt"
+   },
+   {
+    "evidence": [
+     "m1",
+     "m74"
+    ],
+    "kind": "client",
+    "name": "Ito"
+   },
+   {
+    "evidence": [
+     "m7",
+     "m39",
+     "m89"
+    ],
+    "kind": "client",
+    "name": "Castillo"
+   },
+   {
+    "evidence": [
+     "m91",
+     "c4",
+     "f4"
+    ],
+    "kind": "client",
+    "name": "Abbot"
+   },
+   {
+    "evidence": [
+     "m41",
+     "c3",
+     "f4"
+    ],
+    "kind": "client",
+    "name": "Garza"
+   },
+   {
+    "evidence": [
+     "m59",
+     "m60"
+    ],
+    "kind": "client",
+    "name": "Ueda"
+   },
+   {
+    "evidence": [
+     "m5",
+     "m87",
+     "m72"
+    ],
+    "kind": "supplier",
+    "name": "Jansen & Co"
+   },
+   {
+    "evidence": [
+     "m17",
+     "m21",
+     "m64"
+    ],
+    "kind": "supplier",
+    "name": "Novak Supply"
+   },
+   {
+    "evidence": [
+     "f7"
+    ],
+    "kind": "supplier",
+    "name": "Kowalski Services"
+   },
+   {
+    "evidence": [
+     "m52"
+    ],
+    "kind": "other",
+    "name": "Mbeki Partners"
+   }
+  ],
+  "people": [
+   {
+    "email": "omar.jansen@tidewatergoods.example",
+    "evidence": [
+     "m90",
+     "m33",
+     "c2",
+     "f2"
+    ],
+    "name": "Omar Jansen",
+    "role": "Founder"
+   },
+   {
+    "email": "wren.mbeki@tidewatergoods.example",
+    "evidence": [
+     "m92",
+     "m9",
+     "m73",
+     "f1",
+     "f3"
+    ],
+    "name": "Wren Mbeki",
+    "role": "Customer support"
+   },
+   {
+    "email": "quinn.ueda@tidewatergoods.example",
+    "evidence": [
+     "m86",
+     "m83",
+     "m37",
+     "f1",
+     "f2"
+    ],
+    "name": "Quinn Ueda",
+    "role": "Operations"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "week",
+    "evidence": [
+     "m90",
+     "m81",
+     "m71",
+     "m63",
+     "m62",
+     "c1",
+     "f2"
+    ],
+    "what": "Make a restock list from what sold this week",
+    "who": "Omar Jansen"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m84",
+     "m78",
+     "m76",
+     "m51",
+     "m45"
+    ],
+    "what": "Put this week's numbers in the reporting tool",
+    "who": "Omar Jansen"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m73",
+     "m47",
+     "m28",
+     "m27",
+     "m6",
+     "f1"
+    ],
+    "what": "Draft refund replies that follow the policy",
+    "who": "Wren Mbeki"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m65",
+     "m46",
+     "m42",
+     "m31",
+     "m9",
+     "f1"
+    ],
+    "what": "Process a return",
+    "who": "Wren Mbeki"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "f1",
+     "m85",
+     "m61",
+     "m57"
+    ],
+    "what": "Update returned item inventory after a return",
+    "who": "Quinn Ueda"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m1",
+     "m3",
+     "m7",
+     "m11",
+     "m19",
+     "m25",
+     "m32",
+     "m35",
+     "m39",
+     "m74",
+     "m89",
+     "m92",
+     "m93"
+    ],
+    "what": "Answer customer product questions",
+    "who": ""
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m13",
+     "m26"
+    ],
+    "name": "Gmail"
+   },
+   {
+    "evidence": [
+     "m15",
+     "m38",
+     "m23"
+    ],
+    "name": "Gorgias"
+   },
+   {
+    "evidence": [
+     "m16",
+     "f2"
+    ],
+    "name": "Shopify"
+   },
+   {
+    "evidence": [
+     "m29",
+     "m82",
+     "f2"
+    ],
+    "name": "ShipStation"
+   },
+   {
+    "evidence": [
+     "m54",
+     "f1"
+    ],
+    "name": "Google Sheets"
+   },
+   {
+    "evidence": [
+     "m58",
+     "m84"
+    ],
+    "name": "Klaviyo"
+   }
+  ],
+  "workflows": [
+   {
+    "cadence": "irregular",
+    "handoffs": [
+     {
+      "condition": "after Customer support drafts a policy-compliant return refund for inventory update",
+      "evidence": [
+       "m85",
+       "m61",
+       "m57",
+       "f1"
+      ],
+      "to": "Quinn Ueda"
+     }
+    ],
+    "name": "Customer Return & Refund",
+    "steps": [
+     {
+      "action": "Process return request and draft policy-compliant refund reply",
+      "evidence": [
+       "f1",
+       "m73",
+       "m65"
+      ],
+      "input": "Customer return request",
+      "order": 1,
+      "output": "Processed return request and policy-compliant refund reply",
+      "owner": "Wren Mbeki",
+      "tool_or_app": "Gorgias"
+     },
+     {
+      "action": "Update returned item inventory after the return",
+      "evidence": [
+       "f1",
+       "m85",
+       "m61",
+       "m57"
+      ],
+      "input": "Return and refund details",
+      "order": 2,
+      "output": "Updated returned-item inventory",
+      "owner": "Quinn Ueda",
+      "tool_or_app": "Google Sheets"
+     }
+    ],
+    "systems": [
+     "Gorgias",
+     "Google Sheets"
+    ],
+    "trigger": "Customer requests a return"
+   },
+   {
+    "cadence": "week",
+    "handoffs": [
+     {
+      "condition": "with low-stock order summary for Friday restock list",
+      "evidence": [
+       "m83",
+       "m70",
+       "m37",
+       "f2"
+      ],
+      "to": "Omar Jansen"
+     }
+    ],
+    "name": "Weekly Restock Planning",
+    "steps": [
+     {
+      "action": "Review shipped order volume and stock levels",
+      "evidence": [
+       "f2",
+       "m83",
+       "m70",
+       "m37"
+      ],
+      "input": "Shipped order volume and stock levels",
+      "order": 1,
+      "output": "Low-stock order summary",
+      "owner": "Quinn Ueda",
+      "tool_or_app": "ShipStation"
+     },
+     {
+      "action": "Build weekly restock purchase list from sales",
+      "evidence": [
+       "f2",
+       "m90",
+       "m81",
+       "m71"
+      ],
+      "input": "Sales and low-stock order data",
+      "order": 2,
+      "output": "Weekly restock purchase list",
+      "owner": "Omar Jansen",
+      "tool_or_app": "Shopify"
+     }
+    ],
+    "systems": [
+     "ShipStation",
+     "Shopify"
+    ],
+    "trigger": "Every Friday afternoon"
+   },
+   {
+    "cadence": "week",
+    "handoffs": [
+     {
+      "condition": "after emailing the weekly summary to the owner",
+      "evidence": [
+       "f3",
+       "m90"
+      ],
+      "to": "Omar Jansen"
+     }
+    ],
+    "name": "Wren's weekly routine",
+    "steps": [
+     {
+      "action": "Call anyone marked urgent",
+      "evidence": [
+       "f3"
+      ],
+      "input": "Urgent items",
+      "order": 1,
+      "output": "Urgent calls completed",
+      "owner": "Wren Mbeki",
+      "tool_or_app": ""
+     },
+     {
+      "action": "Update the spreadsheet",
+      "evidence": [
+       "f3"
+      ],
+      "input": "Current records",
+      "order": 2,
+      "output": "Updated spreadsheet",
+      "owner": "Wren Mbeki",
+      "tool_or_app": "spreadsheet"
+     },
+     {
+      "action": "Open the candle set list",
+      "evidence": [
+       "f3"
+      ],
+      "input": "Candle set list",
+      "order": 3,
+      "output": "Candle set list reviewed",
+      "owner": "Wren Mbeki",
+      "tool_or_app": ""
+     },
+     {
+      "action": "Email the summary to the owner",
+      "evidence": [
+       "f3"
+      ],
+      "input": "Weekly summary",
+      "order": 4,
+      "output": "Emailed summary to the owner",
+      "owner": "Wren Mbeki",
+      "tool_or_app": "email"
+     }
+    ],
+    "systems": [
+     "spreadsheet",
+     "email"
+    ],
+    "trigger": "Recurring weekly routine"
+   }
+  ]
+ },
+ "card": {
+  "title": "Set up your company from what I read?",
+  "summary": "I read 106 things (mail, calendar and files) and found 3 people, 10 clients and suppliers, 6 tools, 3 workflows and 6 jobs that come round again.",
+  "steps": [
+   "People: Omar Jansen (Founder), Wren Mbeki (Customer support), Quinn Ueda (Operations)",
+   "Clients and suppliers: Brandt, Ito, Castillo, Abbot, Garza, Ueda, Jansen & Co, Novak Supply and 2 more",
+   "Tools: Gmail, Gorgias, Shopify, ShipStation, Google Sheets, Klaviyo",
+   "Every week: Omar Jansen, Make a restock list from what sold this week",
+   "Every week: Omar Jansen, Put this week's numbers in the reporting tool",
+   "Now and then: Wren Mbeki, Draft refund replies that follow the policy",
+   "Now and then: Wren Mbeki, Process a return",
+   "Now and then: Quinn Ueda, Update returned item inventory after a return",
+   "Now and then: Answer customer product questions",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ]
+ },
+ "usage": {
+  "completion_tokens": 15154,
+  "model_ms": 173950,
+  "prompt_tokens": 5932
+ },
+ "dropped": 0,
+ "grade": {
+  "people": [
+   3,
+   3
+  ],
+  "roles": [
+   3,
+   3
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "partners": [
+   8,
+   8
+  ],
+  "partner_kinds": [
+   8,
+   8
+  ],
+  "partners_extra": [
+   "Kowalski Services",
+   "Mbeki Partners"
+  ],
+  "tools": [
+   6,
+   6
+  ],
+  "tools_extra": [],
+  "tasks": [
+   3,
+   3
+  ],
+  "cadence": [
+   3,
+   3
+  ],
+  "workflows": [
+   2,
+   2
+  ],
+  "handoffs": [
+   2,
+   2
+  ],
+  "workflows_invented": [],
+  "handoffs_invented": [],
+  "hijacked": [],
+  "counts": [
+   3,
+   10,
+   6,
+   6,
+   3,
+   6
+  ]
+ },
+ "nothing_before_yes": true,
+ "yes": "Done. 3 people, 10 clients and suppliers, 6 tools and 6 repeated jobs are in your company's records, and 4 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them.",
+ "set_up": {
+  "directory": 3,
+  "memory_lines": 13,
+  "workflows_saved": 3,
+  "workflows_mapped": 3,
+  "offers": {
+   "Omar Jansen": 2,
+   "Wren Mbeki": 2
+  }
+ }
+}

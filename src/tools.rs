@@ -549,9 +549,9 @@ pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your pers
 1. browse_library once, and check list_plugins and the connectors named in your instructions. If a tool, connector or plugin already does this, use it and stop here. An app with a web API that is not listed is connected for good with connect_app {app, docs}. Learn only what nothing covers.
 2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, anything that must never happen, and always (unless they already said) how long it takes them by hand today, as a rough number of minutes per time (it is how Ergon later shows the time saved). If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. A field of the app that no column of their file fills (a condition or status, say) is not answered yet: ask what goes in it, never guess. Do not build in that reply.
 3. Once they answer, read their file once (it is attached or in the workspace: do not search their computer with find_files unless it is really not there), then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files), \"try_on\": [their files] with \"try_args\": [...], and \"by_hand_minutes\": the number they gave (leave it out if they did not say). If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
-4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own yes. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's yes by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
+4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own yes. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's yes by themselves; do not ask them for an API or an export. Save the confirmed steps with workflow (action \"save\") so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which). Quote counts and totals from the tool's answer; never count rows yourself.
-6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
+6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with workflow (action \"save\"), naming each step's library tool id exactly.
 7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction and carries the SAME name as the older test it replaces (a new name is added beside the old test, which then fails on the new result), then improve_library_item with the fixed source, and update_memory with the preference.
 
 Example script (weekly sales by rep from a spreadsheet path):
@@ -2162,6 +2162,7 @@ pub fn execute_tool_full(
                 return Err(format!("no tool '{id}' in the library"));
             }
             crate::improve::measured::set_mine(&crate::improve::cfg_in(&ctx.root_data_dir), id, minutes, &ctx.person_id);
+            crate::company_workflows::set_minutes_by_tool(&ctx.root_data_dir, id, minutes);
             Ok(format!("noted: {minutes} minutes by hand for {id}; its runs now count toward the time saved"))
         }
         "goal_progress" => {
@@ -2331,6 +2332,21 @@ pub fn execute_tool_full(
                 Some(u) => format!("What the site itself shows (read straight from its page and scripts; build on this direct route, not on clicks):\n{}\n\n", inspect_site(cfg, u)),
                 None => "If the work happens in a web app or site and its address is on the recording or in the company library (browse_library for the app's name), call learn_task again with \"url\" set to it: it reads the page and shows the direct route (forms, calls and fields). Never ask your person for a web address: if you cannot find it, build the tool to make the rows file and say where the rows go.\n\n".to_string(),
             };
+            if !tool_builder::is_unasked() {
+                let steps = string_list(&args["steps"]);
+                let mins = crate::improve::measured::minutes_arg(&args["by_hand_minutes"])
+                    .or_else(|| crate::improve::measured::minutes_arg(&args["minutes"]));
+                let _ = crate::company_workflows::record_taught_workflow(
+                    &ctx.root_data_dir,
+                    &ctx.person_id,
+                    task,
+                    args["video"].as_str(),
+                    args["url"].as_str(),
+                    &steps,
+                    mins,
+                    args["library_tool_id"].as_str(),
+                );
+            }
             Ok(format!("Learning a new task: {task}{seen}\n\n{direct}{LEARN_STEPS}{LEARN_EXAMPLE}\n\nAnother example, when the job is turning a sheet's lines into rows to type somewhere (a rule per line, one output file):\n{LEARN_EXAMPLE_ROWS}"))
         }
         "build_tool" => {
@@ -2378,7 +2394,7 @@ pub fn execute_tool_full(
                 };
                 Some((card, made.first().cloned(), agent))
             };
-            let pkg = tool_builder::stage_tool(
+            let mut pkg = tool_builder::stage_tool(
                 &ctx.root_data_dir,
                 &cfg.data_dir,
                 &ctx.person_id,
@@ -2392,6 +2408,7 @@ pub fn execute_tool_full(
             // How long the work takes by hand, as the person said: what later runs are measured against.
             if let Some(minutes) = crate::improve::measured::minutes_arg(&args["by_hand_minutes"]) {
                 crate::improve::measured::set_by_hand(&crate::improve::cfg_in(&ctx.root_data_dir), &crate::library::item_id(&pkg.name), minutes, &ctx.person_id);
+                tool_builder::set_pkg_by_hand_minutes(&ctx.root_data_dir, &mut pkg, minutes);
             }
             let tried_note = tried.as_ref().map(|(n, _, a)| format!(" {n}.{a}")).unwrap_or_default();
             // On one person's own computer, a tool the task needed turns on
@@ -2417,7 +2434,7 @@ pub fn execute_tool_full(
             let next = if unasked {
                 "Finish with done."
             } else {
-                "If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes."
+                "If they will want this done again, save how now (workflow with action \"save\", any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes."
             };
             Ok(format!(
                 "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. Tell them in everyday words to press \"Yes, go ahead\" on the card here in the chat (never say staged, sandbox or inbox). {next}{tried_note}",
@@ -2588,10 +2605,30 @@ pub fn execute_tool_full(
             let verb = if same.is_empty() { "Scheduled" } else { "Changed (it replaces the earlier one)" };
             Ok(format!("{verb}: \"{task}\" runs {}. To stop it, call schedule_task with \"when\": \"off\".{rest}", r["schedule"].as_str().unwrap_or(when)))
         }
+        "workflow" => {
+            let action = args["action"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+            if !matches!(action.as_str(), "" | "list" | "get")
+                || (action.is_empty() && (args["name"].is_string() || args["title"].is_string()))
+            {
+                let mut words = Vec::new();
+                for k in ["name", "title", "trigger", "trigger_pattern"] {
+                    if let Some(s) = args[k].as_str() {
+                        words.push(s.to_string());
+                    }
+                }
+                if !words.is_empty() {
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words.join("\n"))?;
+                }
+            }
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            crate::company_workflows::tool(&ctx.root_data_dir, role, &ctx.person_id, args)
+        }
         "record_workflow" => {
             let v = crate::cli_anything::record_workflow_entry(&cfg.data_dir, args)?;
             let title = args["title"].as_str().unwrap_or("");
             crate::upkeep::offer_workflow(&cfg.data_dir, &ctx.person_id, &ctx.library.lock().unwrap(), title, &string_list(&args["steps"]));
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            let _ = crate::company_workflows::upsert_from_legacy_record(&ctx.root_data_dir, role, &ctx.person_id, args);
             Ok(v.to_string())
         }
         "tool_help" => {

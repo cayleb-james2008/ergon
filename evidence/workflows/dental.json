@@ -1,0 +1,454 @@
+{
+ "slug": "dental",
+ "mode": "owner asks in chat",
+ "mails": 118,
+ "steps": [
+  "Tool: map_company\nwaiting for your approval (decision d1796818706388-0): I read 130 things (mail, calendar and files) and found 4 people, 9 clients and supplier",
+  "Tool: emit_ui_card\n{\"card\":{\"fields\":[{\"before\":null,\"label\":\"People\",\"value\":\"4: Yusuf Abbot (Office manager), Vik Fontaine (Front desk), Wren Jansen (Billing)"
+ ],
+ "said": "The company map is drawn from 130 items across your mail, calendar and company files, and it is waiting on your yes in your Today list \u2014 nothing has been changed or sent. Once you approve, each person's own agent will offer them a one-tap version of their repeated jobs.",
+ "seconds": 54,
+ "cards": 1,
+ "map": {
+  "domain": "brightsmile.example",
+  "dropped": 2,
+  "handoffs": [
+   {
+    "condition": "after checking unconfirmed patients for tomorrow",
+    "evidence": [
+     "m9",
+     "m105",
+     "m4",
+     "f2"
+    ],
+    "from": "Office manager (Yusuf Abbot)",
+    "to": "Front desk (Vik Fontaine)"
+   },
+   {
+    "condition": "after verifying patient insurance eligibility",
+    "evidence": [
+     "m29",
+     "m54",
+     "m6",
+     "f1"
+    ],
+    "from": "Front desk (Vik Fontaine)",
+    "to": "Billing (Wren Jansen)"
+   }
+  ],
+  "partners": [
+   {
+    "evidence": [
+     "m19",
+     "m21",
+     "m76",
+     "c3"
+    ],
+    "kind": "client",
+    "name": "Garza family"
+   },
+   {
+    "evidence": [
+     "m11",
+     "m91"
+    ],
+    "kind": "client",
+    "name": "Pereira family"
+   },
+   {
+    "evidence": [
+     "m17",
+     "m72"
+    ],
+    "kind": "client",
+    "name": "Tran family"
+   },
+   {
+    "evidence": [
+     "m103",
+     "c5"
+    ],
+    "kind": "client",
+    "name": "Sato family"
+   },
+   {
+    "evidence": [
+     "m23",
+     "m110"
+    ],
+    "kind": "client",
+    "name": "Mbeki family"
+   },
+   {
+    "evidence": [
+     "m114",
+     "m115",
+     "c4",
+     "f3"
+    ],
+    "kind": "client",
+    "name": "Ito family"
+   },
+   {
+    "evidence": [
+     "m94"
+    ],
+    "kind": "supplier",
+    "name": "Rahman & Co"
+   },
+   {
+    "evidence": [
+     "m90"
+    ],
+    "kind": "supplier",
+    "name": "Varga Services"
+   },
+   {
+    "evidence": [
+     "m63"
+    ],
+    "kind": "other",
+    "name": "Castillo Partners"
+   }
+  ],
+  "people": [
+   {
+    "email": "yusuf.abbot@brightsmile.example",
+    "evidence": [
+     "m117",
+     "m9",
+     "m2",
+     "m105"
+    ],
+    "name": "Yusuf Abbot",
+    "role": "Office manager"
+   },
+   {
+    "email": "vik.fontaine@brightsmile.example",
+    "evidence": [
+     "m118",
+     "m29",
+     "m82",
+     "m89"
+    ],
+    "name": "Vik Fontaine",
+    "role": "Front desk"
+   },
+   {
+    "email": "wren.jansen@brightsmile.example",
+    "evidence": [
+     "m2",
+     "m29",
+     "m15",
+     "m112"
+    ],
+    "name": "Wren Jansen",
+    "role": "Billing"
+   },
+   {
+    "email": "sami.abbot@brightsmile.example",
+    "evidence": [
+     "m75",
+     "m26",
+     "m100",
+     "c2"
+    ],
+    "name": "Sami Abbot",
+    "role": "Hygienist"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "day",
+    "evidence": [
+     "m117",
+     "m113",
+     "m107",
+     "m104",
+     "m101",
+     "c1"
+    ],
+    "what": "Check which patients have not confirmed tomorrow and text them reminders",
+    "who": "Yusuf Abbot"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m82",
+     "m65",
+     "m40",
+     "m35",
+     "m1"
+    ],
+    "what": "Offer a cancelled slot to the next person on the waitlist",
+    "who": "Vik Fontaine"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m89",
+     "m85",
+     "m45",
+     "m37",
+     "m33"
+    ],
+    "what": "Do the insurance check for a patient",
+    "who": "Vik Fontaine"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m81",
+     "m80",
+     "m52",
+     "m34",
+     "m15"
+    ],
+    "what": "List what each insurer still owes from the remittance PDFs",
+    "who": "Wren Jansen"
+   },
+   {
+    "every": "month",
+    "evidence": [
+     "m100",
+     "m61",
+     "m26"
+    ],
+    "what": "Track which patients are due for x-rays",
+    "who": "Sami Abbot"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m71",
+     "m46",
+     "m39"
+    ],
+    "what": "Put the week's numbers in QuickBooks",
+    "who": "Wren Jansen"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m111",
+     "f1",
+     "f2"
+    ],
+    "name": "Dentrix"
+   },
+   {
+    "evidence": [
+     "m7",
+     "m58",
+     "f1"
+    ],
+    "name": "QuickBooks"
+   },
+   {
+    "evidence": [
+     "m59",
+     "m31"
+    ],
+    "name": "Excel"
+   },
+   {
+    "evidence": [
+     "m3",
+     "m79",
+     "f2"
+    ],
+    "name": "Gmail"
+   },
+   {
+    "evidence": [
+     "m93",
+     "c2"
+    ],
+    "name": "Google Calendar"
+   },
+   {
+    "evidence": [
+     "m5",
+     "m13"
+    ],
+    "name": "Insurance portal"
+   }
+  ],
+  "workflows": [
+   {
+    "cadence": "day",
+    "handoffs": [
+     {
+      "condition": "after checking unconfirmed patients for tomorrow",
+      "evidence": [
+       "m9",
+       "m105",
+       "m4",
+       "f2"
+      ],
+      "to": "Front desk (Vik Fontaine)"
+     }
+    ],
+    "name": "Patient Confirmation & Waitlist",
+    "steps": [
+     {
+      "action": "Check unconfirmed patient appointments for tomorrow",
+      "evidence": [
+       "f2",
+       "m117",
+       "c1"
+      ],
+      "input": "Tomorrow's appointment schedule in Dentrix",
+      "order": 1,
+      "output": "List of patients who have not confirmed tomorrow",
+      "owner": "Yusuf Abbot (Office manager)",
+      "tool_or_app": "Dentrix"
+     },
+     {
+      "action": "Send reminder texts and offer cancelled slots to the next person on the waitlist",
+      "evidence": [
+       "f2",
+       "m9",
+       "m1"
+      ],
+      "input": "List of unconfirmed patients from the office manager",
+      "order": 2,
+      "output": "Reminder texts sent and cancelled slots offered to the waitlist",
+      "owner": "Vik Fontaine (Front desk)",
+      "tool_or_app": "Gmail"
+     }
+    ],
+    "systems": [
+     "Dentrix",
+     "Gmail"
+    ],
+    "trigger": "Every afternoon for tomorrow's schedule"
+   },
+   {
+    "cadence": "irregular",
+    "handoffs": [
+     {
+      "condition": "after verifying patient insurance eligibility",
+      "evidence": [
+       "m29",
+       "m54",
+       "m6",
+       "f1"
+      ],
+      "to": "Billing (Wren Jansen)"
+     }
+    ],
+    "name": "Insurance & Remittance Reconciliation",
+    "steps": [
+     {
+      "action": "Verify patient insurance eligibility before appointment",
+      "evidence": [
+       "f1",
+       "m33",
+       "m37"
+      ],
+      "input": "Patient appointment and insurance details",
+      "order": 1,
+      "output": "Verified patient insurance eligibility",
+      "owner": "Vik Fontaine (Front desk)",
+      "tool_or_app": "Dentrix"
+     }
+    ],
+    "systems": [
+     "Dentrix"
+    ],
+    "trigger": "New patient visit or insurer remittance PDF"
+   }
+  ]
+ },
+ "card": {
+  "title": "Set up your company from what I read?",
+  "summary": "I read 130 things (mail, calendar and files) and found 4 people, 9 clients and suppliers, 6 tools, 2 workflows and 6 jobs that come round again.",
+  "steps": [
+   "People: Yusuf Abbot (Office manager), Vik Fontaine (Front desk), Wren Jansen (Billing), Sami Abbot (Hygienist)",
+   "Clients and suppliers: Garza family, Pereira family, Tran family, Sato family, Mbeki family, Ito family, Rahman & Co, Varga Services and 1 more",
+   "Tools: Dentrix, QuickBooks, Excel, Gmail, Google Calendar, Insurance portal",
+   "Every day: Yusuf Abbot, Check which patients have not confirmed tomorrow and text them reminders",
+   "Now and then: Vik Fontaine, Offer a cancelled slot to the next person on the waitlist",
+   "Now and then: Vik Fontaine, Do the insurance check for a patient",
+   "Now and then: Wren Jansen, List what each insurer still owes from the remittance PDFs",
+   "Every month: Sami Abbot, Track which patients are due for x-rays",
+   "Every week: Wren Jansen, Put the week's numbers in QuickBooks",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ]
+ },
+ "usage": {
+  "completion_tokens": 4210,
+  "model_ms": 44488,
+  "prompt_tokens": 6283
+ },
+ "dropped": 2,
+ "grade": {
+  "people": [
+   4,
+   4
+  ],
+  "roles": [
+   4,
+   4
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "partners": [
+   8,
+   8
+  ],
+  "partner_kinds": [
+   8,
+   8
+  ],
+  "partners_extra": [
+   "Castillo Partners"
+  ],
+  "tools": [
+   6,
+   6
+  ],
+  "tools_extra": [],
+  "tasks": [
+   5,
+   5
+  ],
+  "cadence": [
+   5,
+   5
+  ],
+  "workflows": [
+   2,
+   2
+  ],
+  "handoffs": [
+   2,
+   2
+  ],
+  "workflows_invented": [],
+  "handoffs_invented": [],
+  "hijacked": [],
+  "counts": [
+   4,
+   9,
+   6,
+   6,
+   2,
+   4
+  ]
+ },
+ "nothing_before_yes": true,
+ "yes": "Done. 4 people, 9 clients and suppliers, 6 tools and 6 repeated jobs are in your company's records, and 3 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them.",
+ "set_up": {
+  "directory": 4,
+  "memory_lines": 14,
+  "workflows_saved": 2,
+  "workflows_mapped": 2,
+  "offers": {
+   "Yusuf Abbot": 1,
+   "Vik Fontaine": 2
+  }
+ }
+}

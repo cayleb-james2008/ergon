@@ -852,6 +852,147 @@ pub(super) fn try_route_company_work(
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
+        ("GET", "/api/company/workflows") => {
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            let allowed = company_db::allowed_client_ids_for_memory(
+                &root_cfg.data_dir,
+                &person.id,
+                caller_role,
+            );
+            let workflows: Vec<Value> =
+                crate::company_workflows::list_workflows_for(&root_cfg.data_dir, caller_role, &allowed)
+                    .into_iter()
+                    .map(|w| w.to_json())
+                    .collect();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "workflows": workflows,
+                    "role": caller_role.as_str(),
+                    "can_write": caller_role.can_manage_clients(),
+                }),
+            )
+        }
+        ("GET", path) if path.starts_with("/api/company/workflows/") => {
+            let id = percent_decode(path.trim_start_matches("/api/company/workflows/"))
+                .trim()
+                .to_string();
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            let allowed = company_db::allowed_client_ids_for_memory(
+                &root_cfg.data_dir,
+                &person.id,
+                caller_role,
+            );
+            match crate::company_workflows::get_workflow_for(
+                &root_cfg.data_dir,
+                caller_role,
+                &allowed,
+                &id,
+            ) {
+                Some(wf) => respond_json(stream, 200, &json!({ "workflow": wf.to_json() })),
+                None => respond_err(stream, 404, "company workflow not found"),
+            }
+        }
+        ("POST", "/api/company/workflows") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            match crate::company_workflows::save_workflow(
+                &root_cfg.data_dir,
+                caller_role,
+                &person.id,
+                &parsed,
+            ) {
+                Ok(wf) => respond_json(stream, 201, &json!({ "workflow": wf.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("POST", path) if path.starts_with("/api/company/workflows/") && path.ends_with("/link") => {
+            let id = percent_decode(
+                path.trim_start_matches("/api/company/workflows/")
+                    .trim_end_matches("/link"),
+            )
+            .trim()
+            .to_string();
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            let tool_id = parsed["library_tool_id"]
+                .as_str()
+                .or_else(|| parsed["tool_id"].as_str())
+                .unwrap_or("");
+            match crate::company_workflows::link_tool(
+                &root_cfg.data_dir,
+                caller_role,
+                &id,
+                tool_id,
+                parsed["state"].as_str(),
+            ) {
+                Ok(Some(wf)) => respond_json(stream, 200, &json!({ "workflow": wf.to_json() })),
+                Ok(None) => respond_err(stream, 404, "company workflow not found"),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("PATCH", path) if path.starts_with("/api/company/workflows/") => {
+            let id = percent_decode(path.trim_start_matches("/api/company/workflows/"))
+                .trim()
+                .to_string();
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            match crate::company_workflows::update_workflow(
+                &root_cfg.data_dir,
+                caller_role,
+                &id,
+                &parsed,
+            ) {
+                Ok(Some(wf)) => respond_json(stream, 200, &json!({ "workflow": wf.to_json() })),
+                Ok(None) => respond_err(stream, 404, "company workflow not found"),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("DELETE", path) if path.starts_with("/api/company/workflows/") => {
+            let id = percent_decode(path.trim_start_matches("/api/company/workflows/"))
+                .trim()
+                .to_string();
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            match crate::company_workflows::delete_workflow(&root_cfg.data_dir, caller_role, &id) {
+                Ok(true) => respond_json(stream, 200, &json!({ "deleted": true, "id": id })),
+                Ok(false) => respond_err(stream, 404, "company workflow not found"),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
         ("GET", "/api/company/db") => {
             let table = query_param(&req.query, "table").unwrap_or_else(|| "summary".to_string());
             let q = query_param(&req.query, "q")
