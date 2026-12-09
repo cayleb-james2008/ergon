@@ -1525,6 +1525,9 @@ pub(super) fn try_route_system(
                         suite.install(&item.id);
                         library::save_suite(&runtime.cfg.data_dir, &suite);
                     });
+                    if crate::desk::SUITE_APP_IDS.contains(&item.id.as_str()) {
+                        let _ = crate::desk::mark_installed(&root_cfg.data_dir, &item.id);
+                    }
                     respond_json(stream, 200, &json!({"installed": item.id}))
                 }
             }
@@ -1586,6 +1589,9 @@ pub(super) fn try_route_system(
             ) {
                 Ok(item) => {
                     lib.save(&root_cfg.data_dir);
+                    if item.auto_install && crate::desk::SUITE_APP_IDS.contains(&item.id.as_str()) {
+                        let _ = crate::desk::mark_installed(&root_cfg.data_dir, &item.id);
+                    }
                     respond_json(stream, 200, &json!({ "item": item.to_json() }))
                 }
                 Err(e) => respond_err(stream, 400, &e),

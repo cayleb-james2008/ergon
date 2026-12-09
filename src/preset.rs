@@ -26,6 +26,7 @@ pub const PORTABLE: &[&str] = &[
     "company/desk/estimating/config.json",
     "company/desk/estimating/contracts.json",
     "company/desk/board.json",
+    "company/desk/suite.json",
     "company/files.json",
     "identity.json",
     "company/desk/mail.json",
@@ -90,6 +91,24 @@ pub fn export(root: &Path, name: &str, now_ms: u64) -> Value {
         .map(|(p, b)| (p, json!(crate::desktop_control::encode_base64(&b))))
         .collect();
     json!({"ergon_preset": VERSION, "name": name, "created_ms": now_ms, "files": files, "assets": assets})
+}
+
+/// Generic portable preset that enables the optional office desk suite without
+/// carrying any private customer or company data.
+pub fn desk_suite_preset(now_ms: u64) -> Value {
+    json!({
+        "ergon_preset": VERSION,
+        "name": "desk-suite",
+        "created_ms": now_ms,
+        "files": {
+            "company/desk/suite.json": {
+                "enabled": true,
+                "app": "desk-suite",
+                "features": ["estimating", "board", "leads", "orders", "mail", "price_book", "voice_words"]
+            }
+        },
+        "assets": {}
+    })
 }
 
 /// Checks the whole file before anything is touched; returns (path, new|changed|same) per file.

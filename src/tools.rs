@@ -2119,6 +2119,9 @@ pub fn execute_tool_full(
                 }
                 changed
             });
+            if crate::desk::SUITE_APP_IDS.contains(&id) {
+                let _ = crate::desk::mark_installed(&ctx.root_data_dir, id);
+            }
             if installed_now {
                 Ok(format!(
                     "installed '{}' ({}) into your suite — you can call it in this task too, and it stays in your suite for future tasks",
@@ -2261,6 +2264,9 @@ pub fn execute_tool_full(
             })
         }
         "voice_words" => {
+            if !crate::desk::is_enabled_for_person(&ctx.root_data_dir, &cfg.data_dir) {
+                return Err("voice_words is only available when the Office desk app (desk-suite) is installed for this company.".to_string());
+            }
             let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
             crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
         }

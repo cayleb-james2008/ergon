@@ -24,7 +24,7 @@ export function WorkPanel({ watch, files }: { watch: ReactNode; files: Workspace
 
   useEffect(() => {
     if (tab !== "apps" || apps) return;
-    void call<{ items?: CompanyApp[] }>("/api/library").then((r) => setApps(r.ok ? (r.data.items ?? []).filter((i) => i.url) : []));
+    void call<{ installed?: CompanyApp[] }>("/api/suite").then((r) => setApps(r.ok ? (r.data.installed ?? []).filter((i) => i.url) : []));
   }, [tab, apps]);
 
   return (

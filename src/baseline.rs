@@ -162,7 +162,7 @@ pub fn main(invoices_file, today) {
 
 /// "built" only where an automated test runs the item; helpers and tasks lean on a live model, so they are "not_yet_proven".
 pub fn proof(id: &str) -> Option<&'static str> {
-    if matches!(id, "invoice-follow-ups" | "warehouse-board") {
+    if matches!(id, "invoice-follow-ups" | "warehouse-board" | "desk-suite") {
         Some("built")
     } else if office_items().iter().any(|i| i.id == id) {
         Some("not_yet_proven")
@@ -194,11 +194,22 @@ pub fn office_items() -> Vec<LibraryItem> {
         "ergon",
     );
     board.url = "/api/desk/board/page".to_string();
-    board.auto_install = true;
+    board.auto_install = false;
+
+    let mut desk_suite = item(
+        "desk-suite",
+        "app",
+        "Office desk",
+        "Optional office desk suite: estimating, price book, customer quotes, website leads, mail routing, order hand-off, warehouse board, and voice vocabulary.",
+        "ergon",
+    );
+    desk_suite.url = "/ergon/office-desk".to_string();
+    desk_suite.auto_install = false;
 
     vec![
         skill,
         board,
+        desk_suite,
         helper(
             "it-onboarder",
             "IT onboarder",

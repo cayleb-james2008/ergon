@@ -230,7 +230,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
         )}
 
         {needle && apps.length + shared.length + matchedWorkflows.length + builtin.length === 0 && fileHits === 0 && (
-          <Empty icon={Search} title="Nothing matches" description="Try another word, like quote, mail or board." />
+          <Empty icon={Search} title="Nothing matches" description="Try another word, like invoice, report or summary." />
         )}
 
         {(needle || tab === "apps") && apps.length > 0 && (

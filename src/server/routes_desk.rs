@@ -18,6 +18,21 @@ pub(super) fn try_route_desk(
         return None;
     }
     let root = &state.cfg;
+    // Allow static board page preview, setup, and demo seeding before desk is enabled;
+    // all other /api/desk/* routes require the desk app to be installed or company/desk/ data on disk.
+    let pre_install_route = matches!(
+        (req.method.as_str(), req.path.as_str()),
+        ("GET", "/api/desk/board/page")
+            | ("GET" | "POST", "/api/desk/setup")
+            | ("POST", "/api/desk/demo/seed")
+    );
+    if !pre_install_route && !desk::is_enabled(&root.data_dir, &[]) {
+        return Some(respond_err(
+            stream,
+            404,
+            "office desk is not installed for this company (install desk-suite from the Library)",
+        ));
+    }
     let is_admin = !auth_enforced || principal.is_some_and(|p| p.role.is_admin());
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
     // Estimates and orders: the estimator, project managers and admins.
@@ -97,7 +112,10 @@ pub(super) fn try_route_desk(
         ("POST", "/api/desk/setup") => match desk::estimator_cfg_for(root, body["estimator"].as_str().unwrap_or("")) {
             Err(_) => respond_err(stream, 400, "pick who prices change requests"),
             Ok(est) => match estimating::setup(root, &est, &body) {
-                Ok(v) => respond_json(stream, 200, &v),
+                Ok(v) => {
+                    let _ = desk::mark_installed(&root.data_dir, "desk-suite");
+                    respond_json(stream, 200, &v)
+                }
                 Err(e) => respond_err(stream, 400, &e),
             },
         },
@@ -180,7 +198,10 @@ pub(super) fn try_route_desk(
                 None => Ok(cfg),
             });
             match seeded {
-                Ok(cfg) => respond_json(stream, 201, &json!({"seeded": true, "estimating": cfg})),
+                Ok(cfg) => {
+                    let _ = desk::mark_installed(&root.data_dir, "desk-suite");
+                    respond_json(stream, 201, &json!({"seeded": true, "estimating": cfg}))
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }

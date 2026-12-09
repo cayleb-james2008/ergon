@@ -1,0 +1,44 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "passed": 12,
+  "total": 12,
+  "all_passed": true,
+  "metrics": {
+    "non_desk_system_prompt_bytes": 34928,
+    "desk_system_prompt_bytes": 36650,
+    "bytes_saved": 1722,
+    "pct_reduction": 4.7,
+    "non_desk_chat_seconds": 4.71,
+    "desk_board_chat_seconds": 4.25,
+    "desk_inbound_estimate_seconds": 1.15
+  },
+  "checks": {
+    "non_desk_routes_404": true,
+    "desk_suite_in_library_optional": true,
+    "non_desk_prompt_omits_desk": true,
+    "non_desk_model_reply_clean": true,
+    "install_desk_suite_200": true,
+    "desk_seed_201": true,
+    "desk_routes_200_after_install": true,
+    "desk_prompt_includes_desk": true,
+    "prompt_bytes_dropped_measurably": true,
+    "desk_model_board_lookup": true,
+    "change_request_held_one_card": true,
+    "change_filed_and_mail_sent_after_yes": true
+  },
+  "debug": {
+    "chat0": {
+      "status": 200,
+      "summary_preview": "- learn a task from a screen recording or from being told, and keep it as a reusable tool\n- look up and change company records\n- read, make and file spreadsheets, word and pdf files\n- draft emails and"
+    },
+    "chat1": {
+      "status": 200,
+      "summary_preview": "line a has two jobs: harbor dental, 14 workstations (open, panels short by 2) and riverside library, 40 chairs (ready). the board notes this is sample data, so check it against the real job list before relying on it.\n\nfrom: the warehouse bo"
+    },
+    "inbound": {
+      "status": 201,
+      "case_status": "change_held",
+      "cards": 1
+    }
+  }
+}

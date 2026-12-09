@@ -1716,6 +1716,12 @@ fn run_ergon_worker_turn(
     cfg: &Config,
     turn: u64,
 ) -> Result<(), String> {
+    let desk_enabled = crate::desk::is_enabled(&handle.root_data_dir, &[]);
+    let worker_tools: Vec<&str> = WORKER_TOOLS
+        .iter()
+        .copied()
+        .filter(|t| desk_enabled || *t != "board")
+        .collect();
     let mut prompt = format!(
         "You are swarm worker `{worker_name}` (role: `{}`).\n\
          Workspace: `{}` (mode: `{}`).\n\
@@ -1726,11 +1732,17 @@ fn run_ergon_worker_turn(
         member.workspace_path,
         member.workspace_mode,
         member.channels,
-        WORKER_TOOLS.join("`, `"),
+        worker_tools.join("`, `"),
     );
-    prompt.push_str(
-        "\nboard {\"action\":\"get|find\"} reads the warehouse board; company_files {\"action\":\"list|read|write\"} and query_company_db {\"table\":\"...\"} read company data. You never send, change records or publish: report what you found or wrote to the board with post_message and the coordinator acts on it.",
-    );
+    if desk_enabled {
+        prompt.push_str(
+            "\nboard {\"action\":\"get|find\"} reads the warehouse board; company_files {\"action\":\"list|read|write\"} and query_company_db {\"table\":\"...\"} read company data. You never send, change records or publish: report what you found or wrote to the board with post_message and the coordinator acts on it.",
+        );
+    } else {
+        prompt.push_str(
+            "\ncompany_files {\"action\":\"list|read|write\"} and query_company_db {\"table\":\"...\"} read company data. You never send, change records or publish: report what you found or wrote to the board with post_message and the coordinator acts on it.",
+        );
+    }
     if !member.capability_scope.is_null() {
         prompt.push_str(&format!("\nCapability scope: {}", member.capability_scope));
     }
@@ -1818,6 +1830,8 @@ fn run_ergon_worker_turn(
 
         let tool_res = if !WORKER_TOOLS.contains(&tool.as_str()) {
             Err(format!("tool '{tool}' is not one a worker may use"))
+        } else if tool == "board" && !desk_enabled {
+            Err("board is only available when the Office desk app (desk-suite) is installed for this company".to_string())
         } else if tool == "board" && !matches!(args["action"].as_str().unwrap_or("get"), "get" | "find") {
             Err("workers only read the board: tell the coordinator what to change".to_string())
         } else if !tool_allowed_for_scope(&member.capability_scope, &tool) {

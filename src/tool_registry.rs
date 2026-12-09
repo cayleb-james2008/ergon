@@ -75,9 +75,32 @@ pub fn own_result(name: &str) -> bool {
     has(name, 'o')
 }
 
-/// The prompt lines for one slot, each ending in a newline.
+/// Tools belonging to the optional office desk suite, omitted from the prompt
+/// unless the company has installed `desk-suite` or has existing `company/desk/` state.
+pub const DESK_TOOLS: &[&str] = &["board", "voice_words"];
+
+const CORE_QUERY_COMPANY_DB_DOC: &str = r####"{"table": "people|roles|org|clients|work|receipts|tools|outcomes|memory|workflows|apps|imports|imported|pcs|summary", "query": "optional", "limit": 50} — query company-wide structured database tables scoped to your role."####;
+
+/// The prompt lines for one slot on a default (non-desk) company, each ending in a newline.
 pub fn prompt_lines(slot: i8) -> String {
-    TOOLS.iter().filter(|t| t.slot == slot && !t.flags.contains('h')).map(|t| format!("- {} {}\n", t.name, t.doc)).collect()
+    prompt_lines_for(slot, false)
+}
+
+/// The prompt lines for one slot, including office desk tools and tables only when `desk_enabled`.
+pub fn prompt_lines_for(slot: i8, desk_enabled: bool) -> String {
+    TOOLS
+        .iter()
+        .filter(|t| t.slot == slot && !t.flags.contains('h'))
+        .filter(|t| desk_enabled || !DESK_TOOLS.contains(&t.name))
+        .map(|t| {
+            let doc = if !desk_enabled && t.name == "query_company_db" {
+                CORE_QUERY_COMPANY_DB_DOC
+            } else {
+                t.doc
+            };
+            format!("- {} {}\n", t.name, doc)
+        })
+        .collect()
 }
 
 #[rustfmt::skip]
@@ -220,5 +243,32 @@ mod tests {
         assert_eq!(action(serde_json::json!({})), "", "a bare call still lists");
         let mut args = serde_json::json!({"ideas": ["a"]});
         assert_eq!((route("run_experiments".to_string(), &mut args).as_str(), args["action"].as_str()), ("growth_loop", Some("run_experiments")));
+    }
+
+    #[test]
+    fn default_non_desk_prompt_excludes_board_voice_words_and_desk_copy() {
+        let default_prompt: String = (0..=2).map(prompt_lines).collect();
+        let desk_prompt: String = (0..=2).map(|s| prompt_lines_for(s, true)).collect();
+        for forbidden in [
+            "- board ",
+            "- voice_words ",
+            "warehouse board",
+            "production lines A to S",
+            "office desk emails",
+            "one price book",
+        ] {
+            assert!(
+                !default_prompt.contains(forbidden),
+                "default prompt must not contain '{forbidden}' (len={})",
+                default_prompt.len()
+            );
+        }
+        assert!(desk_prompt.contains("- board ") && desk_prompt.contains("- voice_words "));
+        assert!(
+            default_prompt.len() < desk_prompt.len(),
+            "non-desk prompt ({}) must shrink vs desk-enabled ({})",
+            default_prompt.len(),
+            desk_prompt.len()
+        );
     }
 }

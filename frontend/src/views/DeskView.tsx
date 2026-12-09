@@ -39,10 +39,17 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [notInstalled, setNotInstalled] = useState(false);
   const [me, setMe] = useState("");
 
   const load = useCallback(async () => {
     const d = await call<{ employees: Employee[]; sees_estimates?: boolean; me?: string }>("/api/desk/directory");
+    if (!d.ok && d.status === 404) {
+      setNotInstalled(true);
+      setLoaded(true);
+      return;
+    }
+    setNotInstalled(false);
     const emps = d.ok ? d.data.employees : [];
     setPeople(emps);
     // Employees read their own mail; an admin can look through anyone's.
@@ -89,6 +96,27 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
   const routed = mail.filter((m) => m.action === "routed").length;
   const auto = est?.config?.default_mode === "auto";
   const showSetup = isAdmin && setupOpen;
+
+  const installDesk = async () => {
+    const r = await call("/api/suite/install", { method: "POST", body: { item_id: "desk-suite" } });
+    if (r.ok) {
+      toast.success("Office desk turned on.");
+      void load();
+    } else toast.error(r.error || "Could not turn on Office desk.");
+  };
+
+  if (loaded && notInstalled)
+    return (
+      <section aria-label="Office desk" className="mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-6" data-testid="desk-view">
+        <h1 className="text-title font-medium text-ink">Office desk</h1>
+        <div className="flex flex-col items-start gap-4 rounded-xl border border-dashed border-hairline p-6">
+          <Illo name="team">Office desk is an optional app for estimating, price books, leads, and mail routing.</Illo>
+          {isAdmin && (
+            <Button size="sm" onClick={() => void installDesk()}>Turn on Office desk</Button>
+          )}
+        </div>
+      </section>
+    );
 
   if (loaded && people.length === 0)
     return (

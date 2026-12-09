@@ -980,6 +980,9 @@ pub(super) fn start_desk_inbox_thread(state: &Arc<AppState>) {
         let Some(st) = weak.upgrade() else {
             break;
         };
+        if !crate::desk::is_enabled(&st.cfg.data_dir, &[]) {
+            continue;
+        }
         let people = st.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
         let _ = crate::desk::inbox::poll(&st.cfg, &people);
     });

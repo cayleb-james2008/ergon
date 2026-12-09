@@ -1194,38 +1194,45 @@ pub fn query_company_db_for_person(
         }
         // The office desk: the same mail and quote cases this person sees on screen.
         "mail" | "waiting" => {
-            let mut rows = crate::desk::mail::view_for(root_cfg, principal_person_id, false);
-            if is_admin || legacy_role == Role::Pm || principal_person_id == crate::desk::estimator_id(root_cfg) {
-                if let Ok(est) = crate::desk::estimator_cfg(root_cfg) {
-                    if let Value::Array(cases) = crate::desk::estimating::list(root_cfg, &est)["cases"].take() {
-                        rows.extend(cases);
+            let mut rows = if crate::desk::is_enabled(root_data_dir, &[]) {
+                let mut rows = crate::desk::mail::view_for(root_cfg, principal_person_id, false);
+                if is_admin || legacy_role == Role::Pm || principal_person_id == crate::desk::estimator_id(root_cfg) {
+                    if let Ok(est) = crate::desk::estimator_cfg(root_cfg) {
+                        if let Value::Array(cases) = crate::desk::estimating::list(root_cfg, &est)["cases"].take() {
+                            rows.extend(cases);
+                        }
+                        rows.extend(crate::desk::leads::cases(root_cfg));
                     }
-                    rows.extend(crate::desk::leads::cases(root_cfg));
                 }
-            }
-            // Say what each state means in words, so answers never repeat internal codes or guess.
-            for r in rows.iter_mut() {
-                let plain = match r["status"].as_str() {
-                    Some("reply_sent") => "reply sent",
-                    Some("reply_held") => "reply written, waiting for the estimator's approval",
-                    Some("reply_ready") => "reply written, to be sent by a person",
-                    Some("reply_denied") => "reply not sent, the estimator said no",
-                    Some("needs_review") => "needs the estimator to look",
-                    Some("change_held") => "change worked out, waiting for the estimator's one yes",
-                    Some("change_filed") => "change made: quote updated and filed with the manufacturer",
-                    Some("change_denied") => "change not made, the estimator said no",
-                    _ => continue,
-                };
-                r["status_plain"] = json!(plain);
-            }
+                // Say what each state means in words, so answers never repeat internal codes or guess.
+                for r in rows.iter_mut() {
+                    let plain = match r["status"].as_str() {
+                        Some("reply_sent") => "reply sent",
+                        Some("reply_held") => "reply written, waiting for the estimator's approval",
+                        Some("reply_ready") => "reply written, to be sent by a person",
+                        Some("reply_denied") => "reply not sent, the estimator said no",
+                        Some("needs_review") => "needs the estimator to look",
+                        Some("change_held") => "change worked out, waiting for the estimator's one yes",
+                        Some("change_filed") => "change made: quote updated and filed with the manufacturer",
+                        Some("change_denied") => "change not made, the estimator said no",
+                        _ => continue,
+                    };
+                    r["status_plain"] = json!(plain);
+                }
+                rows
+            } else {
+                Vec::new()
+            };
             if table_norm == "waiting" {
                 // What needs an answer today in one look: mail not yet answered, and the jobs on hold.
                 rows.retain(|r| !matches!(r["status"].as_str(), Some("reply_sent" | "reply_denied" | "change_filed" | "change_denied")));
                 // What people told customers they would do, and have not yet done.
                 rows.extend(crate::duties::promises::open_rows(root_cfg, principal_person_id, is_admin));
-                if let Ok(board) = crate::desk::board::run(root_cfg, principal_person_id, &json!({"action": "find", "status": "hold"})) {
-                    for j in board["matches"].as_array().into_iter().flatten() {
-                        rows.push(json!({"kind": "job on hold", "line": j["line"], "title": j["title"], "details": j["details"]}));
+                if crate::desk::is_enabled(root_data_dir, &[]) {
+                    if let Ok(board) = crate::desk::board::run(root_cfg, principal_person_id, &json!({"action": "find", "status": "hold"})) {
+                        for j in board["matches"].as_array().into_iter().flatten() {
+                            rows.push(json!({"kind": "job on hold", "line": j["line"], "title": j["title"], "details": j["details"]}));
+                        }
                     }
                 }
             }
@@ -1234,6 +1241,9 @@ pub fn query_company_db_for_person(
         }
         // The one price book (the same one the office desk quotes from): what each thing costs and what installing it adds.
         "prices" => {
+            if !crate::desk::is_enabled(root_data_dir, &[]) {
+                return Ok(json!({ "table": "prices", "total": 0, "limit": limit, "rows": [], "rules": {} }));
+            }
             let book = crate::desk::estimating::price_book(root_cfg);
             let cents = |v: &Value| format!("{:.2}", v.as_i64().unwrap_or(0) as f64 / 100.0);
             let rows: Vec<Value> = book["items"].as_array().into_iter().flatten().map(|i| json!({

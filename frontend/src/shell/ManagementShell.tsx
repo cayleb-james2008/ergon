@@ -453,7 +453,7 @@ export function ManagementShell({
         onOpenChange={setMobileOpen}
         side="left"
         title="Operations navigation"
-        description="Switch between Company, People, Library, Office desk, Help requests, and Advanced."
+        description="Switch between Company, People, Library, Help requests, and Advanced."
       >
         {renderRailBody(false, () => setMobileOpen(false))}
       </VaulSideDrawer>

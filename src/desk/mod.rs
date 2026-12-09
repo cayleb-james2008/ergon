@@ -24,6 +24,107 @@ pub fn desk_dir(root: &Config) -> PathBuf {
     root.data_dir.join("company").join("desk")
 }
 
+/// Optional company library app IDs that enable the office desk suite.
+pub const SUITE_APP_IDS: &[&str] = &["desk-suite", "office-desk", "warehouse-board"];
+
+pub fn suite_marker_path(root_data_dir: &Path) -> PathBuf {
+    root_data_dir.join("company").join("desk").join("suite.json")
+}
+
+/// Record that the optional office desk suite has been installed for this company.
+pub fn mark_installed(root_data_dir: &Path, app_id: &str) -> Result<(), String> {
+    let path = suite_marker_path(root_data_dir);
+    write(
+        &path,
+        &json!({
+            "enabled": true,
+            "app": app_id,
+        }),
+    )
+}
+
+/// True when `company/desk/` already exists on disk with any data or config files.
+pub fn has_desk_data(root_data_dir: &Path) -> bool {
+    let dir = root_data_dir.join("company").join("desk");
+    dir.is_dir()
+        && std::fs::read_dir(&dir)
+            .ok()
+            .is_some_and(|mut rd| rd.next().is_some())
+}
+
+fn suite_json_has_desk(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    v["installed"]
+        .as_array()
+        .is_some_and(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .any(|id| SUITE_APP_IDS.contains(&id))
+        })
+}
+
+fn library_has_auto_install_desk(root_data_dir: &Path) -> bool {
+    let path = crate::library::Library::path(root_data_dir);
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    v["items"]
+        .as_array()
+        .is_some_and(|arr| {
+            arr.iter().any(|it| {
+                it["auto_install"] == true
+                    && it["retired"] != true
+                    && it["id"]
+                        .as_str()
+                        .is_some_and(|id| SUITE_APP_IDS.contains(&id))
+            })
+        })
+}
+
+/// True when the company has the optional office desk library app installed
+/// (either in `suite_items`, any person's `suite.json`, `auto_install` in
+/// `library.json`) OR has existing `company/desk/` data/config on disk.
+pub fn is_enabled(root_data_dir: &Path, suite_items: &[crate::library::LibraryItem]) -> bool {
+    if suite_items
+        .iter()
+        .any(|i| SUITE_APP_IDS.contains(&i.id.as_str()))
+    {
+        return true;
+    }
+    if has_desk_data(root_data_dir) {
+        return true;
+    }
+    if library_has_auto_install_desk(root_data_dir) {
+        return true;
+    }
+    if suite_json_has_desk(&crate::library::suite_path(root_data_dir)) {
+        return true;
+    }
+    let people_dir = root_data_dir.join("people");
+    if let Ok(rd) = std::fs::read_dir(people_dir) {
+        for entry in rd.flatten() {
+            if suite_json_has_desk(&crate::library::suite_path(&entry.path())) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Same check as `is_enabled`, also checking a specific person's `suite.json`.
+pub fn is_enabled_for_person(root_data_dir: &Path, person_data_dir: &Path) -> bool {
+    suite_json_has_desk(&crate::library::suite_path(person_data_dir))
+        || is_enabled(root_data_dir, &[])
+}
+
 pub(crate) fn read(path: &Path, default: Value) -> Value {
     std::fs::read_to_string(path)
         .ok()
