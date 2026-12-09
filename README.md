@@ -7,9 +7,11 @@
   </picture>
 </p>
 
-**A self-hosted desktop AI companion for every employee, backed by an isolated agent control plane.**
+**Ergon moves an entire company to be digital-native, then scales from its existing workflows with one agent per human worker.**
 
-Each employee works in plain English inside a standalone desktop window with a named companion, multi-agent task swarms, live step transparency, and optional local neural voice calls. A separate Management control plane lets operators delegate company swarms, resolve escalated IT tickets over an end-to-end encrypted tunnel, and audit workstation fleet state.
+1. **Move the whole company to digital-native:** Learn workflows from mail, files, calendars, old systems, and people, and turn manual or paper work into automated digital work inside one app.
+2. **One agent per human worker:** Every person gets a role-shaped agent that learns from every approval, denial, and edit — shrinking their job to checking their phone, tapping Approve or Deny, and finding work done better than last time.
+3. **Agents on a shared database and connected to each other:** One company store and memory where agents hand work to each other, wait on each other, and improve tools from real outcomes. See [`docs/VISION.md`](docs/VISION.md).
 
 [![CI](https://github.com/cayleb-james2008/ergon/actions/workflows/ci.yml/badge.svg)](https://github.com/cayleb-james2008/ergon/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/cayleb-james2008/ergon?label=release)](https://github.com/cayleb-james2008/ergon/releases)
