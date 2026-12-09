@@ -1839,6 +1839,20 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
         };
     }
 
+    if path == "/api/company/handoffs" || path.starts_with("/api/company/handoffs/") {
+        return if method == "GET" {
+            if p.has_scope("read") || p.has_scope("company_db") {
+                Ok(())
+            } else {
+                Err("forbidden: API key lacks required scope 'read' or 'company_db'".to_string())
+            }
+        } else if p.has_scope("company_db") || p.has_scope("write") {
+            Ok(())
+        } else {
+            Err("forbidden: API key lacks required scope 'company_db' or 'write'".to_string())
+        };
+    }
+
     if path == "/api/company/db" || path == "/api/company/db/query" {
         return if p.has_scope("company_db") {
             Ok(())

@@ -1128,6 +1128,12 @@ pub(super) fn execute_single_step_core(
                             updated_snapshot: out.agent_snapshot,
                         };
                     }
+                    crate::agent_handoff::on_recipient_thread_finished(
+                        &env.ctx.root_data_dir,
+                        &env.ctx.person_id,
+                        &run_snap.thread_id,
+                        &out.summary,
+                    );
                     let metrics = extract_step_metrics(&env.cfg, &out.written_files, &out.summary);
                     StepCoreOutcome::Ok {
                         output: out.summary,

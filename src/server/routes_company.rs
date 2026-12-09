@@ -375,6 +375,7 @@ pub(super) fn try_route_company_work(
                         }
                     }
                     state.search_cache.invalidate(&person.id);
+                    crate::agent_handoff::on_decision_settled(root_cfg, &person.id, &decision, action == "approve", &outcome);
                     super::routes_runs::continue_with_new_tool(state, person, runtime, &decision, &outcome);
                     let approved = action == "approve";
                     let dec_artifact_id = decision["artifact_id"]
@@ -1053,6 +1054,83 @@ pub(super) fn try_route_company_work(
                 limit,
             ) {
                 Ok(res) => respond_json(stream, 200, &res),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("GET", "/api/company/handoffs") => {
+            let is_admin = !auth_enforced || principal.is_some_and(|p| p.role.is_admin());
+            let audit = query_param(&req.query, "view").as_deref() == Some("audit");
+            if audit && !is_admin {
+                return Some(respond_err(stream, 403, "forbidden: only admins can audit all company handoffs"));
+            }
+            let status_filter = query_param(&req.query, "status").map(|s| s.trim().to_ascii_lowercase());
+            let limit = query_param(&req.query, "limit")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(200)
+                .min(500);
+            let mut rows = crate::agent_handoff::list_handoffs_for(&root_cfg.data_dir, &person.id, is_admin);
+            if let Some(ref want) = status_filter {
+                if !want.is_empty() {
+                    rows.retain(|r| r.status.eq_ignore_ascii_case(want));
+                }
+            }
+            if rows.len() > limit {
+                rows = rows.split_off(rows.len() - limit);
+            }
+            let json_rows: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
+            respond_json(stream, 200, &json!({ "person": person.id, "handoffs": json_rows }))
+        }
+        ("GET", path) if path.starts_with("/api/company/handoffs/") => {
+            let is_admin = !auth_enforced || principal.is_some_and(|p| p.role.is_admin());
+            let id = percent_decode(path.trim_start_matches("/api/company/handoffs/")).trim().to_string();
+            match crate::agent_handoff::get_handoff_for(&root_cfg.data_dir, &id, &person.id, is_admin) {
+                Ok(r) => respond_json(stream, 200, &json!({ "handoff": r.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("POST", "/api/company/handoffs") => {
+            let mut parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            crate::tools::strip_server_keys(&mut parsed);
+            if let Some(tid) = parsed["thread_id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                parsed["_thread"] = json!(tid);
+            }
+            let sender_cfg = effective_cfg(state, runtime);
+            let sender_ctx = ToolCtx {
+                library: state.library.clone(),
+                root_data_dir: root_cfg.data_dir.clone(),
+                person_id: person.id.clone(),
+            };
+            match crate::agent_handoff::execute_tool(&sender_cfg, &sender_ctx, &parsed) {
+                Ok(out) => respond_json(stream, 201, &json!({ "ok": true, "result": out })),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", path) if path.starts_with("/api/company/handoffs/") && path.ends_with("/reply") => {
+            let is_admin = !auth_enforced || principal.is_some_and(|p| p.role.is_admin());
+            let id = percent_decode(
+                path.trim_start_matches("/api/company/handoffs/")
+                    .trim_end_matches("/reply"),
+            )
+            .trim()
+            .to_string();
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let answer = parsed["answer"].as_str().unwrap_or("");
+            let status_override = parsed["status"].as_str();
+            match crate::agent_handoff::reply_to_handoff(
+                root_cfg,
+                &id,
+                &person.id,
+                is_admin,
+                answer,
+                status_override,
+            ) {
+                Ok(r) => respond_json(stream, 200, &json!({ "ok": true, "handoff": r.to_json() })),
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }

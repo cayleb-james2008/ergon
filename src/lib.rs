@@ -17,6 +17,7 @@ macro_rules! lock_file {
     };
 }
 
+pub mod agent_handoff;
 pub mod agent_identity;
 pub mod appkit;
 pub mod app_connect;
@@ -3380,6 +3381,10 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Asking the {sub} helper")
+        }
+        "hand_off" => {
+            let who = args["to"].as_str().unwrap_or("a colleague");
+            format!("Handing off to {who}")
         }
         "flag_decision" | "request_checkpoint" => "Asking for your decision".to_string(),
         "file_support_ticket" => "Opening support ticket with diagnostics".to_string(),

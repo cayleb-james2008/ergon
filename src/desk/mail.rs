@@ -1,9 +1,11 @@
-//! Company-wide mail routing. Every employee's agent reads the same shared mail
-//! log. When a message lands with the wrong person, their agent recognises who
-//! owns the work (duties and names in the directory), hands it over, and says
-//! why. People see only what they need: the owner and the original recipient
-//! see the message, a person whose duties it touches sees a one-line heads-up,
-//! and everyone else sees nothing. Admins can audit the full log.
+//! Company-wide mail classification & log, routing handoffs through `agent_handoff`.
+//! When a message lands with the wrong person, `mail::route` identifies who
+//! owns the work (duties and names in the directory) and hands it over via
+//! `crate::agent_handoff::route_mail_handoff` (one unified handoff/routing
+//! mechanism, `docs/SINGLE-WAY.md`). People see only what they need: the owner
+//! and the original recipient see the message, a person whose duties it touches
+//! sees a one-line heads-up, and everyone else sees nothing. Admins can audit
+//! the full log.
 
 use super::{desk_dir, read, s, with_lock, write, Mail};
 use crate::{records, Config};
@@ -136,11 +138,27 @@ pub fn route(root: &Config, mail: &Mail, hops: i64) -> Result<Value, String> {
         .collect();
     with_lock(root, || {
         let mut log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
+        let mail_id = format!("M-{:04}", next_id(&log));
+        let handoff_id = crate::agent_handoff::route_mail_handoff(
+            root,
+            &mail_id,
+            &mail.from,
+            &mail.to,
+            &mail.subject,
+            rid.as_deref(),
+            owner_id.as_deref(),
+            action,
+            &reason,
+            &matched,
+            &fyi,
+            hops,
+        )?;
         let e = json!({
-            "id": format!("M-{:04}", next_id(&log)), "ts": records::now_millis(),
+            "id": mail_id, "ts": records::now_millis(),
             "from": mail.from, "to": mail.to, "subject": mail.subject, "body": mail.body,
             "recipient": rid, "owner": owner_id, "action": action, "reason": reason,
             "matched": matched, "fyi": fyi, "unsure": unsure, "hops": if action == "routed" { hops + 1 } else { hops },
+            "handoff_id": handoff_id,
             "scores": scored.iter().filter(|x| x.1 > 0).map(|(e, n, _)| (s(e, "id").to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
         });
         log.push(e.clone());

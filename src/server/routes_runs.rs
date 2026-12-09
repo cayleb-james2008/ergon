@@ -217,6 +217,7 @@ fn settle_decision_for_card_action(
         }
     }
     state.search_cache.invalidate(&person.id);
+    crate::agent_handoff::on_decision_settled(root_cfg, &person.id, &decision, approve, &outcome);
     continue_with_new_tool(state, person, runtime, &decision, &outcome);
     Ok((decision, outcome))
 }
@@ -1180,6 +1181,7 @@ pub(super) fn try_route_runs_and_chat(
             let goal_id = parsed["goal_id"].as_str().map(str::to_string);
             let (thread_id, history, asked) = {
                 let mut store = runtime.store.lock().unwrap();
+                store.reload();
                 let requested = if goal_id.is_some() { "" } else { parsed["thread_id"].as_str().unwrap_or("") };
                 // A named thread must exist: opening a new one silently
                 // would put the message somewhere the person never asked (EB3).
@@ -2081,7 +2083,8 @@ pub(super) fn try_route_runs_and_chat(
         }
         ("GET", path) if path.starts_with("/api/threads/") => {
             let id = path.trim_start_matches("/api/threads/");
-            let store = runtime.store.lock().unwrap();
+            let mut store = runtime.store.lock().unwrap();
+            store.reload();
             match store.thread_json(id) {
                 Some(mut v) => {
                     show_settled_cards(&mut v, &runtime.cfg.data_dir);

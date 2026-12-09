@@ -2710,6 +2710,7 @@ pub fn execute_tool_full(
             crate::swarm::execute_swarm_tool(cfg, ctx, name, args)
                 .unwrap_or_else(|| Err(format!("unknown swarm tool '{name}'")))
         }
+        "hand_off" => crate::agent_handoff::execute_tool(cfg, ctx, args),
         "memory_retain" => {
             let mut patched = args.clone();
             if patched["source_session_id"]
