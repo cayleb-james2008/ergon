@@ -9,6 +9,15 @@
 
 [live demo](https://cayleb-james2008.github.io/ergon/) &nbsp;·&nbsp; single Rust binary &nbsp;·&nbsp; [install guide](INSTALL.md) &nbsp;·&nbsp; [vision](docs/VISION.md) &nbsp;·&nbsp; [releases](https://github.com/cayleb-james2008/ergon/releases) &nbsp;·&nbsp; MIT
 
+## Start here
+
+- **What it is:** one proactive AI work agent per employee in a single Rust + React app. Anything consequential (sending, deleting, installing) waits for the employee's approval.
+- **Status:** in development. It has not been installed at a customer company.
+- **See it:** [live demo](https://cayleb-james2008.github.io/ergon/), an offline sandbox that needs no keys.
+- **Check it:** [CLAIMS.md](CLAIMS.md) maps each claim to its evidence, or marks it unproven.
+- **Run it:** [INSTALL.md](INSTALL.md). **How it is built:** [ARCHITECTURE.md](ARCHITECTURE.md).
+
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/v050-companion-dark.png" />
