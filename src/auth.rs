@@ -2308,10 +2308,38 @@ impl AuthStore {
     }
 
     fn load_invites(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.root_data_dir.join("invites.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        // A missing file is a fresh store. An existing file that cannot be
+        // read or parsed is corrupt: move it aside so its bytes survive
+        // the next save, as the records stores do.
+        let path = self.root_data_dir.join("invites.json");
+        let aside = |p: &Path| {
+            if crate::backup_corrupt(p).is_none() {
+                crate::logging::warn(
+                    "ergon::store",
+                    &format!("ergon: {} was corrupt but could not be backed up aside", p.display()),
+                );
+            }
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+            Err(e) => {
+                crate::logging::warn(
+                    "ergon::store",
+                    &format!("ergon: {} could not be read: {e}", path.display()),
+                );
+                aside(&path);
+                return Vec::new();
+            }
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            aside(&path);
+            return Vec::new();
+        };
+        serde_json::from_str::<Vec<Value>>(text).unwrap_or_else(|_| {
+            aside(&path);
+            Vec::new()
+        })
     }
 
     fn save_invites(&self, all: &[Value]) -> Result<(), String> {
@@ -3460,6 +3488,39 @@ mod tests {
         let no_email = store.upsert_oidc_user("sub-y", None, "Y", Role::Member, &oc, &people, &cfg);
         assert_eq!(no_email.unwrap_err().0, 403);
         assert!(store.upsert_oidc_user("sub-z", Some("z@acme.example"), "Z", Role::Member, &oc, &people, &cfg).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_invites_file_is_backed_aside_and_missing_one_is_not() {
+        let dir = std::env::temp_dir().join(format!(
+            "ergon-invites-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = AuthStore::load(&dir);
+        let path = dir.join("invites.json");
+
+        // Missing file: fresh store, no backup.
+        assert!(store.load_invites().is_empty());
+        assert!(!path.exists());
+        assert!(!dir.join("invites.json.bak").exists());
+
+        // Corrupt file: backed aside, loads empty.
+        let original = b"{not json";
+        std::fs::write(&path, original).unwrap();
+        assert!(store.load_invites().is_empty());
+        assert!(!path.exists(), "corrupt invites file should be renamed aside");
+        assert_eq!(std::fs::read(dir.join("invites.json.bak")).unwrap(), original);
+
+        // A valid file still loads exactly as before.
+        std::fs::write(&path, "[{\"user_id\": \"u1\"}]").unwrap();
+        let loaded = store.load_invites();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0]["user_id"], "u1");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

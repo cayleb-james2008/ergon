@@ -72,17 +72,46 @@ fn with_decision_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
 }
 
 fn load_unlocked(root_data_dir: &Path) -> Vec<DecisionPrecedent> {
-    let Ok(raw) = std::fs::read_to_string(precedents_path(root_data_dir)) else {
+    // A missing file is a fresh store. An existing file that cannot be
+    // read or parsed is corrupt: move it aside so its bytes survive
+    // the next save, as the records stores do. Per-entry salvage (a
+    // malformed precedent inside a valid array) is unchanged.
+    let path = precedents_path(root_data_dir);
+    let aside = |p: &Path| {
+        if crate::backup_corrupt(p).is_none() {
+            crate::logging::warn(
+                "ergon::store",
+                &format!("ergon: {} was corrupt but could not be backed up aside", p.display()),
+            );
+        }
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            crate::logging::warn(
+                "ergon::store",
+                &format!("ergon: {} could not be read: {e}", path.display()),
+            );
+            aside(&path);
+            return Vec::new();
+        }
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        aside(&path);
         return Vec::new();
     };
-    let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        aside(&path);
         return Vec::new();
     };
-    v["precedents"]
-        .as_array()
-        .or_else(|| v.as_array())
-        .map(|a| a.iter().filter_map(DecisionPrecedent::from_json).collect())
-        .unwrap_or_default()
+    match v["precedents"].as_array().or_else(|| v.as_array()) {
+        Some(a) => a.iter().filter_map(DecisionPrecedent::from_json).collect(),
+        None => {
+            aside(&path);
+            Vec::new()
+        }
+    }
 }
 
 fn save_unlocked(root_data_dir: &Path, list: &[DecisionPrecedent]) -> Result<(), String> {
@@ -212,4 +241,62 @@ pub fn match_precedents(
             .then_with(|| b.1.created_ms.cmp(&a.1.created_ms))
     });
     scored.into_iter().take(cap).map(|(_, p)| p).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn unique_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ergon-decision-log-{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn corrupt_precedents_file_is_backed_aside_and_missing_one_is_not() {
+        let root = unique_root("corrupt");
+        let path = precedents_path(&root);
+        let backup = path.with_extension("json.bak");
+
+        // Missing file: fresh store, no backup.
+        assert!(load_unlocked(&root).is_empty());
+        assert!(!path.exists());
+        assert!(!backup.exists());
+
+        // Corrupt file: backed aside, loads empty.
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = b"{not json";
+        std::fs::write(&path, original).unwrap();
+        assert!(load_unlocked(&root).is_empty());
+        assert!(!path.exists(), "corrupt precedents file should be renamed aside");
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+
+        // A later save creates a fresh file without destroying the backup.
+        save_unlocked(
+            &root,
+            &[DecisionPrecedent {
+                id: "d1".to_string(),
+                title: "t".to_string(),
+                rationale: String::new(),
+                scope: "company".to_string(),
+                tags: Vec::new(),
+                author_id: String::new(),
+                author_name: String::new(),
+                created_ms: 1,
+            }],
+        )
+        .unwrap();
+        assert_eq!(load_unlocked(&root).len(), 1);
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

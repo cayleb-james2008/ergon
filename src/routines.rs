@@ -22,14 +22,44 @@ pub fn routines_path(person_data_dir: &Path) -> PathBuf {
 }
 
 fn load_raw(path: &Path) -> Vec<Value> {
-    if let Ok(text) = std::fs::read_to_string(path) {
-        if let Ok(v) = serde_json::from_str::<Value>(&text) {
-            if let Some(arr) = v["routines"].as_array() {
-                return arr.clone();
-            }
+    // A missing file is a fresh store. An existing file that cannot be
+    // read or parsed is corrupt: move it aside so its bytes survive
+    // the next save, as the records stores do.
+    let aside = |p: &Path| {
+        if crate::backup_corrupt(p).is_none() {
+            crate::logging::warn(
+                "ergon::store",
+                &format!("ergon: {} was corrupt but could not be backed up aside", p.display()),
+            );
+        }
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            crate::logging::warn(
+                "ergon::store",
+                &format!("ergon: {} could not be read: {e}", path.display()),
+            );
+            aside(path);
+            return Vec::new();
+        }
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        aside(path);
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        aside(path);
+        return Vec::new();
+    };
+    match v["routines"].as_array() {
+        Some(arr) => arr.clone(),
+        None => {
+            aside(path);
+            Vec::new()
         }
     }
-    Vec::new()
 }
 
 fn save_raw(path: &Path, items: &[Value]) -> Result<(), String> {
@@ -1173,4 +1203,48 @@ pub fn preview_playbook_routine(
         },
         "generated_ms": records::now_millis(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_path(tag: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ergon-routines-{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("routines.json")
+    }
+
+    #[test]
+    fn corrupt_routines_file_is_backed_aside_and_missing_one_is_not() {
+        let path = unique_path("corrupt");
+        let backup = path.with_extension("json.bak");
+
+        // Missing file: fresh store, no backup.
+        assert!(load_raw(&path).is_empty());
+        assert!(!path.exists());
+        assert!(!backup.exists());
+
+        // Corrupt file: backed aside, loads empty.
+        let original = b"{not json";
+        std::fs::write(&path, original).unwrap();
+        assert!(load_raw(&path).is_empty());
+        assert!(!path.exists(), "corrupt routines file should be renamed aside");
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+
+        // A later save creates a fresh file without destroying the backup.
+        save_raw(&path, &[json!({"id": "r1"})]).unwrap();
+        let loaded = load_raw(&path);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0]["id"], "r1");
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 }
