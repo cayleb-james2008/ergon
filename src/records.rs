@@ -233,19 +233,49 @@ pub fn date_string_local(ms: u64) -> String {
 }
 
 pub(crate) fn load_array(path: &Path, key: &str) -> Vec<Value> {
-    if let Ok(text) = std::fs::read_to_string(path) {
-        if let Ok(v) = serde_json::from_str::<Value>(&text) {
-            if let Some(items) = v[key].as_array() {
-                return items.clone();
-            }
+    // A missing file is a fresh store. An existing file that cannot be
+    // read or parsed is corrupt: move it aside (as the clients store
+    // loader does) so its bytes survive the next save.
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            crate::logging::warn(
+                "ergon::store",
+                &format!("ergon: {} could not be read: {e}", path.display()),
+            );
+            let _ = crate::backup_corrupt(path);
+            return Vec::new();
+        }
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        let _ = crate::backup_corrupt(path);
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        let _ = crate::backup_corrupt(path);
+        return Vec::new();
+    };
+    match v.get(key).and_then(Value::as_array) {
+        Some(items) => items.clone(),
+        None => {
+            let _ = crate::backup_corrupt(path);
+            Vec::new()
         }
     }
-    Vec::new()
 }
 
 fn save_array(path: &Path, key: &str, items: &[Value]) {
     let v = json!({ key: items });
-    let _ = crate::tools::atomic_write_bytes(path, v.to_string().as_bytes());
+    // Callers include infallible pub fns (unit/bool/Option/counts), so
+    // propagating would change their signatures and ripple beyond this
+    // file; log the failure loudly instead of discarding it.
+    if let Err(e) = crate::tools::atomic_write_bytes(path, v.to_string().as_bytes()) {
+        crate::logging::error(
+            "ergon::store",
+            &format!("ergon: could not save {}: {e}", path.display()),
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4971,6 +5001,54 @@ pub fn compute_engagement_context(
         "recent_time_entries": entries,
         "invoices": invoices,
     }))
+}
+
+#[cfg(test)]
+mod load_array_tests {
+    use super::*;
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ergon-load-array-{tag}-{}-{}",
+            std::process::id(),
+            next_seq()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_aside_and_loads_empty() {
+        let dir = unique_dir("corrupt");
+        let path = dir.join("decisions.json");
+        let original = b"{not json";
+        std::fs::write(&path, original).unwrap();
+
+        assert!(load_array(&path, "decisions").is_empty());
+        assert!(!path.exists(), "corrupt file should be renamed aside");
+        let backup = dir.join("decisions.json.bak");
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+
+        // A later save creates a fresh file without destroying the backup.
+        save_array(&path, "decisions", &[json!({ "id": "d1" })]);
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["decisions"].as_array().unwrap().len(), 1);
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_file_loads_empty_without_backup() {
+        let dir = unique_dir("missing");
+        let path = dir.join("decisions.json");
+
+        assert!(load_array(&path, "decisions").is_empty());
+        assert!(!path.exists());
+        assert!(!dir.join("decisions.json.bak").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
