@@ -2005,7 +2005,7 @@ impl AuthStore {
         let updated = inner.users[idx].clone();
         if revoke_sessions {
             inner.sessions.retain(|_, s| s.user_id != user_id);
-            let _ = self.persist_sessions_locked(&inner);
+            self.persist_sessions_locked(&inner).map_err(|e| (500, e))?;
         }
         self.persist_users_locked(&inner).map_err(|e| (500, e))?;
         drop(inner);
@@ -2038,7 +2038,7 @@ impl AuthStore {
         let updated = u.clone();
         inner.sessions.retain(|_, s| s.user_id != uid);
         self.persist_users_locked(&inner)?;
-        let _ = self.persist_sessions_locked(&inner);
+        self.persist_sessions_locked(&inner)?;
         Ok(updated)
     }
 
@@ -2067,7 +2067,7 @@ impl AuthStore {
             s.user_id != user_id || keep_session_hash.is_some_and(|k| k == h)
         });
         self.persist_users_locked(&inner).map_err(|e| (500, e))?;
-        let _ = self.persist_sessions_locked(&inner);
+        self.persist_sessions_locked(&inner).map_err(|e| (500, e))?;
         Ok(())
     }
 
@@ -2087,7 +2087,7 @@ impl AuthStore {
         let removed = inner.users.remove(idx);
         inner.sessions.retain(|_, s| s.user_id != removed.id);
         self.persist_users_locked(&inner).map_err(|e| (500, e))?;
-        let _ = self.persist_sessions_locked(&inner);
+        self.persist_sessions_locked(&inner).map_err(|e| (500, e))?;
         // A deleted account's API keys stop working with it.
         let person_id = removed.person_id.clone();
         with_api_keys_lock(&self.root_data_dir, || {
@@ -2343,7 +2343,7 @@ impl AuthStore {
         }
         if let Some(u) = inner.users.iter_mut().find(|u| u.id == user.id) {
             u.last_login_ms = Some(now);
-            let _ = self.persist_users_locked(&inner);
+            self.persist_users_locked(&inner)?;
         }
         inner.sessions.insert(
             hash.clone(),
